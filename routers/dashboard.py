@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, date
 from routers.technotes import support_only
 from routers.sites import check_missing, contract_days, CONTRACT_WARN
 from routers.projects import _docs
-from routers import gcal, licenses, team
+from routers import gcal, licenses
 import eos_match
 
 router = APIRouter(prefix="/api/engineers/{eng_id}/dashboard", tags=["dashboard"])
@@ -139,7 +139,8 @@ def _todo(db, eng_id, sites, today):
             f"{kinds} — 눌러서 제목 확인 후 저장 ({first.event_date[5:7].lstrip('0')}/{first.event_date[8:10].lstrip('0')} 건부터)",
             "entry", first.target_id)
         out[-1]["tab"] = "report" if first.target_type == "incident" else ""
-    # 3) 주간보고서 제출 — 팀 주간보고서를 쓰기 시작한 뒤(누군가 처음 제출한 주부터), 팀장이 있을 때만
+    # 3) 내 주간보고서 제출 — 팀 주간보고서를 쓰기 시작한 뒤(누군가 처음 제출한 주부터), 팀장이 있을 때만
+    #    (팀원 제출 현황은 넣지 않는다: 팀장은 어차피 팀 주간보고서 화면에서 보고 고친다 — 사용자 결정)
     first = db.query(WeeklySubmission.week_start).order_by(WeeklySubmission.week_start).first()
     if first and db.query(User).filter(User.is_lead == True).count():                   # noqa: E712
         t = date.fromisoformat(today)
@@ -150,13 +151,6 @@ def _todo(db, eng_id, sites, today):
         for w, name in weeks:
             if w not in mine:
                 add(f"weekly_{w}", f"{name} 주간보고서 미제출", 1, f"{w[5:].replace('-', '/')} 주", "weekly-report", w)
-        me = db.query(User).filter(User.engineer_id == eng_id).first()
-        if me and me.is_lead:
-            members = {m["id"] for m in team._members(db)}
-            for w, name in weeks:
-                got = {e for (e,) in db.query(WeeklySubmission.engineer_id).filter(WeeklySubmission.week_start == w)} & members
-                add(f"team_{w}", f"{name} 팀 주간보고서 미제출", len(members - got),
-                    f"{len(got)}/{len(members)}명 제출", "team-report", w)
     # 4) 사이트: 이번 달·분기 점검 일정 없음 / 계약 종료 임박
     miss = [(s.name, check_missing(s, today)) for s in sites]
     miss = [x for x in miss if x[1]]

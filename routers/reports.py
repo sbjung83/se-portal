@@ -139,16 +139,24 @@ def _count_lines(text, avail: float, size: float) -> int:
     return sum(len(_wrap(l, avail, size)) for l in str(text or "").split("\n")) if text else 0
 
 
-def _bullets(items, avail: float, size: float) -> str:
-    """'- 내용' 줄들: 칸을 넘는 줄은 직접 나누고 둘째 줄부터 '- ' 뒤에 맞춰 들여 쓴다(엑셀 자동 줄바꿈은 '-' 아래로 붙음)."""
-    lines = []
-    for t in items:
-        first = _wrap("- " + t, avail, size)[0]
-        lines.append(first)
-        rest = ("- " + t)[len(first):].strip()
+def _hang_text(text, avail: float, size: float) -> str:
+    """여러 줄 글을 칸 폭에 맞게 직접 나누고, '- ' / '1. ' 로 시작하는 줄은 둘째 줄부터 그 뒤에 맞춰 들여 쓴다
+    (엑셀 자동 줄바꿈은 둘째 줄이 '-'·번호 아래로 붙는다). 줄을 직접 나누므로 줄 수 = 행 높이 계산과 같다."""
+    out = []
+    for line in str(text or "").split("\n"):
+        m = re.match(r"^\s*(- |\d+[.)] )", line)
+        first = _wrap(line, avail, size)[0]
+        out.append(first)
+        rest = line[len(first):].strip()
         if rest:
-            lines += ["  " + x for x in _wrap(rest, avail - _text_px("- ", size), size)]
-    return "\n".join(lines)
+            pad = " " * max(1, round(_text_px(m.group(1), size) / _text_px(" ", size))) if m else ""
+            out += [pad + x for x in _wrap(rest, avail - _text_px(pad, size), size)]
+    return "\n".join(out)
+
+
+def _bullets(items, avail: float, size: float) -> str:
+    """지원요약 '- 내용' 줄들 (_hang_text)."""
+    return _hang_text("\n".join("- " + t for t in items), avail, size)
 
 
 def _wrapped_lines(ws, col: str, text, size: float = 15, width: float = None) -> float:
@@ -448,10 +456,11 @@ def write_weekly_xlsx(data: dict, notes: str, confirmed: str) -> bytes:
     for r in range(DATA_START + len(rows), last + 1):
         ws.row_dimensions[r].height = 25.05
 
-    ws[f"C{note_row}"] = "특이사항\n" + (notes or "")
-    ws[f"I{note_row}"] = "확정사항\n" + (confirmed or "")
-    # 특이사항·확정사항 칸(두 행 병합, 20pt): 제목·내용이 같은 자리에서 시작하게 들여쓰기 1, 줄이 많으면 두 행 높이를 늘림
+    # 특이사항·확정사항 칸(두 행 병합, 20pt): 제목·내용이 같은 자리에서 시작하게 들여쓰기 1, 긴 줄은 '- '·번호 뒤에 맞춰 나눔,
+    # 줄이 많으면 두 행 높이를 늘림
     nsz = ws[f"C{note_row}"].font.sz or 20
+    ws[f"C{note_row}"] = "특이사항\n" + _hang_text(notes or "", _avail_px(ws, "CDEFGH", 1), nsz)
+    ws[f"I{note_row}"] = "확정사항\n" + _hang_text(confirmed or "", _avail_px(ws, "IJKLMNO", 1), nsz)
     for a in (f"C{note_row}", f"I{note_row}"):
         al = copy(ws[a].alignment); al.indent, al.horizontal, al.vertical, al.wrap_text = 1, "left", "top", True
         ws[a].alignment = al

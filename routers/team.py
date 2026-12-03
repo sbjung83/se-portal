@@ -20,7 +20,7 @@ from database import get_db, User, Engineer, WeeklySubmission, TeamWeeklyNote
 from routers.auth import require_lead
 from pydantic import BaseModel
 from datetime import datetime
-from routers.reports import _week, write_weekly_xlsx, COUNT_COLS, WD, TEMPLATE_PATH
+from routers.reports import _week, write_weekly_xlsx, COUNT_COLS, WD, TEMPLATE_PATH, _wrap, _hang_text, _count_lines, _text_px, LINE_PT
 import os
 
 router = APIRouter(prefix="/api/team", tags=["team"])
@@ -106,15 +106,15 @@ def build_team(start: Optional[str], db: Session) -> dict:
 
 STATUS_COLS = [("F", "정기점검"), ("G", "장애지원"), ("H", "기술지원"), ("I", "납품"), ("J", "원격"), ("K", "이전"), ("L", "기타")]
 
-def _est_lines(text: str, width: float, size: float = 10) -> int:
-    """칸 너비(엑셀 열 너비 단위)에서 몇 줄로 보이는지 어림.
-    맑은 고딕 10pt 기준 한글 1자 ≈ 1.8칸, 영문·숫자 ≈ 0.95칸, 들여쓰기·여백 3칸. 모자라면 잘리므로 살짝 넉넉하게."""
-    per = max(width * 10 / size - 3, 4)
-    n = 0
-    for line in str(text or "").split("\n"):
-        w = sum(1.8 if ord(ch) > 0x2E7F else 0.95 for ch in line)
-        n += max(1, -(-w // per))
-    return int(n)
+def _avail(widths: dict, cols: str, indent: int = 1) -> float:
+    """첫 시트 칸(병합이면 여러 열) 안에서 글자가 쓸 수 있는 폭 px (reports._avail_px 와 같은 계산)."""
+    return (sum(widths.get(c, 8.5) * 8 + 5 for c in cols) - 6 - indent * 10) * 0.96
+
+
+def _row_h(*cells, low: float = 22) -> float:
+    """(글, 글자 크기) 들 중 가장 많은 줄 × 글자 크기 × 1.6 — 주간보고서 양식과 같은 줄 높이."""
+    return max(low, round(max([n * sz * LINE_PT for n, sz in cells] + [0]) + 4, 2))
+
 
 def _page_sheet(wb, data: dict):
     """팀 주간보고서 화면과 같은 구성의 첫 시트: 요약 → 엔지니어별 제출 현황 → 지원 내역 → 특이사항·확정사항.
@@ -206,11 +206,12 @@ def _page_sheet(wb, data: dict):
         put(r, "B", e["name"] + (f"  {e['position']}" if e["position"] else ""), font=Font(size=10, bold=True, color="0F172A" if sub else "94A3B8"), al=L)
         put(r, "C", e["submitted_at"][5:].replace("-", "/") if sub else "미제출",
             font=Font(size=10, bold=sub, color="15803D" if sub else "94A3B8"))
-        merge(r, "D", "E", e["notes"] or ("-" if sub else None), font=Font(size=10, color="334155") if sub else gray, al=L)
+        en = _hang_text(e["notes"], _avail(widths, "DE"), 10) if e["notes"] else ""
+        merge(r, "D", "E", en or ("-" if sub else None), font=Font(size=10, color="334155") if sub else gray, al=L)
         for col, _ in STATUS_COLS:
             num(r, col, e["totals"].get(col, 0) if sub else None)
         merge(r, "M", "N", e["total"] if sub else None, font=Font(size=10, bold=True, color="0F172A"))
-        ws.row_dimensions[r].height = max(22, 15 * _est_lines(e["notes"], widths["D"] + widths["E"]) + 7)
+        ws.row_dimensions[r].height = _row_h((en.count("\n") + 1 if en else 1, 10))
 
     # 지원 내역 (일자별)
     r += 2
@@ -225,7 +226,7 @@ def _page_sheet(wb, data: dict):
     for x in rows:
         r += 1
         d = date.fromisoformat(x["date"])
-        summary = "\n".join(f"- {s}" for s in x["summary"])
+        summary = _hang_text("\n".join(f"- {s}" for s in x["summary"]), _avail(widths, "D"), 10)
         parts = "\n".join(x.get("parts") or [])
         put(r, "B", x["site"], font=Font(size=10, bold=True, color="0F172A"), al=L)
         put(r, "C", md(d))
@@ -235,9 +236,10 @@ def _page_sheet(wb, data: dict):
             num(r, col, x["counts"].get(col, 0))
         put(r, "M", x["workers"])
         put(r, "N", x.get("remark") or None, al=L)
-        lines = max(_est_lines(x["site"], widths["B"]), _est_lines(summary, widths["D"]), _est_lines(parts, widths["E"], 9),
-                    _est_lines(x.get("remark"), widths["N"]), _est_lines(x["workers"], widths["M"]), 1)
-        ws.row_dimensions[r].height = max(22, 15 * lines + 7)
+        ws.row_dimensions[r].height = _row_h(
+            (_count_lines(x["site"], _avail(widths, "B"), 10), 10), (summary.count("\n") + 1, 10),
+            (_count_lines(parts, _avail(widths, "E"), 9), 9), (_count_lines(x.get("remark"), _avail(widths, "N"), 10), 10),
+            (_count_lines(x["workers"], _avail(widths, "M", 0), 10), 10))
     if not rows:
         r += 1
         merge(r, "B", "N", "제출된 지원 내역이 없습니다", font=Font(size=10, color="94A3B8"))
@@ -254,11 +256,11 @@ def _page_sheet(wb, data: dict):
     merge(r, "F", "N", "확정사항    같은 일정은 하나로 합침 · 끝에 엔지니어", fill=BAR, font=Font(size=11, bold=True, color="334155"), al=L)
     ws.row_dimensions[r].height = 24
     r += 1
-    notes, conf = data["notes"] or "", data["confirmed"] or "제출된 확정사항이 없습니다"
+    notes = _hang_text(data["notes"] or "", _avail(widths, "BCDE"), 10) if data["notes"] else ""
+    conf = _hang_text(data["confirmed"], _avail(widths, "FGHIJKLMN"), 10) if data["confirmed"] else "제출된 확정사항이 없습니다"
     merge(r, "B", "E", notes, font=Font(size=10, color="1E293B" if data["notes"] else "94A3B8"), al=LT)
     merge(r, "F", "N", conf, font=Font(size=10, color="1E293B" if data["confirmed"] else "94A3B8"), al=LT)
-    wl = lambda cs: sum(widths.get(c, 8.5) for c in cs)
-    ws.row_dimensions[r].height = max(60, 15 * max(_est_lines(notes, wl("BCDE")), _est_lines(conf, wl("FGHIJKLMN"))) + 12)
+    ws.row_dimensions[r].height = _row_h((notes.count("\n") + 1, 10), (conf.count("\n") + 1, 10), low=60)
 
     ws.sheet_view.showGridLines = False
     ws.page_setup.orientation = "landscape"
