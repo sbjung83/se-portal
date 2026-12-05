@@ -424,12 +424,31 @@ function switchDashWeek(tab){
   document.querySelectorAll('[data-wk]').forEach(b => b.classList.toggle('active', b.dataset.wk === tab));
   renderDashWeek();
 }
+// '할 일' 카드: 확인할 것(자동) / 사이트 이슈 / 체크리스트 탭. 사용자가 탭을 고르기 전에는 건수가 있는 첫 탭을 보여 준다.
+let _dashTask = 'todo', _dashTaskPicked = false;
+function switchDashTask(tab, picked){
+  _dashTask = tab; if(picked) _dashTaskPicked = true;
+  document.querySelectorAll('[data-dtask]').forEach(b => b.classList.toggle('active', b.dataset.dtask === tab));
+  document.querySelectorAll('[data-dtask-pane]').forEach(p => p.style.display = p.dataset.dtaskPane === tab ? '' : 'none');
+  $('dash-task-add').style.display = tab === 'todo' ? 'none' : '';
+  $('dash-task-add').title = tab === 'issue' ? '사이트 이슈 추가' : '체크리스트 항목 추가';
+}
+function dashTaskAdd(){ _dashTask === 'issue' ? $('btn-add-issue').click() : openAddCLItem(); }
+function dashTaskShow(tab){ switchDashTask(tab, true); $('dash-task-card').scrollIntoView({behavior:'smooth', block:'center'}); }
+function _dashTaskCounts(){   // 탭 옆 건수 + 제목 옆 합계, 기본 탭 고르기
+  const n = {todo: (_dashData?.todo || []).length, issue: (_allIssues || []).length, cl: (_allCLItems || []).filter(i => !i.done).length};
+  const tag = (id, v) => { $(id).textContent = v || ''; };   // 체크리스트 '할 일 n' 탭과 같은 모양
+  tag('dash-todo-cnt', n.todo); tag('dash-issue-cnt', n.issue); tag('dash-cl-cnt', n.cl);
+  $('dash-task-cnt').textContent = [n.todo && `확인 ${n.todo}가지`, n.issue && `이슈 ${n.issue}건`, n.cl && `체크 ${n.cl}건`].filter(Boolean).join(' · ');
+  if(!_dashTaskPicked) switchDashTask(['todo', 'issue', 'cl'].find(k => n[k]) || 'todo');
+  else switchDashTask(_dashTask);
+}
 // '확인할 것' (routers/dashboard.py _todo): 줄 클릭 = 그 화면으로 (사이트·프로젝트는 그 조건으로 거른 채)
 function renderDashTodo(){
   const list = _dashData?.todo || [];
-  $('dash-todo-card').style.display = list.length ? '' : 'none';
-  $('dash-todo-cnt').textContent = list.length ? `${list.length}가지` : '';
-  $('dash-todo').innerHTML = list.map((t, i) => `
+  _dashTaskCounts();
+  $('dash-todo').innerHTML = list.length ? '' : '<div class="empty">확인할 것이 없습니다</div>';
+  if(list.length) $('dash-todo').innerHTML = list.map((t, i) => `
     <div class="wk-row clickable" onclick="dashTodoGo(${i})" title="눌러서 해당 화면으로 이동">
       <span class="wk-title" title="${esc(t.label + (t.detail ? ' — ' + t.detail : ''))}">${esc(t.label)}${t.detail ? `<span class="wk-note">${esc(t.detail)}</span>` : ''}</span>
       <span class="badge ${/^(late|weekly|team|check)/.test(t.key) ? 'b-red' : 'b-amber'}">${t.count}${t.key.startsWith('weekly') ? '주' : t.key.startsWith('team') ? '명' : '건'}</span>
@@ -590,7 +609,7 @@ function renderDashIssues(){
   const el = $('dash-issues');
   const list = [...(_allIssues || [])].sort((a,b) =>
     (ISS_SEV_ORD[a.severity] ?? 9) - (ISS_SEV_ORD[b.severity] ?? 9) || (a.created_at||'').localeCompare(b.created_at||''));
-  $('dash-issue-cnt').textContent = list.length ? `${list.length}건` : '';
+  _dashTaskCounts();
   if(!list.length){ el.innerHTML = '<div class="empty">미해결 이슈 없음</div>'; return; }
   const groups = [], byKey = {};
   list.forEach(i => { const k = (i.title || '').trim().replace(/\s+/g, ' ').toLowerCase();
@@ -750,11 +769,11 @@ function renderDashMetrics(){
       <div class="dm-text"><div class="metric-label">이번 달 점검</div>
         <div class="dm-sub"><span class="prog-wrap"><span class="prog-bar" style="width:${pct}%"></span></span>${pct}%</div></div>
       <div class="metric-value">${ss.done}<small>/${ss.total}</small></div></div>
-    <div class="metric m-amber" style="cursor:pointer" title="체크리스트 할 일 보기" onclick="switchDashCL('todo');$('dash-cl').scrollIntoView({behavior:'smooth',block:'center'})">
+    <div class="metric m-amber" style="cursor:pointer" title="체크리스트 할 일 보기" onclick="switchDashCL('todo');dashTaskShow('cl')">
       <div class="dm-text"><div class="metric-label">체크리스트 남은 항목</div>
         <div class="dm-sub">월간 ${byCat('월간')} · 분기 ${byCat('분기')} · 일반 ${byCat('일반')}</div></div>
       <div class="metric-value" style="${todo.length?'color:#d97706':''}">${todo.length}<small>건</small></div></div>
-    <div class="metric m-red" style="cursor:pointer" title="사이트 이슈 보기" onclick="$('dash-issues').scrollIntoView({behavior:'smooth',block:'center'})">
+    <div class="metric m-red" style="cursor:pointer" title="사이트 이슈 보기" onclick="dashTaskShow('issue')">
       <div class="dm-text"><div class="metric-label">미해결 이슈</div>
         <div class="dm-sub">긴급·높음 ${hot}건</div></div>
       <div class="metric-value" style="${hot?'color:#dc2626':''}">${issues.length}<small>건</small></div></div>
@@ -801,6 +820,7 @@ function drawDashCL(){
   const items = _allCLItems.filter(i => !site || i.site_id === site);
   const todo = items.filter(i => !i.done), done = items.filter(i => i.done);
   $('dcl-todo-cnt').textContent = todo.length;
+  if($('dash-task-cnt')) _dashTaskCounts();
   $('dcl-done-cnt').textContent = done.length;
 
   // 제목 옆 주기별 진행률 (예: 11월 0/3 · 4분기 2/2)
