@@ -92,6 +92,9 @@ class Site(Base):
     schedules  = relationship("Schedule",      back_populates="site", cascade="all, delete")
     issues     = relationship("Issue",         back_populates="site", cascade="all, delete")
     checklists = relationship("SiteChecklist", back_populates="site", cascade="all, delete")
+    racks      = relationship("Rack", cascade="all, delete")
+    rack_rooms = relationship("RackRoom", cascade="all, delete")
+    support_contracts = relationship("SupportContract", cascade="all, delete")
 
 class Device(Base):
     __tablename__ = "devices"
@@ -109,6 +112,80 @@ class Device(Base):
     memo      = Column(Text, default="")
     site      = relationship("Site", back_populates="devices")
     configs   = relationship("DeviceConfig", cascade="all, delete")
+    rack_items = relationship("RackItem", cascade="all, delete")    # 장비를 지우면 랙 실장도에서도 빠진다
+    support_links = relationship("SupportContractDevice", cascade="all, delete")   # 지원 계약 연결 (support.py)
+
+class SupportContract(Base):
+    """장비 지원 계약 (사이트별). kind = 워런티(신규 납품) / 백계약(파트만 벤더 계약) / 자체 유지보수(자체 부품).
+    장비는 support_contract_devices 로 여러 대 연결. 장비의 지금 지원 = support.device_support()."""
+    __tablename__ = "support_contracts"
+    id          = Column(String, primary_key=True)
+    site_id     = Column(String, ForeignKey("sites.id"), nullable=False, index=True)
+    kind        = Column(String, default="워런티")
+    title       = Column(String, default="")      # 계약명 (예: 2026 서버 증설 납품, 스토리지 백계약)
+    vendor      = Column(String, default="")      # 계약처 (벤더·총판·고객사)
+    contract_no = Column(String, default="")
+    sla         = Column(String, default="")      # 지원 수준 (24x7x4, NBD 등)
+    start_date  = Column(String, default="")
+    end_date    = Column(String, default="")
+    memo        = Column(Text, default="")
+    created_at  = Column(String, default="")
+    links       = relationship("SupportContractDevice", cascade="all, delete", back_populates="contract")
+
+
+class SupportContractDevice(Base):
+    __tablename__ = "support_contract_devices"
+    id          = Column(String, primary_key=True)
+    contract_id = Column(String, ForeignKey("support_contracts.id"), nullable=False, index=True)
+    device_id   = Column(String, ForeignKey("devices.id"), nullable=False, index=True)
+    contract    = relationship("SupportContract", back_populates="links")
+
+
+class RackRoom(Base):
+    """전산실 배치도 (사이트당 여러 곳). cols×rows 격자(1칸 ≈ 600mm), bg_image = 배경 그림(uploads/rack_rooms/),
+    objects = 기둥·출입문·항온항습기 등 JSON 목록 [{id, kind, label, x, y, w, h}]."""
+    __tablename__ = "rack_rooms"
+    id        = Column(String, primary_key=True)
+    site_id   = Column(String, ForeignKey("sites.id"), nullable=False, index=True)
+    name      = Column(String, default="")
+    cols      = Column(Integer, default=30)
+    rows      = Column(Integer, default=16)
+    bg_image  = Column(String, default="")
+    objects   = Column(Text, default="[]")
+    memo      = Column(Text, default="")
+    order_idx = Column(Integer, default=0)
+
+
+class Rack(Base):
+    """사이트의 랙 (랙 실장도). size = 42 / 36 U, 앞면만.
+    배치도: room_id(전산실) + floor_x/floor_y(격자 칸, 비면 배치도에 아직 안 놓음) + facing(앞면 방향 위/아래/왼쪽/오른쪽)."""
+    __tablename__ = "racks"
+    id        = Column(String, primary_key=True)
+    site_id   = Column(String, ForeignKey("sites.id"), nullable=False, index=True)
+    name      = Column(String, default="")
+    size      = Column(Integer, default=42)
+    location  = Column(String, default="")        # 전산실·열 위치 등
+    memo      = Column(Text, default="")
+    order_idx = Column(Integer, default=0)
+    room_id   = Column(String, nullable=True, index=True)
+    floor_x   = Column(Integer, nullable=True)
+    floor_y   = Column(Integer, nullable=True)
+    facing    = Column(String, default="아래")
+    items     = relationship("RackItem", cascade="all, delete", order_by="RackItem.u_pos.desc()")
+
+
+class RackItem(Base):
+    """랙에 놓인 것: 사이트 장비(device_id) 또는 패치 패널·블랭크·선반·PDU·기타(kind, label). u_pos = 맨 아래 U 번호."""
+    __tablename__ = "rack_items"
+    id        = Column(String, primary_key=True)
+    rack_id   = Column(String, ForeignKey("racks.id"), nullable=False, index=True)
+    device_id = Column(String, ForeignKey("devices.id"), nullable=True, index=True)
+    kind      = Column(String, default="장비")     # 장비 / 패치 패널 / 블랭크 / 선반 / PDU / 기타
+    label     = Column(String, default="")
+    u_pos     = Column(Integer, default=1)
+    u_size    = Column(Integer, default=1)
+    memo      = Column(String, default="")
+
 
 class DeviceConfig(Base):
     """장비 설정 백업 (SAN Switch: Brocade configupload / Cisco MDS running-config). 버전마다 1건, 내용은 암호화."""
@@ -689,6 +766,8 @@ def init_db():
     _ensure_column("car_profiles", "driver_name", "VARCHAR DEFAULT ''")
     _ensure_column("car_profiles", "biz_no", "VARCHAR DEFAULT ''")
     _ensure_column("car_trips", "driver", "VARCHAR DEFAULT ''")
+    for col, ddl in (("room_id", "VARCHAR"), ("floor_x", "INTEGER"), ("floor_y", "INTEGER"), ("facing", "VARCHAR DEFAULT '아래'")):
+        _ensure_column("racks", col, ddl)      # 전산실 배치도 (나중에 붙인 열)
     for col in ("dept", "position", "email", "approved_at"):
         _ensure_column("users", col, "VARCHAR DEFAULT ''")
     _ensure_column("users", "approved", "BOOLEAN DEFAULT 1")     # 기존 계정은 승인된 것으로 둔다

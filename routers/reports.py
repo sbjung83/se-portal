@@ -110,10 +110,28 @@ def _text_px(t: str, size: float) -> float:
     return sum(_ch_em(c) for c in t) * size * 96 / 72
 
 
+def _ungroup_cols(ws):
+    """양식의 열 너비가 묶음(<col min=9 max=12>)으로 저장돼 있으면 openpyxl 은 첫 열(I)에만 너비를 두고
+    J·K·L 을 읽을 때 기본값 13 으로 새로 만든다 → 칸 폭을 크게 어림해 줄을 덜 나누고(엑셀이 다시 줄바꿈),
+    저장할 때 겹치는 <col> 이 생긴다. 불러오자마자 열마다 따로 나눠 둔다."""
+    from openpyxl.utils import get_column_letter
+    from copy import copy as _cp
+    for key, dim in list(ws.column_dimensions.items()):
+        lo, hi = dim.min, dim.max
+        if not lo or not hi or hi <= lo:
+            continue
+        for i in range(lo + 1, hi + 1):
+            col = get_column_letter(i)
+            nd = _cp(dim)
+            nd.index, nd.min, nd.max = col, i, i
+            ws.column_dimensions[col] = nd
+        dim.max = lo
+
+
 def _avail_px(ws, cols: str, indent: int = 0) -> float:
-    """칸(병합이면 여러 열) 안에서 글자가 쓸 수 있는 폭 — 여백·들여쓰기를 빼고 4% 여유."""
+    """칸(병합이면 여러 열) 안에서 글자가 쓸 수 있는 폭 — 여백·들여쓰기를 빼고 8% 여유(엑셀이 글자 폭을 올림해 그려서 4%로는 엑셀이 다시 줄을 바꾼 일이 있었음)."""
     px = sum((ws.column_dimensions[c].width or 10) * 8 + 5 for c in cols)
-    return (px - 6 - indent * 10) * 0.96
+    return (px - 6 - indent * 10) * 0.92
 
 
 def _wrap(line: str, avail: float, size: float) -> list:
@@ -161,7 +179,7 @@ def _bullets(items, avail: float, size: float) -> str:
 
 def _wrapped_lines(ws, col: str, text, size: float = 15, width: float = None) -> float:
     """(팀 보고서 등 다른 곳 호환) 셀 글자 줄 수를 15pt 줄 기준으로."""
-    avail = ((width or ws.column_dimensions[col].width or 10) * 8 + 5 - 16) * 0.96
+    avail = ((width or ws.column_dimensions[col].width or 10) * 8 + 5 - 16) * 0.92
     return _count_lines(text, avail, size) * size / 15
 
 
@@ -411,6 +429,7 @@ def write_weekly_xlsx(data: dict, notes: str, confirmed: str) -> bytes:
         raise HTTPException(500, detail="주간보고서 양식 파일이 없습니다 (data/report_templates/weekly_report.xlsx)")
     wb = openpyxl.load_workbook(TEMPLATE_PATH)
     ws = wb.worksheets[0]
+    _ungroup_cols(ws)          # 묶음 열 너비를 열마다 (칸 폭 어림·저장 모두 정확히)
 
     rows = data["rows"]
     n_rows = max(len(rows), TPL_ROWS)

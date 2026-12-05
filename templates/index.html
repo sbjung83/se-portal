@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
 <title>SE Portal</title>
-<link rel="stylesheet" href="/static/css/style.css?v=110">
+<link rel="stylesheet" href="/static/css/style.css?v=115">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/9.1.2/marked.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/highlight.min.js"></script>
@@ -241,7 +241,7 @@
           <!-- 워런티 만료: 한 줄로 접어 두고 누르면 목록이 펼쳐진다 -->
           <details class="card dash-card dc-warr dash-warr">
             <summary class="dash-card-title">
-              <span>워런티 만료 <span id="dash-warranty-cnt" class="dcl-summary"></span></span>
+              <span>지원 만료 <span id="dash-warranty-cnt" class="dcl-summary"></span></span>
               <span class="dash-warr-hint"></span>
             </summary>
             <div class="dash-card-body">
@@ -286,6 +286,10 @@
       <div class="wr-top">
         <div class="page-title">사이트 관리</div>
         <input type="text" id="site-search" class="st-search" placeholder="사이트명 · 위치 · 담당자 · 메모 검색">
+        <div class="rk-findbox rk-findall">
+          <input type="search" id="rk-gq" placeholder="장비 위치 찾기 (시스템명 · S/N)" oninput="rkFindAll()" onfocus="rkFindAll()" autocomplete="off">
+          <div class="en-devpop" id="rk-gfind-pop" style="display:none"><div class="en-devlist" id="rk-gfind-list"></div></div>
+        </div>
         <button class="btn" onclick="exportSites()" title="사이트 목록과 전체 장비(워런티·OS 지원 종료 포함)를 엑셀로 내려받기">엑셀 내려받기</button>
         <button class="btn btn-primary" onclick="openAddSite()">+ 사이트 추가</button>
       </div>
@@ -728,6 +732,8 @@
     <div class="tabs">
       <div class="tab active" data-dtab="overview">개요</div>
       <div class="tab" data-dtab="devices">장비 리스트<span class="tab-cnt" id="tcnt-devices"></span></div>
+      <div class="tab" data-dtab="contracts">지원 계약<span class="tab-cnt" id="tcnt-contracts"></span></div>
+      <div class="tab" data-dtab="racks">랙 실장도<span class="tab-cnt" id="tcnt-racks"></span></div>
       <div class="tab" data-dtab="access">접속 정보<span class="tab-cnt" id="tcnt-access"></span></div>
       <div class="tab" data-dtab="reports">파일<span class="tab-cnt" id="tcnt-reports"></span></div>
       <div class="tab" data-dtab="notes">특이사항<span class="tab-cnt" id="tcnt-notes"></span></div>
@@ -743,6 +749,62 @@
         <button class="btn btn-sm btn-primary" onclick="openModal('modal-add-device');devTypeChanged('d')">+ 장비 추가</button>
       </div>
       <div id="device-table"></div>
+    </div>
+    <!-- 지원 계약 (routers/contracts.py): 워런티·백계약·자체 유지보수, 계약마다 장비 연결 -->
+    <div class="tab-pane" id="dtab-contracts">
+      <div class="dev-bar">
+        <input type="text" id="ct-search" placeholder="계약명, 계약처, 계약번호, 장비명 검색..." oninput="drawContracts()">
+        <div class="svh-tabs" id="ct-kind-tabs"></div>
+        <button class="btn btn-sm btn-primary" onclick="openContract()">+ 계약 추가</button>
+      </div>
+      <div id="contract-table"></div>
+    </div>
+    <!-- 랙 실장도 (routers/racks.py): 위 = 전산실 탭·위치 찾기, 가운데 = 전산실 배치도(격자 + 배경 그림, 랙을 끌어 놓음),
+         아래 = 랙 실장도(배치도에서 누른 랙, 안 누르면 그 전산실 랙 전체). 왼쪽 '랙에 없는 장비'를 끌어다 놓는다 -->
+    <div class="tab-pane" id="dtab-racks">
+      <div class="dev-bar">
+        <div class="svh-tabs" id="rk-room-tabs"></div>
+        <div class="rk-findbox">
+          <input type="search" id="rk-q" placeholder="시스템명 · S/N 으로 위치 찾기" oninput="rkFind()" onfocus="rkFind()" autocomplete="off">
+          <div class="en-devpop" id="rk-find-pop" style="display:none"><div class="en-devlist" id="rk-find-list"></div></div>
+        </div>
+        <button class="btn btn-sm" onclick="openRoom()">+ 전산실</button>
+        <button class="btn btn-sm btn-primary" onclick="openRack()">+ 랙 추가</button>
+      </div>
+      <!-- 전산실 배치도 -->
+      <div class="cl-panel rk-floor-panel" id="rk-floor-panel" style="display:none">
+        <div class="rk-floor-head">
+          <span class="pj-tbar-t" id="rk-floor-sum"></span>
+          <button class="btn btn-sm" onclick="openRoomObj()" title="기둥·출입문·항온항습기·UPS 등 표시 추가 (배치도에 놓인 뒤 끌어서 옮김)">+ 표시</button>
+          <button class="btn btn-sm" onclick="openRoom(_rkRoom)">전산실 수정 · 배경 그림</button>
+        </div>
+        <div class="rk-floor-wrap">
+          <div class="rk-floor-side">
+            <div class="rk-side-h">배치도에 없는 랙 <span id="rk-nofloor-cnt"></span></div>
+            <div class="rk-side-sub">끌어서 배치도에 놓기</div>
+            <div id="rk-nofloor"></div>
+          </div>
+          <div class="rk-floor-scroll"><div class="rk-floor" id="rk-floor"></div></div>
+        </div>
+      </div>
+      <!-- 랙 실장도 -->
+      <div class="pj-tbar rk-tbar">
+        <div class="svh-tabs" id="rk-rack-tabs" style="display:none"></div>
+        <span class="pj-tbar-t" id="rk-sum"></span>
+        <span class="svh-tabs" title="그림 크기">
+          <button class="svh-tab" data-rkz="0.4" onclick="rackZoom(0.4)">작게</button>
+          <button class="svh-tab" data-rkz="0.5" onclick="rackZoom(0.5)">보통</button>
+          <button class="svh-tab" data-rkz="0.7" onclick="rackZoom(0.7)">크게</button>
+        </span>
+      </div>
+      <div class="rk-wrap">
+        <div class="cl-panel rk-side">
+          <div class="rk-side-h">랙에 없는 장비 <span id="rk-un-cnt"></span></div>
+          <div class="rk-side-sub">끌어서 랙에 놓기</div>
+          <div id="rk-unplaced"></div>
+        </div>
+        <div class="rk-racks" id="rk-racks"></div>
+      </div>
     </div>
     <div class="tab-pane" id="dtab-access">
       <div class="dev-bar">
@@ -1419,6 +1481,130 @@
 </div>
 
 <!-- 장비 이력 (장비 리스트의 이력 버튼) -->
+<!-- 랙 추가·수정 -->
+<div class="overlay" id="modal-rack">
+  <div class="modal" style="width:min(460px,94vw)">
+    <div class="modal-head"><div class="modal-title" id="rk-title">랙 추가</div><button class="btn btn-sm" onclick="closeModal('modal-rack')">✕</button></div>
+    <input type="hidden" id="rk-id">
+    <div class="grid2">
+      <div class="form-row"><label>랙 이름 *</label><input type="text" id="rk-name" placeholder="예: A-01"></div>
+      <div class="form-row"><label>크기</label><select id="rk-size"><option value="42">42U</option><option value="36">36U</option></select></div>
+    </div>
+    <div class="grid2">
+      <div class="form-row"><label>전산실</label><select id="rk-room"></select></div>
+      <div class="form-row"><label>앞면 방향 <span class="en-hint">배치도에서</span></label><select id="rk-facing"><option>아래</option><option>위</option><option>왼쪽</option><option>오른쪽</option></select></div>
+    </div>
+    <div class="form-row"><label>위치 메모</label><input type="text" id="rk-loc" placeholder="예: 3열 5번째, 냉복도 쪽"></div>
+    <div class="form-row"><label>메모</label><textarea id="rk-memo" rows="2"></textarea></div>
+    <div class="form-actions">
+      <button class="btn" id="rk-del" style="color:var(--red-600)" onclick="deleteRack()">랙 삭제</button>
+      <button class="btn" id="rk-unfloor" style="margin-right:auto" onclick="rackOffFloor()" title="배치도에서만 빼기 (랙과 장비는 그대로)">배치도에서 빼기</button>
+      <button class="btn" onclick="closeModal('modal-rack')">취소</button>
+      <button class="btn btn-primary" onclick="saveRack()">저장</button>
+    </div>
+  </div>
+</div>
+
+<!-- 지원 계약 추가·수정 -->
+<div class="overlay" id="modal-contract">
+  <div class="modal" style="width:min(680px,94vw)">
+    <div class="modal-head"><div class="modal-title" id="ct-title">지원 계약 추가</div><button class="btn btn-sm" onclick="closeModal('modal-contract')">✕</button></div>
+    <input type="hidden" id="ct-id">
+    <div class="grid2">
+      <div class="form-row"><label>종류</label><select id="ct-kind" onchange="contractKindChanged()"><option>워런티</option><option>백계약</option><option>자체 유지보수</option></select></div>
+      <div class="form-row"><label>계약명</label><input type="text" id="ct-name" placeholder="예: 2026 서버 증설 납품, 스토리지 백계약"></div>
+    </div>
+    <div class="grid2">
+      <div class="form-row"><label id="ct-vendor-l">계약처</label><input type="text" id="ct-vendor" placeholder="벤더·총판 이름"></div>
+      <div class="form-row"><label>계약번호</label><input type="text" id="ct-no"></div>
+    </div>
+    <div class="pjf-grid3">
+      <div class="form-row"><label>시작일</label><input type="date" id="ct-start"></div>
+      <div class="form-row"><label>종료일(만료일) *</label><input type="date" id="ct-end"></div>
+      <div class="form-row"><label>지원 수준</label><input type="text" id="ct-sla" list="ct-sla-list" placeholder="예: 24x7 4시간, NBD"><datalist id="ct-sla-list"><option value="24x7 4시간"><option value="9x5 NBD"><option value="NBD"><option value="파트만"></datalist></div>
+    </div>
+    <div class="en-hint" id="ct-kind-hint" style="margin:-4px 0 10px"></div>
+    <div class="form-row"><label>대상 장비 <span class="en-hint" id="ct-dev-cnt"></span></label>
+      <input type="search" id="ct-dev-q" class="en-devq" placeholder="장비명 · 모델 · S/N 찾기" oninput="_ctDrawDevs()" style="margin-bottom:6px">
+      <div class="en-devlist" id="ct-dev-list" style="max-height:240px"></div></div>
+    <div class="form-row"><label>메모</label><textarea id="ct-memo" rows="2"></textarea></div>
+    <div class="form-actions">
+      <button class="btn" id="ct-del" style="margin-right:auto;color:var(--red-600)" onclick="deleteContract()">계약 삭제</button>
+      <button class="btn" onclick="closeModal('modal-contract')">취소</button>
+      <button class="btn btn-primary" onclick="saveContract()">저장</button>
+    </div>
+  </div>
+</div>
+
+<!-- 전산실 추가·수정 (배치도) -->
+<div class="overlay" id="modal-rack-room">
+  <div class="modal" style="width:min(520px,94vw)">
+    <div class="modal-head"><div class="modal-title" id="rr-title">전산실 추가</div><button class="btn btn-sm" onclick="closeModal('modal-rack-room')">✕</button></div>
+    <input type="hidden" id="rr-id">
+    <div class="form-row"><label>전산실 이름 *</label><input type="text" id="rr-name" placeholder="예: 본관 2층 전산실, 별관 DR실"></div>
+    <div class="grid2">
+      <div class="form-row"><label>격자 가로 (칸) <span class="en-hint">1칸 ≈ 600mm</span></label><input type="number" id="rr-cols" min="5" max="120"></div>
+      <div class="form-row"><label>격자 세로 (칸)</label><input type="number" id="rr-rows" min="5" max="80"></div>
+    </div>
+    <div class="form-row" id="rr-bg-row"><label>배경 그림 <span class="en-hint">가지고 있는 배치도 · 격자에 맞춰 흐리게 깔림 (PNG·JPG 10MB)</span></label>
+      <div style="display:flex;gap:8px;align-items:center"><span id="rr-bg-now" class="pj-tbar-t"></span>
+        <input type="file" id="rr-bg-file" accept=".png,.jpg,.jpeg,.webp" style="display:none" onchange="uploadRoomBg(event)">
+        <button class="btn btn-sm" onclick="$('rr-bg-file').click()">그림 올리기</button>
+        <button class="btn btn-sm" id="rr-bg-del" onclick="deleteRoomBg()">그림 빼기</button></div></div>
+    <div class="form-row"><label>메모</label><textarea id="rr-memo" rows="2"></textarea></div>
+    <div class="form-actions">
+      <button class="btn" id="rr-del" style="margin-right:auto;color:var(--red-600)" onclick="deleteRoom()">전산실 삭제</button>
+      <button class="btn" onclick="closeModal('modal-rack-room')">취소</button>
+      <button class="btn btn-primary" onclick="saveRoom()">저장</button>
+    </div>
+  </div>
+</div>
+
+<!-- 배치도 표시 (기둥·출입문 등) -->
+<div class="overlay" id="modal-rack-obj">
+  <div class="modal" style="width:min(420px,94vw)">
+    <div class="modal-head"><div class="modal-title" id="ro-title">표시 추가</div><button class="btn btn-sm" onclick="closeModal('modal-rack-obj')">✕</button></div>
+    <input type="hidden" id="ro-id">
+    <div class="grid2">
+      <div class="form-row"><label>종류</label><select id="ro-kind"><option>기둥</option><option>출입문</option><option>항온항습기</option><option>UPS</option><option>분전반</option><option>벽</option><option>기타</option></select></div>
+      <div class="form-row"><label>이름</label><input type="text" id="ro-label" placeholder="예: 항온항습기 #1"></div>
+    </div>
+    <div class="grid2">
+      <div class="form-row"><label>가로 (칸)</label><input type="number" id="ro-w" min="1" max="120"></div>
+      <div class="form-row"><label>세로 (칸)</label><input type="number" id="ro-h" min="1" max="80"></div>
+    </div>
+    <div class="form-actions">
+      <button class="btn" id="ro-del" style="margin-right:auto;color:var(--red-600)" onclick="deleteRoomObj()">삭제</button>
+      <button class="btn" onclick="closeModal('modal-rack-obj')">취소</button>
+      <button class="btn btn-primary" onclick="saveRoomObj()">저장</button>
+    </div>
+  </div>
+</div>
+
+<!-- 랙에 놓기·수정 -->
+<div class="overlay" id="modal-rack-item">
+  <div class="modal" style="width:min(520px,94vw)">
+    <div class="modal-head"><div class="modal-title" id="ri-title">랙에 놓기</div><button class="btn btn-sm" onclick="closeModal('modal-rack-item')">✕</button></div>
+    <input type="hidden" id="ri-id">
+    <div class="grid2">
+      <div class="form-row"><label>랙</label><select id="ri-rack"></select></div>
+      <div class="form-row"><label>종류</label><select id="ri-kind" onchange="rackItemKind()"><option>장비</option><option>패치 패널</option><option>블랭크</option><option>선반</option><option>PDU</option><option>기타</option></select></div>
+    </div>
+    <div class="form-row" id="ri-dev-row"><label>장비 <span class="en-hint" id="ri-dev-hint">이 사이트 장비 리스트에서 (랙에 없는 것)</span></label><select id="ri-dev" onchange="rackItemDev()"></select></div>
+    <div class="form-row" id="ri-label-row"><label>이름</label><input type="text" id="ri-label" placeholder="예: 패치 패널 1, 1U 블랭크"></div>
+    <div class="grid2">
+      <div class="form-row"><label>시작 위치 (맨 아래 U)</label><input type="number" id="ri-pos" min="1" max="42"></div>
+      <div class="form-row"><label>높이 (U)</label><input type="number" id="ri-size" min="1" max="12"></div>
+    </div>
+    <div class="form-row"><label>메모</label><input type="text" id="ri-memo" placeholder="예: 전원 PDU-A 7번, 레일 없음"></div>
+    <div class="form-actions">
+      <button class="btn" id="ri-del" style="margin-right:auto;color:var(--red-600)" onclick="deleteRackItem()">랙에서 빼기</button>
+      <button class="btn" onclick="closeModal('modal-rack-item')">취소</button>
+      <button class="btn btn-primary" onclick="saveRackItem()">저장</button>
+    </div>
+  </div>
+</div>
+
 <div class="overlay" id="modal-dev-history">
   <div class="modal modal-lg" style="width:900px">
     <div class="modal-head"><div class="modal-title" id="dh-title">장비 이력</div><button class="btn btn-sm" onclick="closeModal('modal-dev-history')">✕</button></div>
@@ -1448,7 +1634,7 @@
   <div class="modal" style="width:560px">
     <div class="modal-head"><div class="modal-title">아침 알림 설정</div><button class="btn btn-sm" onclick="closeModal('modal-notify')">✕</button></div>
     <div class="cp-note" style="margin:0 0 12px">매일 정한 시각에 메신저(Slack · Teams · Google Chat · Discord 등) 채널의 <b>웹훅 주소</b>로
-      오늘·내일 일정, 지연 건, 미처리 장애, 워런티·OS 지원 종료 임박 장비를 요약해 보냅니다.</div>
+      오늘·내일 일정, 지연 건, 미처리 장애, 지원(워런티·백계약·자체 유지보수)·OS 지원 종료 임박 장비를 요약해 보냅니다.</div>
     <div class="form-row"><label>웹훅 주소 <span id="nt-cur" class="nt-cur"></span></label>
       <input type="password" id="nt-url" placeholder="https://hooks.slack.com/services/... (비워 두면 지금 주소 그대로)" autocomplete="off">
       <label class="nt-chk" style="margin-top:6px"><input type="checkbox" id="nt-clear"> 저장된 주소 지우기</label></div>
@@ -1539,6 +1725,6 @@
 
 <div class="toast" id="toast"></div>
 
-<script src="/static/js/app.js?v=164"></script>
+<script src="/static/js/app.js?v=170"></script>
 </body>
 </html>

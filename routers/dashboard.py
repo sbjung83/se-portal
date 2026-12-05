@@ -8,6 +8,7 @@ from routers.sites import check_missing, contract_days, CONTRACT_WARN
 from routers.projects import _docs
 from routers import gcal, licenses
 import eos_match
+import support
 
 router = APIRouter(prefix="/api/engineers/{eng_id}/dashboard", tags=["dashboard"])
 
@@ -38,13 +39,13 @@ def get_dashboard(eng_id: str, db: Session = Depends(get_db)):
 
     site_by_id = {s.id: s for s in sites}
     expiring = []
-    for d in all_devices:
-        days = _warranty_days(d.warranty)
-        if days is not None and days <= 90:
+    for d in all_devices:   # 지원(워런티·백계약·자체 유지보수) 만료·90일 안 — support.py
+        sp = support.due(d)
+        if sp:
             site = site_by_id.get(d.site_id)
             expiring.append({
-                "id": d.id, "name": d.name,
-                "warranty": d.warranty, "warranty_days": days,
+                "id": d.id, "name": d.name, "kind": sp["kind"], "vendor": sp["vendor"],
+                "warranty": sp["end"], "warranty_days": sp["days"],
                 "site_id": d.site_id, "site_name": site.name if site else ""
             })
     expiring.sort(key=lambda x: x["warranty_days"])

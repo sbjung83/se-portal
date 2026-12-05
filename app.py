@@ -5,7 +5,7 @@ from fastapi.requests import Request
 from fastapi.responses import HTMLResponse
 from contextlib import asynccontextmanager
 from database import init_db
-from routers import auth, sites, logs, dashboard, schedules, issues, site_checklist, projects, technotes, development, incidents, reports, gcal, entries, lab, remote, leaves, carlog, carrepair, expenses, eos, notify, licenses, sanconfig, team
+from routers import auth, sites, logs, dashboard, schedules, issues, site_checklist, projects, technotes, development, incidents, reports, gcal, entries, lab, remote, leaves, carlog, carrepair, expenses, eos, notify, licenses, sanconfig, team, racks, contracts
 from routers.auth import require_login, require_admin, require_lead
 import os, asyncio
 
@@ -83,6 +83,9 @@ _LOGIN = [Depends(require_login)]
 app.include_router(dashboard.router, dependencies=_LOGIN)
 app.include_router(sites.router, dependencies=_LOGIN)
 app.include_router(sanconfig.router, dependencies=_LOGIN)   # SAN Switch 설정 백업 (장비별)
+app.include_router(racks.router, dependencies=_LOGIN)       # 랙 실장도 (사이트별)
+app.include_router(contracts.router, dependencies=_LOGIN)   # 장비 지원 계약 (워런티·백계약·자체 유지보수)
+app.include_router(racks.search_router, dependencies=_LOGIN)   # 모든 사이트에서 장비 위치 찾기
 app.include_router(projects.router, dependencies=_LOGIN)
 app.include_router(logs.router, dependencies=_LOGIN)
 app.include_router(schedules.router, dependencies=_LOGIN)

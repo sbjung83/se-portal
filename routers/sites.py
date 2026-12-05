@@ -12,6 +12,7 @@ from datetime import datetime, date
 from urllib.parse import quote
 import uuid, os, shutil, io, re
 import eos_match
+import support
 
 CYCLES       = ("", "월간", "분기")                     # 점검 주기 (계약)
 REPORT_CATS  = ("점검표", "구성도", "기타")              # 사이트 파일 구분
@@ -71,8 +72,7 @@ def _site_status(s, today, ym):
     }
 
 def _site_dict(s, idx=None):
-    expiring = sum(1 for d in s.devices
-                   if _warranty_days(d.warranty) is not None and _warranty_days(d.warranty) <= 90)
+    expiring = sum(1 for d in s.devices if support.due(d))   # 지원(워런티·백계약·자체 유지보수) 만료·90일 안 (철수 제외)
     # OS 지원 종료·임박 장비 수 (idx = eos_match.load_index, 없으면 계산하지 않음)
     eos_cnt = sum(1 for d in s.devices if eos_match.device_alert(d, idx))
     return {
@@ -194,13 +194,14 @@ def site_overview(eng_id: str, site_id: str, db: Session = Depends(get_db)):
     eos = sorted(({"id": d.id, "name": d.name, "os": d.os, **m} for d in s.devices
                   for m in [eos_match.device_alert(d, idx)] if m),
                  key=lambda x: (x["eol"] if x["eol"][:1].isdigit() else "0"))
-    warranty = sorted(({"id": d.id, "name": d.name, "warranty": d.warranty, "warranty_days": _warranty_days(d.warranty)}
-                       for d in s.devices if _warranty_days(d.warranty) is not None and _warranty_days(d.warranty) <= 90),
+    warranty = sorted(({"id": d.id, "name": d.name, "warranty": sp["end"], "warranty_days": sp["days"], "kind": sp["kind"],
+                        "vendor": sp["vendor"]} for d in s.devices for sp in [support.due(d)] if sp),
                       key=lambda x: x["warranty_days"])
     return {
         "site": _site_dict(s, idx),
         "today": today,
-        "counts": {"devices": len(s.devices), "no_warranty": sum(1 for d in s.devices if not d.warranty),
+        "counts": {"devices": len(s.devices),
+                   "no_warranty": sum(1 for d in s.devices if d.status != "철수" and not support.device_support(d)),
                    "accesses": len(s.accesses), "reports": len(s.reports), "notes": len(s.notes)},
         "schedules_pending": [sch(x) for x in pending[:6]],
         "schedules_done": [sch(x) for x in done[:3]],
@@ -286,6 +287,7 @@ def _dev_dict(d, idx=None):
         "dev_type": d.dev_type, "os": d.os, "firmware": d.firmware or "", "purchase": d.purchase,
         "warranty": d.warranty, "status": d.status, "memo": d.memo,
         "warranty_days": _warranty_days(d.warranty),
+        "support": support.device_support(d),     # 지금 지원 (계약 또는 워런티 날짜) — support.py
         "eos": eos_match.match_os(d.os, idx) if idx else None,
     }
 

@@ -108,7 +108,7 @@ STATUS_COLS = [("F", "정기점검"), ("G", "장애지원"), ("H", "기술지원
 
 def _avail(widths: dict, cols: str, indent: int = 1) -> float:
     """첫 시트 칸(병합이면 여러 열) 안에서 글자가 쓸 수 있는 폭 px (reports._avail_px 와 같은 계산)."""
-    return (sum(widths.get(c, 8.5) * 8 + 5 for c in cols) - 6 - indent * 10) * 0.96
+    return (sum(widths.get(c, 8.5) * 8 + 5 for c in cols) - 6 - indent * 10) * 0.92
 
 
 def _row_h(*cells, low: float = 22) -> float:

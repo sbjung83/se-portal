@@ -1554,3 +1554,81 @@ th.act-h.r{text-align:right}
 .san-opt[open]>summary{margin-bottom:6px}
 .san-skip{padding:8px 12px;border:1px solid var(--line);background:var(--card-bg);line-height:1.8;color:var(--slate-600)}
 .san-skip b{color:var(--slate-800);margin-right:6px}
+
+/* 랙 실장도 (사이트 상세 '랙 실장도' 탭) — 랙 틀은 장비 그림과 어울리게 어두운 slate, 나머지는 기존 부품 */
+.rk-wrap{display:flex;gap:16px;align-items:flex-start}
+.rk-side{width:210px;flex-shrink:0;margin:0;position:sticky;top:0;max-height:70vh;overflow:auto}
+.rk-side-h{background:var(--head-bg);color:var(--head-text);font-size:12.5px;font-weight:700;padding:8px 10px}
+.rk-side-h span{color:var(--text-muted);font-weight:600;margin-left:2px}
+.rk-side-sub{font-size:11.5px;color:var(--slate-400);padding:6px 10px 2px}
+.rk-un{padding:6px 10px;border-bottom:1px solid var(--line-soft);cursor:grab;font-size:12px}
+.rk-un:hover{background:var(--slate-50)}
+.rk-un-n{display:block;font-weight:600;color:var(--slate-800);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rk-un-m{display:block;color:var(--text-muted);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rk-racks{display:flex;gap:22px;flex-wrap:wrap;align-items:flex-start;flex:1;min-width:0}
+.rk-rack{flex-shrink:0;max-width:100%}
+.rk-head{display:flex;align-items:center;gap:8px;font-size:13px;margin-bottom:6px}
+.rk-head b{color:var(--slate-900)}
+.rk-head span{color:var(--text-muted);font-size:12px;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rk-frame{display:flex;background:var(--slate-700);border-radius:6px;padding:8px 0 8px 0;user-select:none}
+.rk-nums{width:22px;font-size:9.5px;color:var(--slate-400);text-align:center;font-family:Arial,sans-serif}
+.rk-nums div{display:flex;align-items:center;justify-content:center;border-top:1px solid var(--slate-600);box-sizing:border-box}
+.rk-body{position:relative;background:var(--slate-900);background-image:repeating-linear-gradient(to bottom,transparent 0,transparent calc(var(--uh) - 1px),#1f2937 calc(var(--uh) - 1px),#1f2937 var(--uh));cursor:copy}
+.rk-item{position:absolute;left:0;right:0;cursor:grab;overflow:hidden}
+.rk-item svg{display:block;width:100%;height:100%}
+.rk-item:hover{outline:2px solid var(--blue-500);outline-offset:-1px;z-index:1}
+.rk-item.rk-off{opacity:.45}
+.rk-ghost{display:none;position:absolute;left:0;right:0;z-index:2;pointer-events:none;border:2px dashed var(--blue-500);background:rgba(59,130,246,.22);color:#fff;font-size:11px;font-weight:700;align-items:center;justify-content:center}
+.rk-ghost.bad{border-color:var(--red-600);background:rgba(220,38,38,.25)}
+.rk-lbls{position:relative;width:260px;background:var(--card-bg);margin-right:8px;border-radius:0 3px 3px 0}
+.rk-lbl{position:absolute;left:0;right:0;padding:0 8px;display:flex;flex-direction:column;justify-content:center;border-top:1px solid var(--line-soft);border-bottom:1px solid var(--line-soft);font-size:11.5px;line-height:1.25;cursor:pointer;overflow:hidden}
+.rk-lbl:hover{background:var(--blue-50)}
+.rk-lbl b{color:var(--slate-800);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rk-lbl span{color:var(--text-muted);font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rk-lbl-etc b{color:var(--text-muted);font-weight:500}
+/* 랙 실장도: 전산실 배치도·위치 찾기 */
+.rk-findbox{position:relative;flex:1;min-width:200px;max-width:380px;margin-left:auto}
+.rk-findbox input{width:100%;min-width:0}
+.rk-findbox .en-devpop{left:auto;width:min(520px,80vw)}
+.rk-findall{flex:0 1 300px;margin-left:0}
+.rk-findall input{padding:7px 12px;border:1px solid var(--line-strong);border-radius:7px;background:#fff;font-size:13px;font-family:inherit}
+.rk-findall input:focus{outline:none;border-color:var(--brand)}
+.rk-hit{display:flex;align-items:center;gap:8px;padding:6px 10px;border-top:1px solid var(--line);font-size:12.5px;cursor:pointer;color:var(--slate-800)}
+.rk-hit:first-child{border-top:none}
+.rk-hit:hover{background:var(--slate-50)}
+.rk-hit b{font-weight:600;white-space:nowrap}
+.rk-hit .en-devmeta{flex:1}
+.rk-hit-at{flex-shrink:0;font-size:11.5px;font-weight:600;color:var(--navy);background:var(--navy-50);padding:1px 7px;border-radius:4px;white-space:nowrap}
+.rk-hit-at.none{color:var(--slate-400);background:var(--slate-100);font-weight:500}
+.rk-floor-panel{padding:0;margin-bottom:14px}
+.rk-floor-head{display:flex;align-items:center;gap:8px;padding:8px 10px;background:var(--head-bg);border-bottom:1px solid var(--line)}
+.rk-floor-head .pj-tbar-t{color:var(--head-text)}
+.rk-floor-wrap{display:flex;align-items:flex-start}
+.rk-floor-side{width:180px;flex-shrink:0;border-right:1px solid var(--line);max-height:420px;overflow:auto;align-self:stretch}
+.rk-floor-side .rk-side-h{background:var(--slate-50)}
+.rk-floor-scroll{flex:1;min-width:0;overflow:auto;max-height:520px;padding:12px}
+.rk-floor{position:relative;background-color:var(--card-bg);background-image:linear-gradient(to right,var(--slate-200) 1px,transparent 1px),linear-gradient(to bottom,var(--slate-200) 1px,transparent 1px);background-size:var(--cell) var(--cell);border:1px solid var(--line-strong);user-select:none}
+.rk-bg{position:absolute;inset:0;width:100%;height:100%;object-fit:fill;opacity:.35;pointer-events:none}
+.rk-obj{position:absolute;display:flex;align-items:center;justify-content:center;font-size:10.5px;color:var(--slate-600);cursor:grab;overflow:hidden;text-align:center;line-height:1.1;background:var(--slate-200);border:1px solid var(--slate-400)}
+.rk-obj-col{background:var(--slate-500);border-color:var(--slate-600)}
+.rk-obj-wall{background:var(--slate-600);border-color:var(--slate-700)}
+.rk-obj-door{background:transparent;border:2px dashed var(--slate-500)}
+.rk-obj:hover{outline:2px solid var(--blue-500)}
+.rk-fr{position:absolute;display:flex;align-items:center;justify-content:center;background:var(--navy);color:#fff;font-size:10px;font-weight:700;cursor:pointer;border:3px solid var(--navy);box-sizing:border-box;overflow:hidden;z-index:1}
+.rk-fr span{writing-mode:horizontal-tb;white-space:nowrap;transform-origin:center}
+.rk-face-t,.rk-face-b{flex-direction:column}
+.rk-face-t span,.rk-face-b span{writing-mode:vertical-rl;text-orientation:mixed}
+.rk-face-b{border-bottom-color:var(--amber-600)}.rk-face-t{border-top-color:var(--amber-600)}
+.rk-face-l{border-left-color:var(--amber-600)}.rk-face-r{border-right-color:var(--amber-600)}
+.rk-fr:hover{background:var(--slate-700)}
+.rk-fr.on{background:var(--accent);border-color:var(--accent)}
+.rk-fr.on.rk-face-b{border-bottom-color:var(--amber-600)}.rk-fr.on.rk-face-t{border-top-color:var(--amber-600)}.rk-fr.on.rk-face-l{border-left-color:var(--amber-600)}.rk-fr.on.rk-face-r{border-right-color:var(--amber-600)}
+.rk-fghost{display:none;position:absolute;z-index:3;pointer-events:none;border:2px dashed var(--blue-500);background:rgba(59,130,246,.25)}
+.rk-fghost.bad{border-color:var(--red-600);background:rgba(220,38,38,.25)}
+.rk-tbar{margin-bottom:8px}
+.rk-flash{outline:3px solid var(--amber-600)!important;outline-offset:1px;z-index:4;animation:rkFlash .5s ease-in-out 6 alternate}
+@keyframes rkFlash{from{outline-color:var(--amber-600)}to{outline-color:transparent}}
+.rk-findall .en-devpop{width:min(660px,86vw)}
+/* 지원 계약 탭: 끝났거나 다른 계약으로 이어진 계약은 흐리게, 지원 없는 장비 안내 */
+.dev-tbl tr.ct-past td{color:var(--slate-400)}
+.ct-nosup{color:var(--amber-700)}

@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 
 import database
 import eos_match
+import support
 import secure_store
 from database import get_db, NotifySetting, Engineer, Site, Device, Schedule, WorkPlan, Incident, Issue
 from routers.technotes import support_only
@@ -158,15 +159,12 @@ def build_digest(db: Session, eng_id: str, now: Optional[datetime] = None):
     live = [s.id for s in sites]
     devs = db.query(Device).filter(Device.site_id.in_(live)).all() if live else []
     warr = []
-    for d in devs:
-        try:
-            left = (datetime.strptime(d.warranty, "%Y-%m-%d").date() - now.date()).days
-        except (TypeError, ValueError):
-            continue
-        if 0 <= left <= 30:
-            warr.append((left, f"{site_name.get(d.site_id, '')} {d.name} — {d.warranty} (D-{left})"))
+    for d in devs:   # 지원(워런티·백계약·자체 유지보수) 30일 안 만료 — support.py
+        sp = support.due(d)
+        if sp and 0 <= sp["days"] <= 30:
+            warr.append((sp["days"], f"{site_name.get(d.site_id, '')} {d.name} — {sp['kind']} {sp['end']} (D-{sp['days']})"))
     if warr:
-        sections.append((f"워런티 30일 이내 만료 {len(warr)}대", [x[1] for x in sorted(warr)]))
+        sections.append((f"지원 30일 이내 만료 {len(warr)}대", [x[1] for x in sorted(warr)]))
 
     idx = eos_match.load_index(db)
     eos_soon, eos_end = [], 0
