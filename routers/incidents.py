@@ -197,7 +197,7 @@ def _fmt_min(m) -> str:
 def build_incident_workbook(inc: Incident, engineer_name: str):
     from openpyxl import Workbook
     from openpyxl.styles import Font, Border, Side, Alignment, PatternFill
-    from routers.technotes import _line_count
+    from routers.technotes import _fit       # 칸 폭에 맞춰 직접 줄 나눔 → 행 높이 = 줄 수 (작업계획서와 같음)
 
     wb = Workbook()
     ws = wb.active
@@ -206,7 +206,6 @@ def build_incident_workbook(inc: Incident, engineer_name: str):
     border = Border(left=thin, right=thin, top=thin, bottom=thin)
     center = Alignment(horizontal="center", vertical="center", wrap_text=True)
     left = Alignment(horizontal="left", vertical="center", wrap_text=True)
-    left_top = Alignment(horizontal="left", vertical="top", wrap_text=True)
     f_title = Font(name="맑은 고딕", size=18, bold=True)
     f_section = Font(name="맑은 고딕", size=11, bold=True, color="FFFFFF")
     f_label = Font(name="맑은 고딕", size=10, bold=True)
@@ -217,8 +216,10 @@ def build_incident_workbook(inc: Incident, engineer_name: str):
     for c, w in _R_WIDTHS.items():
         ws.column_dimensions[c].width = w
 
-    def width(c1, c2):
-        return sum(_R_WIDTHS[c] for c in _R_COLS[_R_COLS.index(c1):_R_COLS.index(c2) + 1])
+    def fit(v, cols):
+        return _fit(v, cols, _R_WIDTHS)
+
+    lines = lambda *vs: max(str(v).count("\n") + 1 for v in vs)
 
     def put(rng, value=None, font=f_body, align=left, fill=None):
         for row_cells in (ws[rng] if ":" in rng else [[ws[rng]]]):
@@ -232,7 +233,7 @@ def build_incident_workbook(inc: Incident, engineer_name: str):
         tl.value, tl.font, tl.alignment = value, font, align
 
     def height(r, lines, min_h=22):
-        ws.row_dimensions[r].height = min(max(min_h, lines * 15 + 8, ws.row_dimensions[r].height or 0), 409)
+        ws.row_dimensions[r].height = min(max(min_h, lines * 15 + 6, ws.row_dimensions[r].height or 0), 409)
 
     row = 1
     put("A1:E4", "장 애 처 리 보 고 서", font=f_title, align=center)
@@ -253,20 +254,20 @@ def build_incident_workbook(inc: Incident, engineer_name: str):
 
     def full(label, value, empty="-", min_lines=1):
         nonlocal row
-        value = (value or "").strip() or empty
+        value = fit((value or "").strip() or empty, "CDEFG")
         put(f"A{row}:B{row}", label, font=f_label, align=center, fill=fill_label)
-        put(f"C{row}:G{row}", value, align=left_top if min_lines > 1 or "\n" in value else left)
-        height(row, max(min_lines, _line_count(value, width("C", "G"))))
+        put(f"C{row}:G{row}", value)                     # 세로 가운데 — 라벨과 같은 높이에
+        height(row, max(min_lines, lines(value)))
         row += 1
 
     def pair(l1, v1, l2, v2):
         nonlocal row
-        v1, v2 = (v1 or "").strip() or "-", (v2 or "").strip() or "-"
+        v1, v2 = fit((v1 or "").strip() or "-", "CD"), fit((v2 or "").strip() or "-", "G")
         put(f"A{row}:B{row}", l1, font=f_label, align=center, fill=fill_label)
         put(f"C{row}:D{row}", v1)
         put(f"E{row}:F{row}", l2, font=f_label, align=center, fill=fill_label)
         put(f"G{row}", v2)
-        height(row, max(_line_count(v1, width("C", "D")), _line_count(v2, width("G", "G"))))
+        height(row, lines(v1, v2))
         row += 1
 
     section("1. 장애 개요")
@@ -302,13 +303,15 @@ def build_incident_workbook(inc: Incident, engineer_name: str):
         name = p.get("name") or ""
         if p.get("note"):
             name += f"\n({p['note']})"
+        name = fit(name, "BC")
+        pn, old, new = fit(p.get("part_no") or "", "D"), fit(p.get("old_sn") or "", "F"), fit(p.get("new_sn") or "", "G")
         put(f"A{row}", n, align=center)
         put(f"B{row}:C{row}", name)
-        put(f"D{row}", p.get("part_no") or "", align=center)
+        put(f"D{row}", pn, align=center)
         put(f"E{row}", p.get("qty") or 1, align=center)
-        put(f"F{row}", p.get("old_sn") or "", align=center)
-        put(f"G{row}", p.get("new_sn") or "", align=center)
-        height(row, max(_line_count(name, width("B", "C")), _line_count(p.get("part_no") or "", 16)))
+        put(f"F{row}", old, align=center)
+        put(f"G{row}", new, align=center)
+        height(row, lines(name, pn, old, new))
         row += 1
     row += 1
 

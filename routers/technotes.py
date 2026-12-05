@@ -260,24 +260,54 @@ def delete_work_plan(eng_id: str, plan_id: str, db: Session = Depends(get_db)):
 # ── 작업계획서 엑셀 생성 ─────────────────────────
 # 레이아웃은 작업 계획 작성/수정 모달과 동일한 구성(1.기본 정보 / 2.작업 개요 / 3.MOP / 4.추가 계획)을 따른다.
 _XL_COLS = ['A', 'B', 'C', 'D', 'E', 'F']
-_XL_WIDTHS = {'A': 6, 'B': 24, 'C': 46, 'D': 12, 'E': 14, 'F': 20}
-_LINE_HEIGHT = 15  # 10pt 맑은 고딕 한 줄 높이(pt)
+# A4 가로(인쇄 폭 277mm, 가로 1페이지 맞춤): 작업 상세(C)를 넓게 — CLI 한 줄(약 90자)이 줄바꿈 없이 들어가게
+_XL_WIDTHS = {'A': 5, 'B': 38, 'C': 78, 'D': 12, 'E': 14, 'F': 20}
+_LINE_HEIGHT = 15  # 10pt 맑은 고딕 한 줄 높이(pt) — 엑셀 기본 행 높이와 같은 값
+_PAD = 6           # 칸 위아래 여백(pt)
 
 
-def _text_width(s: str) -> int:
-    """엑셀 열 너비 단위 기준 대략적인 표시 폭 (한글/전각 = 2, 그 외 = 1)."""
-    return sum(2 if ord(ch) > 0x2E7F else 1 for ch in s)
+def _text_px(t: str, mono: bool = False) -> float:
+    """10pt 글자 폭(px). 맑은 고딕은 주간보고서와 같은 글자별 폭(reports._ch_em),
+    Consolas(작업 상세)는 영문 0.55em·한글(대체 글꼴) 1em."""
+    from routers.reports import _ch_em
+    em = 10 * 96 / 72
+    return sum((0.55 if ord(c) < 0x2E80 else 1.0) if mono else _ch_em(c) for c in t) * em
 
 
-def _line_count(text, width_units: float) -> int:
-    """주어진 너비(열 너비 합)에서 줄바꿈 포함 몇 줄로 표시될지 추정."""
+def _avail(cols: str, widths: dict = None) -> float:
+    """칸(병합이면 여러 열)의 글자 폭(px): 열 너비 1 = 7px(기본 글꼴 Calibri 11) + 열마다 5px, 안 여백 6px, 8% 여유."""
+    return (sum((widths or _XL_WIDTHS)[c] * 7 + 5 for c in cols) - 6) * 0.92
+
+
+def _fit(text, cols: str, widths: dict = None) -> str:
+    """맑은 고딕 글을 칸 폭에 맞게 직접 줄 나눔(주간보고서 _hang_text 와 같음, '- '·'1. ' 줄은 둘째 줄을 그 뒤에 맞춤).
+    엑셀이 줄을 다시 바꾸지 않으므로 줄 수 = 행 높이 계산과 같다."""
+    from routers.reports import _hang_text
+    return _hang_text(str(text), _avail(cols, widths), 10) if text not in (None, "") else text
+
+
+def _line_count(text, width_units: float, mono: bool = False) -> int:
+    """주어진 너비(열 너비 합)에서 엑셀이 몇 줄로 나눌지 (띄어쓰기 단위 줄바꿈, 긴 단어는 글자 단위).
+    열 너비 1 = 7px(통합 문서 기본 글꼴 Calibri 11) + 칸마다 5px, 칸 안 여백·엑셀의 올림을 감안해 8% 여유."""
     if text is None or text == "":
         return 1
-    usable = max(width_units - 2, 4)
+    avail = (width_units * 7 + 5 - 6) * 0.92
     total = 0
     for line in str(text).split('\n'):
-        w = _text_width(line)
-        total += max(1, -(-w // int(usable)))
+        n, cur = 1, ""
+        for tok in re.findall(r"\S+\s*", line):
+            if _text_px(cur + tok.rstrip(), mono) <= avail:
+                cur += tok
+                continue
+            if cur:
+                n += 1
+            cur = ""
+            for ch in tok:                      # 칸보다 긴 단어는 글자 단위로
+                if cur and _text_px(cur + ch, mono) > avail:
+                    n += 1
+                    cur = ""
+                cur += ch
+        total += n
     return total
 
 
@@ -325,13 +355,13 @@ def _build_work_plan_workbook(plan, engineer_name: str) -> Workbook:
     border = Border(left=thin, right=thin, top=thin, bottom=thin)
     center = Alignment(horizontal='center', vertical='center', wrap_text=True)
     left = Alignment(horizontal='left', vertical='center', wrap_text=True)
-    left_top = Alignment(horizontal='left', vertical='top', wrap_text=True)
 
     f_title = Font(name='맑은 고딕', size=18, bold=True)
     f_section = Font(name='맑은 고딕', size=11, bold=True, color="FFFFFF")
     f_header = Font(name='맑은 고딕', size=10, bold=True)
     f_label = Font(name='맑은 고딕', size=10, bold=True)
     f_body = Font(name='맑은 고딕', size=10)
+    f_cli = Font(name='Consolas', size=10)      # 작업 상세(CLI): 고정폭 — 한글은 엑셀이 대체 글꼴로 표시
 
     fill_section = PatternFill("solid", start_color="2F5597", end_color="2F5597")
     fill_header = PatternFill("solid", start_color="D9E1F2", end_color="D9E1F2")
@@ -356,7 +386,7 @@ def _build_work_plan_workbook(plan, engineer_name: str) -> Workbook:
         return tl
 
     def set_height(r: int, lines: int, min_h: float = 22):
-        h = max(min_h, lines * _LINE_HEIGHT + 8)
+        h = max(min_h, lines * _LINE_HEIGHT + _PAD)
         cur = ws.row_dimensions[r].height or 0
         ws.row_dimensions[r].height = min(max(cur, h), 409)
 
@@ -381,23 +411,23 @@ def _build_work_plan_workbook(plan, engineer_name: str) -> Workbook:
     def full_row(label: str, value, empty_text="-", min_lines=1):
         """라벨(A:B) + 값(C:F) 한 줄. 값 길이에 맞춰 행 높이 자동 계산."""
         nonlocal row
-        value = (value or "").strip() or empty_text
+        value = _fit((value or "").strip() or empty_text, 'CDEF')
         put(f'A{row}:B{row}', label, font=f_label, align=center, fill=fill_label)
-        put(f'C{row}:F{row}', value, align=left_top if min_lines > 1 or '\n' in value else left)
-        lines = max(min_lines, _line_count(value, _span_width('C', 'F')))
+        put(f'C{row}:F{row}', value, align=left)          # 세로 가운데 — 라벨과 같은 높이에 (높이는 내용에 맞춤)
+        lines = max(min_lines, value.count('\n') + 1)
         set_height(row, lines)
         row += 1
 
     def pair_row(l1: str, v1, l2: str, v2):
         """라벨(A:B) + 값(C:D) + 라벨(E) + 값(F)."""
         nonlocal row
-        v1 = (v1 or "").strip() or "-"
-        v2 = (v2 or "").strip() or "-"
+        v1 = _fit((v1 or "").strip() or "-", 'CD')
+        v2 = _fit((v2 or "").strip() or "-", 'F')
         put(f'A{row}:B{row}', l1, font=f_label, align=center, fill=fill_label)
         put(f'C{row}:D{row}', v1)
         put(f'E{row}', l2, font=f_label, align=center, fill=fill_label)
         put(f'F{row}', v2)
-        lines = max(_line_count(v1, _span_width('C', 'D')), _line_count(v2, _XL_WIDTHS['F']))
+        lines = max(v1.count('\n'), v2.count('\n')) + 1
         set_height(row, lines)
         row += 1
 
@@ -416,7 +446,7 @@ def _build_work_plan_workbook(plan, engineer_name: str) -> Workbook:
     section("2. 작업 개요")
     full_row("작업 목적", plan.purpose, min_lines=2)
     full_row("작업 영향도", plan.impact)
-    full_row("사전 준비사항", plan.prerequisites, empty_text="해당 없음")
+    full_row("사전 준비사항", plan.prerequisites, empty_text="해당 없음", min_lines=2 if '\n' in (plan.prerequisites or '') else 1)
     row += 1
 
     # --- 3. 상세 작업 절차 (MOP) ---
@@ -434,12 +464,13 @@ def _build_work_plan_workbook(plan, engineer_name: str) -> Workbook:
         row += 3
     else:
         for idx, cols in enumerate(mop_rows, 1):
-            values = [idx] + cols
+            values = [idx] + [v if i == 1 else _fit(v, _XL_COLS[i + 1]) for i, v in enumerate(cols)]   # 작업 상세(CLI)는 그대로
             lines = 1
             for i, v in enumerate(values):
                 col = _XL_COLS[i]
-                put(f'{col}{row}', v, align=center if col in ('A', 'D', 'E') else left)
-                lines = max(lines, _line_count(v, _XL_WIDTHS[col]))
+                put(f'{col}{row}', v, font=f_cli if col == 'C' else f_body,
+                    align=center if col in ('A', 'D', 'E') else left)     # 한 줄의 칸은 모두 세로 가운데
+                lines = max(lines, _line_count(v, _XL_WIDTHS[col], mono=col == 'C'))
             set_height(row, lines)
             row += 1
     row += 1
@@ -449,10 +480,10 @@ def _build_work_plan_workbook(plan, engineer_name: str) -> Workbook:
     full_row("작업 후 확인사항", plan.verification, empty_text="해당 없음", min_lines=2)
     full_row("비상 계획\n(Rollback)", plan.rollback_plan, empty_text="해당 없음", min_lines=2)
 
-    # --- 인쇄/보기 설정: A4 세로, 가로 1페이지 맞춤 ---
+    # --- 인쇄/보기 설정: A4 가로, 가로 1페이지 맞춤 ---
     ws.sheet_view.showGridLines = False
     ws.page_setup.paperSize = ws.PAPERSIZE_A4
-    ws.page_setup.orientation = ws.ORIENTATION_PORTRAIT
+    ws.page_setup.orientation = ws.ORIENTATION_LANDSCAPE
     ws.page_setup.fitToWidth = 1
     ws.page_setup.fitToHeight = 0
     ws.sheet_properties.pageSetUpPr.fitToPage = True

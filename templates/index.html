@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
 <title>SE Portal</title>
-<link rel="stylesheet" href="/static/css/style.css?v=121">
+<link rel="stylesheet" href="/static/css/style.css?v=122">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/9.1.2/marked.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/highlight.min.js"></script>
@@ -1379,7 +1379,8 @@
           </div>
         </div></div>
       <div class="grid3">
-        <div class="form-row"><label><span id="wp-day-lbl">날짜</span> *</label><input type="date" id="wp-day" onchange="entrySyncOccurred()"></div>
+        <div class="form-row"><label><span id="wp-day-lbl">날짜</span> *<span class="en-hint" id="wp-end-hint"> · 여러 날이면 끝나는 날도</span></label>
+          <div class="en-days"><input type="date" id="wp-day" onchange="entrySyncOccurred()"><span id="wp-end-wrap"><span class="en-days-sep">~</span><input type="date" id="wp-end" title="여러 날 일정의 마지막 날 (하루면 비워 둠) — 주간보고서 지원일자가 '11/30~12/01'로 들어갑니다"></span></div></div>
         <div class="form-row"><label><span id="wp-time-lbl">시간</span> <span class="en-hint">선택</span></label><input type="time" id="wp-time" onchange="entrySyncOccurred()"></div>
         <div class="form-row" id="wp-status-row"><label>상태 <span class="en-hint" id="wp-status-hint"></span></label><select id="wp-status"><option>예정</option><option>완료</option></select></div>
       </div>
@@ -1407,13 +1408,14 @@
               <option>높음 (서비스 중단 발생)</option>
             </select>
           </div>
-          <div class="form-row"><label>사전 준비사항</label><input type="text" id="wp-prerequisites" placeholder="예: 백업 확인, 관련 담당자 통보"></div>
+          <div></div>
         </div>
+        <div class="form-row"><label>사전 준비사항</label><textarea id="wp-prerequisites" class="ta-grow" style="min-height:60px" placeholder="예: 백업 확인, 관련 담당자 통보, 점검 명령 (여러 줄 가능)"></textarea></div>
         <div class="form-row"><label>상세 작업 절차 (MOP)</label>
           <div class="form-desc">칸에 바로 입력하세요. 작업 상세는 여러 줄 입력 가능, 엑셀에서 여러 행/열을 복사해 붙여넣을 수 있습니다. (No.는 자동 생성)</div>
           <div class="mop-grid" id="wp-mop"></div></div>
-        <div class="form-row"><label>작업 후 확인사항</label><textarea id="wp-verification" style="min-height:60px" placeholder="작업 완료 후 정상 상태를 확인하기 위한 절차를 기재합니다."></textarea></div>
-        <div class="form-row" style="margin-bottom:0"><label>비상 계획 (Rollback Plan)</label><textarea id="wp-rollback" style="min-height:60px" placeholder="문제 발생 시 작업을 원복하기 위한 절차를 기재합니다."></textarea></div>
+        <div class="form-row"><label>작업 후 확인사항</label><textarea id="wp-verification" class="ta-grow" style="min-height:60px" placeholder="작업 완료 후 정상 상태를 확인하기 위한 절차를 기재합니다."></textarea></div>
+        <div class="form-row" style="margin-bottom:0"><label>비상 계획 (Rollback Plan)</label><textarea id="wp-rollback" class="ta-grow" style="min-height:60px" placeholder="문제 발생 시 작업을 원복하기 위한 절차를 기재합니다."></textarea></div>
       </div>
       <div class="en-plan-body" id="wp-pane-report" style="display:none">
         <div class="grid-auto">
@@ -1737,6 +1739,6 @@
 
 <div class="toast" id="toast"></div>
 
-<script src="/static/js/app.js?v=179"></script>
+<script src="/static/js/app.js?v=183"></script>
 </body>
 </html>

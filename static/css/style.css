@@ -1652,3 +1652,8 @@ th.act-h.r{text-align:right}
 .en-sup-t{color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 /* 랙 실장도: 확장 장치(I/O 드로어·디스크 인클로저) 이름표 — 본체에 딸린 것이라 점선 */
 .rk-lbl-ext{border-left:3px dashed var(--navy)}
+/* 공통 입력 창 날짜 ~ 종료일(여러 날 일정) */
+.en-days{display:flex;align-items:center;gap:6px}
+.en-days input{flex:1;min-width:0}
+#wp-end-wrap{display:contents}
+.en-days-sep{color:var(--slate-400);font-size:13px}

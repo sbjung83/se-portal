@@ -48,7 +48,7 @@ const _ovTop = () => [...document.querySelectorAll('.overlay.open')].sort((a, b)
 function openModal(id){
   const o = $(id), top = _ovTop();
   o.style.zIndex = top && top !== o ? _ovZ(top) + 1 : '';
-  o._ov0 = new Map(); o.classList.add('open'); o.querySelectorAll('.mop-grid textarea').forEach(mopGrow);
+  o._ov0 = new Map(); o.classList.add('open'); o.querySelectorAll('.mop-grid textarea, textarea.ta-grow').forEach(mopGrow);
 }
 function closeModal(id){$(id).classList.remove('open')}
 // ── 창 닫기 규칙 ──────────────────────────────
@@ -423,6 +423,12 @@ function switchDashWeek(tab){
   _dashWeekTab = tab;
   document.querySelectorAll('[data-wk]').forEach(b => b.classList.toggle('active', b.dataset.wk === tab));
   renderDashWeek();
+}
+// 주간·팀 보고서 지원일자 칸: 여러 날 일정이면 '11/30 (월)<br>~ 12/1 (화)'
+function _wrDay(r, fmt){
+  if(!r.end) return `${fmt(r.date)} (${r.weekday})`;
+  const [y, m, d] = r.end.split('-').map(Number);
+  return `${fmt(r.date)} (${r.weekday})<br>~ ${fmt(r.end)} (${_WD[new Date(y, m-1, d).getDay()]})`;
 }
 // '할 일' 카드: 확인할 것(자동) / 사이트 이슈 / 체크리스트 탭. 사용자가 탭을 고르기 전에는 건수가 있는 첫 탭을 보여 준다.
 let _dashTask = 'todo', _dashTaskPicked = false;
@@ -1793,11 +1799,11 @@ async function deleteNote(id){
 // 저장 형식: JSON 배열 [{task, detail, time, worker, note}, ...]
 // 기존 '작업내용 # 상세 # 소요시간 # 작업자 # 비고' 줄 형식도 읽어서 표로 변환한다.
 const MOP_COLS = [
-  {key:'task',   label:'작업 내용', width:'22%', multi:true},
-  {key:'detail', label:'작업 상세 (CLI 및 상세 내용)', width:'37%', multi:true, mono:true},
-  {key:'time',   label:'소요시간', width:'10%'},
-  {key:'worker', label:'작업자', width:'12%'},
-  {key:'note',   label:'비고', width:'19%', multi:true},
+  {key:'task',   label:'작업 내용', width:'28%', multi:true},
+  {key:'detail', label:'작업 상세 (CLI 및 상세 내용)', width:'42%', multi:true, mono:true},
+  {key:'time',   label:'소요시간', width:'9%'},
+  {key:'worker', label:'작업자', width:'9%'},
+  {key:'note',   label:'비고', width:'12%', multi:true},
 ];
 
 function mopParse(content){
@@ -1821,6 +1827,8 @@ function mopGrow(ta){
   ta.style.height = 'auto';
   ta.style.height = ta.scrollHeight + 'px';
 }
+// 내용 길이에 맞춰 늘어나는 입력 칸(class ta-grow, 세부 작업계획의 사전 준비·확인·롤백): 창을 열 때·탭을 펼칠 때·입력할 때
+document.addEventListener('input', e => { if(e.target.matches && e.target.matches('textarea.ta-grow')) mopGrow(e.target); });
 
 function _mopBody(id){ return $(id).querySelector('tbody'); }
 
@@ -2243,6 +2251,7 @@ function entryTypesChanged(){
   $('inc-title-row').style.display = incOnly ? 'none' : '';
   $('inc-occ-row').style.display = incOnly ? 'none' : '';
   $('wp-day-lbl').textContent = incOnly ? '발생 날짜' : '날짜';
+  $('wp-end-wrap').style.display = $('wp-end-hint').style.display = incOnly ? 'none' : '';   // 여러 날 일정의 마지막 날 (장애만은 발생 일시라 없음)
   $('wp-time-lbl').textContent = incOnly ? '발생 시간' : '시간';
   _entryStatusOpts(hasInc);
   $('wp-status-hint').textContent = hasInc && !incOnly ? '장애 처리 상태 — 완료하면 일정도 완료' : '';
@@ -2274,7 +2283,7 @@ function entryTab(name, force){
   $('wp-tab-plan').classList.toggle('active', _entryTab === 'plan');
   $('wp-tab-report').classList.toggle('active', _entryTab === 'report');
   $('wp-plan').classList.toggle('open', !!_entryTab);
-  if(_entryTab === 'plan') document.querySelectorAll('#wp-mop textarea').forEach(mopGrow);
+  if(_entryTab === 'plan') document.querySelectorAll('#wp-mop textarea, #wp-pane-plan textarea.ta-grow').forEach(mopGrow);
   _entryMarkTabs();
 }
 // 내용이 적힌 탭에 점을 찍어 준다
@@ -2349,7 +2358,7 @@ async function openEntry(id, types = ['기술지원'], tab){
   _entryLoadDevs(e.site_id || '', true);
   $('wp-title').value = e.title;
   $('wp-review-note').style.display = e.need_review ? '' : 'none';
-  $('wp-day').value = e.day; $('wp-time').value = e.time || '';
+  $('wp-day').value = e.day; $('wp-time').value = e.time || ''; $('wp-end').value = e.end_date || '';
   $('wp-sched-type').value = e.sched_type || '월간';
   $('wp-worker').value = e.worker || ''; $('wp-reviewer').value = e.reviewer || '';
   $('wp-purpose').value = e.memo || '';
@@ -2387,6 +2396,7 @@ function _entryPayload(){
   const types = _entryTypes(), hasInc = types.includes('장애처리'), incOnly = hasInc && types.length === 1, st = $('wp-status').value;
   return {
     types: _entryTypes(), title: $('wp-title').value.trim(), day: $('wp-day').value, time: $('wp-time').value,
+    end_date: $('wp-end').value > $('wp-day').value ? $('wp-end').value : '',
     site_id: manual ? '' : $('wp-site').value, site_name: manual ? $('wp-site-manual').value.trim() : '',
     sched_type: $('wp-sched-type').value, status: hasInc ? (st === '완료' ? '완료' : '예정') : st, memo: $('wp-purpose').value,
     worker: $('wp-worker').value.trim(), reviewer: $('wp-reviewer').value.trim(),
@@ -2959,7 +2969,7 @@ async function renderWeeklyReport(){
       <th class="tr-cc" style="width:76px;min-width:76px">지원<br>엔지니어</th><th style="width:22%">비고</th></tr></thead>
     <tbody>${d.rows.map(r => `<tr${r.review ? ' class="wr-review-row"' : ''}>
       <td class="wr-site">${esc(r.site)}</td>
-      <td class="wr-date tr-cc">${fmt(r.date)} (${r.weekday})${r.planned ? '<br><span class="badge b-amber" title="아직 완료 처리하지 않은 주말 일정입니다. 엑셀에는 그대로 들어갑니다">완료 전</span>' : ''}</td>
+      <td class="wr-date tr-cc">${_wrDay(r, fmt)}${r.planned ? '<br><span class="badge b-amber" title="아직 완료 처리하지 않은 주말 일정입니다. 엑셀에는 그대로 들어갑니다">완료 전</span>' : ''}</td>
       <td class="wr-pre${r.review ? ' wr-sum-cell' : ''}">${r.summary.map(x => '- ' + esc(x)).join('<br>')}${r.review ? '<div><span class="badge b-review" style="margin:4px 0 0" title="구글 캘린더에서 가져와 아직 확인하지 않은 일정이 들어 있습니다">내용 확인 필요</span></div>' : ''}</td>
       <td class="wr-pre wr-parts">${(r.parts || []).map(esc).join('<br>')}</td>
       ${COLS.map(([c]) => `<td class="c${r.counts[c] ? ' on' : ''}">${n(r.counts[c])}</td>`).join('')}
@@ -5553,7 +5563,7 @@ function _trDraw(){
       ${COLS.map(([, name]) => `<th class="c">${name.length === 4 ? name.slice(0,2) + '<br>' + name.slice(2) : name}</th>`).join('')}
       <th class="tr-cc" style="width:96px">지원<br>엔지니어</th><th style="width:20%">비고</th></tr></thead>
     <tbody>${rows.map(r => `<tr>
-      <td class="wr-site">${esc(r.site)}</td><td class="wr-date tr-cc">${fmt(r.date)} (${r.weekday})</td>
+      <td class="wr-site">${esc(r.site)}</td><td class="wr-date tr-cc">${_wrDay(r, fmt)}</td>
       <td class="wr-pre">${r.summary.map(x => '- ' + esc(x)).join('<br>')}</td>
       <td class="wr-pre wr-parts">${(r.parts || []).map(esc).join('<br>')}</td>
       ${COLS.map(([c]) => `<td class="c${r.counts[c] ? ' on' : ''}">${n(r.counts[c])}</td>`).join('')}

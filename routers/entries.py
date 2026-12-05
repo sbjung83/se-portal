@@ -42,6 +42,7 @@ class EntryIn(BaseModel):
     types: List[str]
     title: str
     day: str                              # "YYYY-MM-DD"
+    end_date: Optional[str] = None        # 여러 날 일정의 마지막 날 "YYYY-MM-DD" (""=하루, None=기존 값 유지)
     time: Optional[str] = ""              # "HH:MM" (선택)
     site_id: Optional[str] = ""
     site_name: Optional[str] = ""         # 사이트로 등록되지 않은 고객사 이름(기술지원만)
@@ -107,6 +108,7 @@ def _from_schedule(s: Schedule, plan, site_names: dict):
     wd = (plan.work_date if plan else "") or ""
     d = {"id": s.id, "kind": "schedule", "types": [CHECK] + split_types(s.extra_types),
          "title": s.title, "day": (s.sched_date or "")[:10], "time": wd[11:16] if wd[:10] == (s.sched_date or "")[:10] else "",
+         "end_date": s.end_date or "",
          "site_id": s.site_id, "site_name": site_names.get(s.site_id, ""), "sched_type": s.sched_type or "월간",
          "status": s.status or "예정", "memo": s.memo or "", "has_plan": bool(plan)}
     for f in PLAN_FIELDS:
@@ -117,7 +119,7 @@ def _from_schedule(s: Schedule, plan, site_names: dict):
 def _from_workplan(p: WorkPlan, sites):
     site = next((s for s in sites if s.name == (p.site or "")), None)
     d = {"id": p.id, "kind": "workplan", "types": split_types(p.support_type) or ["기술지원"],
-         "title": p.title, "day": (p.work_date or "")[:10], "time": (p.work_date or "")[11:16],
+         "title": p.title, "day": (p.work_date or "")[:10], "time": (p.work_date or "")[11:16], "end_date": p.end_date or "",
          "site_id": site.id if site else "", "site_name": p.site or "", "sched_type": "월간",
          "status": p.status if p.status in STATUSES else "예정", "memo": p.purpose or "", "has_plan": True}
     for f in PLAN_FIELDS:
@@ -191,6 +193,14 @@ def _save(db, eng_id: str, data: EntryIn, entry_id: Optional[str]):
         except ValueError:
             raise HTTPException(400, detail="시간 형식이 올바르지 않습니다 (HH:MM)")
     when = f"{day}T{tm}" if tm else day
+    end_in = None if data.end_date is None else (data.end_date or "").strip()[:10]
+    if end_in:
+        try:
+            datetime.strptime(end_in, "%Y-%m-%d")
+        except ValueError:
+            raise HTTPException(400, detail="종료일 형식이 올바르지 않습니다")
+        if end_in < day:
+            raise HTTPException(400, detail="종료일이 날짜보다 빠릅니다")
     status = data.status or "예정"
     if status not in STATUSES:
         raise HTTPException(400, detail="상태 값이 올바르지 않습니다 (예정 / 완료)")
@@ -247,6 +257,9 @@ def _save(db, eng_id: str, data: EntryIn, entry_id: Optional[str]):
     devs = db.query(Device).filter(Device.site_id == site.id, Device.id.in_(dev_ids)).all() if (site and dev_ids) else []
     dev_ids = [x for x in dev_ids if any(d.id == x for d in devs)]
     dev_csv = ",".join(dev_ids)
+    # 여러 날 일정의 마지막 날: 안 보냈으면 기존 값(점검 ↔ 기술지원으로 옮겨도 따라감), 날짜와 같거나 빠르면 하루짜리
+    end = end_in if end_in is not None else next((o.end_date for o in (old_sch, old_plan) if o is not None and o.end_date), "")
+    end = end if end and end > day else ""
 
     if is_check:
         sch = old_sch
@@ -255,7 +268,7 @@ def _save(db, eng_id: str, data: EntryIn, entry_id: Optional[str]):
             db.add(sch)
         sch.site_id, sch.title, sch.sched_date, sch.sched_type = site.id, title, day, sched_type
         sch.status, sch.memo, sch.extra_types = status, data.memo or "", ",".join(supports)
-        sch.device_ids = dev_csv
+        sch.device_ids, sch.end_date = dev_csv, end
         plan = old_plan if old_sch else None            # 연동 레코드(id = 일정 id)
         if plan is None and (has_plan_vals or tm):
             plan = WorkPlan(id=sch.id, engineer_id=eng_id, purpose="", support_type="기술지원")
@@ -279,7 +292,7 @@ def _save(db, eng_id: str, data: EntryIn, entry_id: Optional[str]):
             db.add(plan)
         plan.title, plan.work_date, plan.site, plan.status = title, when, site_name, status
         plan.purpose, plan.support_type = data.memo or "", ",".join(supports)
-        plan.device_ids = dev_csv
+        plan.device_ids, plan.end_date = dev_csv, end
         for f, v in plan_vals.items():
             setattr(plan, f, v)
         if old_sch is not None:                          # 점검 → 기술지원으로 옮김

@@ -71,6 +71,8 @@ def build_team(start: Optional[str], db: Session) -> dict:
                 t = rows[k] = {"date": r["date"], "weekday": WD[date.fromisoformat(r["date"]).weekday()], "site": r["site"],
                                "key": f'{r["date"]}|{r["site"]}', "summary": [], "parts": [], "remarks": [], "workers": [],
                                "counts": {c: 0 for c in COUNT_COLS}, "engineers": [], "by": {}}
+            if (r.get("end") or "") > (t.get("end") or ""):
+                t["end"] = r["end"]                       # 여러 날 일정: 가장 늦은 마지막 날
             t["summary"] += [x for x in r["summary"] if x not in t["summary"]]
             t["parts"] += [x for x in (r.get("parts") or []) if x not in t["parts"]]
             rm = (r.get("remark") or "").strip()
@@ -226,10 +228,11 @@ def _page_sheet(wb, data: dict):
     for x in rows:
         r += 1
         d = date.fromisoformat(x["date"])
+        e = date.fromisoformat(x["end"]) if x.get("end") else None
         summary = _hang_text("\n".join(f"- {s}" for s in x["summary"]), _avail(widths, "D"), 10)
         parts = "\n".join(x.get("parts") or [])
         put(r, "B", x["site"], font=Font(size=10, bold=True, color="0F172A"), al=L)
-        put(r, "C", md(d))
+        put(r, "C", f"{md(d)}\n~ {md(e)}" if e else md(d))
         put(r, "D", summary, al=L)
         put(r, "E", parts or None, font=Font(size=9, color="334155"), al=L)
         for col, _ in STATUS_COLS:
@@ -239,7 +242,7 @@ def _page_sheet(wb, data: dict):
         ws.row_dimensions[r].height = _row_h(
             (_count_lines(x["site"], _avail(widths, "B"), 10), 10), (summary.count("\n") + 1, 10),
             (_count_lines(parts, _avail(widths, "E"), 9), 9), (_count_lines(x.get("remark"), _avail(widths, "N"), 10), 10),
-            (_count_lines(x["workers"], _avail(widths, "M", 0), 10), 10))
+            (_count_lines(x["workers"], _avail(widths, "M", 0), 10), 10), (2 if e else 1, 10))
     if not rows:
         r += 1
         merge(r, "B", "N", "제출된 지원 내역이 없습니다", font=Font(size=10, color="94A3B8"))

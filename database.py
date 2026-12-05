@@ -252,6 +252,7 @@ class Schedule(Base):
     memo        = Column(Text, default="")
     extra_types = Column(String, default="")        # 점검과 함께 한 지원 구분(쉼표로 이어 씀): 기술지원/납품/유선원격/이전/기타
     device_ids  = Column(String, default="")        # 대상 장비 id (쉼표로 이어 씀) — 장비별 이력
+    end_date    = Column(String, default="")        # 여러 날 일정의 마지막 날 "YYYY-MM-DD" (하루면 빈 값) — 주간보고서 '11/30~12/01'
     site        = relationship("Site", back_populates="schedules")
 
 # ── 사이트 이슈 ───────────────────────────────
@@ -310,6 +311,7 @@ class WorkPlan(Base):
     status        = Column(String, default="예정")       # 예정 / 완료 (점검 일정과 같음)
     support_type  = Column(String, default="기술지원")   # 기술지원/납품/유선원격/이전/기타 — 여러 개면 쉼표로 이어 씀 (주간보고서 열 구분)
     device_ids    = Column(String, default="")           # 대상 장비 id (쉼표로 이어 씀) — 장비별 이력
+    end_date      = Column(String, default="")           # 여러 날 일정의 마지막 날 (하루면 빈 값)
 
 # ── 장애처리 ─────────────────────────────────
 class Incident(Base):
@@ -602,6 +604,7 @@ class CalendarEvent(Base):
     target_type = Column(String, default="")        # schedule / workplan
     target_id   = Column(String, default="")
     adopted     = Column(Boolean, default=False)    # 포털에 이미 있던 일정에 연결한 경우(구글에서 지워도 포털 건은 지우지 않음)
+    end_date    = Column(String, default="")        # 여러 날 일정의 마지막 날 (구글 종일 일정의 DTEND - 1일, 하루면 빈 값)
     need_review = Column(Boolean, nullable=True)    # 기술지원·장애처리: 가져온 뒤 사용자가 공통 입력 창에서 확인·저장하기 전(True). NULL = 예전 건(동기화 때 판정)
 
 class SessionToken(Base):
@@ -772,6 +775,8 @@ def init_db():
     _ensure_column("car_trips", "driver", "VARCHAR DEFAULT ''")
     for col, ddl in (("room_id", "VARCHAR"), ("floor_x", "INTEGER"), ("floor_y", "INTEGER"), ("facing", "VARCHAR DEFAULT '아래'")):
         _ensure_column("racks", col, ddl)      # 전산실 배치도 (나중에 붙인 열)
+    for t in ("schedules", "workplans", "calendar_events"):
+        _ensure_column(t, "end_date", "VARCHAR DEFAULT ''")         # 여러 날 일정의 마지막 날
     _ensure_column("rack_items", "parent_device_id", "VARCHAR")      # 확장 장치(I/O 드로어 등)의 본체
     _ensure_column("rack_items", "model", "VARCHAR DEFAULT ''")
     for col in ("dept", "position", "email", "approved_at"):

@@ -55,6 +55,17 @@ def _in(day: str, a: date, b: date):
     return a.isoformat() <= (day or "")[:10] <= b.isoformat()
 
 
+def _days_in(day: str, end: str, a: date, b: date) -> int:
+    """여러 날 일정 중 a~b 주에 든 날 수 (하루짜리는 그 주면 1). 주간보고서 건수 = 일한 날 수."""
+    try:
+        s = date.fromisoformat((day or "")[:10])
+        e = date.fromisoformat(end[:10]) if (end or "")[:10] > (day or "")[:10] else s
+    except ValueError:
+        return 0
+    s, e = max(s, a), min(e, b)
+    return (e - s).days + 1 if e >= s else 0
+
+
 def _workers(*vals):
     out = []
     for v in vals:
@@ -74,7 +85,7 @@ IMPORT_NOTE = "구글 캘린더에서 가져옴"
 
 def _summary(title: str, text: str, from_calendar: bool) -> list:
     """점검의 지원요약 줄 목록. 구글 캘린더에서 가져온 건은 캘린더 설명(점검 메모)을 줄 단위로,
-    설명이 없거나 포털에서 직접 등록한 건은 제목을 넣는다."""
+    설명이 없거나 포털에서 직접 등록한 건은 제목(캘린더 [점검] 기본 제목 = '정기점검')을 넣는다."""
     t = (text or "").strip()
     if from_calendar and t and t != IMPORT_NOTE:
         lines = [l.strip().lstrip("-•·").strip() for l in t.splitlines()]
@@ -162,12 +173,15 @@ def _hang_text(text, avail: float, size: float) -> str:
     (엑셀 자동 줄바꿈은 둘째 줄이 '-'·번호 아래로 붙는다). 줄을 직접 나누므로 줄 수 = 행 높이 계산과 같다."""
     out = []
     for line in str(text or "").split("\n"):
-        m = re.match(r"^\s*(- |\d+[.)] )", line)
-        first = _wrap(line, avail, size)[0]
-        out.append(first)
-        rest = line[len(first):].strip()
+        line = line.rstrip()
+        lead = line[:len(line) - len(line.lstrip())]       # 줄 앞 들여쓰기는 그대로 두고 나머지만 나눈다
+        body = line[len(lead):]                            # (_wrap 은 앞 공백을 버리므로 원래 줄에서 자르면 끝 글자가 겹쳤음)
+        m = re.match(r"^(- |\d+[.)] )", body)
+        first = _wrap(body, avail - _text_px(lead, size), size)[0]
+        out.append(lead + first)
+        rest = body[len(first):].strip()
         if rest:
-            pad = " " * max(1, round(_text_px(m.group(1), size) / _text_px(" ", size))) if m else ""
+            pad = lead + (" " * max(1, round(_text_px(m.group(1), size) / _text_px(" ", size))) if m else "")
             out += [pad + x for x in _wrap(rest, avail - _text_px(pad, size), size)]
     return "\n".join(out)
 
@@ -217,6 +231,12 @@ def build_weekly(eng_id: str, start: Optional[str], db: Session):
 
     rows = {}   # (date, site) -> row
 
+    def _span(r, end):
+        """여러 날 일정(구글 캘린더 2일 이상 등): 그 줄의 지원일자를 '시작~마지막 날'로. 건수는 그 주에 든 날 수(_days_in), 주를 넘어가면 두 주 모두에 같은 줄"""
+        end = (end or "")[:10]
+        if end > r["date"] and end > r.get("end", ""):
+            r["end"] = end
+
     def row(day: str, site: str):
         key = (day[:10], site or "(사이트 미지정)")
         if key not in rows:
@@ -227,34 +247,38 @@ def build_weekly(eng_id: str, start: Optional[str], db: Session):
     # 정기점검: 이번 주 완료된 점검일정 (작업자는 점검일정 모달의 연동 레코드에서)
     # 토·일 일정은 보고서를 주말 전에 내므로 완료 전이어도 등록되어 있으면 포함한다
     scheds = [s for s in db.query(Schedule).filter(Schedule.engineer_id == eng_id).all()
-              if _in(s.sched_date, mon, sun) and (s.status == "완료" or _weekend(s.sched_date))]
+              if _days_in(s.sched_date, s.end_date, mon, sun) and (s.status == "완료" or _weekend(s.sched_date))]
     linked = {p.id: p for p in db.query(WorkPlan).filter(WorkPlan.engineer_id == eng_id,
                                                           WorkPlan.id.in_([s.id for s in scheds]))} if scheds else {}
     for s in scheds:
-        if not _in(s.sched_date, mon, sun):
+        n = _days_in(s.sched_date, s.end_date, mon, sun)          # 여러 날이면 이 주에 든 날 수만큼
+        if not n:
             continue
         r = row(s.sched_date, sites[s.site_id].name if s.site_id in sites else "")
+        _span(r, s.end_date)
         r["summary"] += _summary(s.title, s.memo, s.id in from_cal)
         check(r, s.id, "점검", s.sched_date, r["site"], s.title)
         r["planned"] = r["planned"] or s.status != "완료"
-        r["counts"]["F"] += 1
-        for t in (s.extra_types or "").split(","):          # 점검과 함께 한 지원(체크한 구분마다 1건)
+        r["counts"]["F"] += n
+        for t in (s.extra_types or "").split(","):          # 점검과 함께 한 지원(체크한 구분마다 1건 × 날 수)
             if t in SUPPORT_COL:
-                r["counts"][SUPPORT_COL[t]] += 1
+                r["counts"][SUPPORT_COL[t]] += n
         lp = linked.get(s.id)
         r["workers"] += _workers(lp.worker if lp else "")
 
     # 기술지원: 이번 주 완료 건, 체크한 지원 구분마다 H~L 열에 1건씩
     for p in support_only(db.query(WorkPlan).filter(WorkPlan.engineer_id == eng_id)).all():
-        if not _in(p.work_date, mon, sun) or not (p.status == "완료" or _weekend(p.work_date)):
+        n = _days_in(p.work_date, p.end_date, mon, sun)
+        if not n or not (p.status == "완료" or _weekend(p.work_date)):
             continue
         r = row(p.work_date, p.site)
+        _span(r, p.end_date)
         r["summary"].append(p.title)                     # 포털에 저장된 제목(캘린더에서 가져온 건은 설명 첫 줄 → 사용자가 확인·수정)
         check(r, p.id, "기술지원", p.work_date, r["site"], p.title)
         r["planned"] = r["planned"] or p.status != "완료"
         cols = [SUPPORT_COL[t] for t in (p.support_type or "").split(",") if t in SUPPORT_COL] or ["H"]
         for c in cols:
-            r["counts"][c] += 1
+            r["counts"][c] += n
         r["workers"] += _workers(p.worker)
 
     # 장애지원: 이번 주 발생한 장애 전체
@@ -325,7 +349,7 @@ def build_weekly(eng_id: str, start: Optional[str], db: Session):
     return {
         "start": mon.isoformat(), "end": sun.isoformat(),
         "title": f"{mon.year}년 {mon.month:02d}월 {mon.day:02d}일 ~ {sun.year}년 {sun.month:02d}월 {sun.day:02d}일 주간보고서",
-        "rows": [{"date": r["date"], "weekday": WD[date.fromisoformat(r["date"]).weekday()], "site": r["site"],
+        "rows": [{"date": r["date"], "end": r.get("end", ""), "weekday": WD[date.fromisoformat(r["date"]).weekday()], "site": r["site"],
                   "key": f'{r["date"]}|{r["site"]}', "summary": r["summary"],
                   "remark": "",                                         # 비고는 자동으로 채우지 않는다 — 엔지니어가 직접 쓰고 저장(weekly_remarks)
                   "parts": r["parts"], "workers": r["workers"], "counts": r["counts"], "planned": r["planned"],
@@ -423,6 +447,12 @@ def _insert_data_rows(ws, extra: int):
         _copy_row_style(ws, first_block - 1, r, max_col)
 
 
+def date_span(start: str, end: str) -> str:
+    """'2026/11/30~12/01' (해가 바뀌면 '2026/12/31~2027/01/01'). 엑셀 지원일자 칸에 글자로 넣는다."""
+    s, e = date.fromisoformat(start[:10]), date.fromisoformat(end[:10])
+    return f"{s:%Y/%m/%d}~{e:%m/%d}" if s.year == e.year else f"{s:%Y/%m/%d}~{e:%Y/%m/%d}"
+
+
 def write_weekly_xlsx(data: dict, notes: str, confirmed: str) -> bytes:
     import openpyxl
     if not os.path.exists(TEMPLATE_PATH):
@@ -448,8 +478,11 @@ def write_weekly_xlsx(data: dict, notes: str, confirmed: str) -> bytes:
     for idx, item in enumerate(rows):
         r = DATA_START + idx
         ws[f"B{r}"] = item["site"]
-        ws[f"C{r}"] = date.fromisoformat(item["date"])
-        ws[f"C{r}"].number_format = "yyyy/mm/dd"
+        if item.get("end"):                                 # 여러 날: 글자로 '2026/11/30~12/01'
+            ws[f"C{r}"] = date_span(item["date"], item["end"])
+        else:
+            ws[f"C{r}"] = date.fromisoformat(item["date"])
+            ws[f"C{r}"].number_format = "yyyy/mm/dd"
         ws[f"D{r}"] = _bullets(item["summary"], _avail_px(ws, "D", 1), 15)
         ws[f"E{r}"] = "\n".join(item.get("parts") or []) or None
         for col in COUNT_COLS:
@@ -519,7 +552,7 @@ def weekly_export(eng_id: str, body: WeeklyExportIn, db: Session = Depends(get_d
 # ── 제출 (팀장이 팀 주간보고서에서 본다, routers/team.py) ─────────────
 def _core(rows) -> list:
     """제출 후 바뀌었는지 비교할 내용 (비고처럼 화면에서 직접 쓰는 칸은 뺀다)."""
-    return [(r["date"], r["site"], r["summary"], r.get("parts") or [], r["workers"], r["counts"]) for r in rows]
+    return [(r["date"], r.get("end", ""), r["site"], r["summary"], r.get("parts") or [], r["workers"], r["counts"]) for r in rows]
 
 def _apply_remarks(data: dict, remarks: Optional[dict]):
     for row in data["rows"]:

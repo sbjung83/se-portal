@@ -40,7 +40,7 @@ SUPPORT_TAGS = {"기술지원": "기술지원", "지원": "기술지원", "납�
                 "유선원격": "유선원격", "원격지원": "유선원격", "이전": "이전", "기타": "기타"}
 SUPPORT_TYPES = ("기술지원", "납품", "유선원격", "이전", "기타")
 SCHED_TYPES = ("월간", "분기", "특별")
-SCHED_TITLES = {"월간": "PM", "분기": "분기 점검", "특별": "특별 점검"}
+SCHED_TITLES = {"월간": "정기점검", "분기": "분기 점검", "특별": "특별 점검"}
 
 _norm = lambda s: re.sub(r"\s+", "", s or "").lower()
 
@@ -118,6 +118,16 @@ def _to_date(v) -> str:
     return v.strftime("%Y-%m-%d")
 
 
+def _end_day(ev, start: str) -> str:
+    """여러 날 일정의 마지막 날. 종일 일정의 DTEND 는 다음 날(끝 제외)이라 하루 뺀다. 하루짜리면 빈 값."""
+    e = ev.get("DTEND")
+    if e is None:
+        return ""
+    v = e.dt
+    end = _to_date(v) if isinstance(v, datetime) else (v - timedelta(days=1)).strftime("%Y-%m-%d")
+    return end if end > start else ""
+
+
 def _clean_desc(v) -> str:
     """구글 캘린더 설명(HTML 이 섞여 올 수 있음)을 일반 글로 바꾼다."""
     t = str(v or "")
@@ -161,7 +171,7 @@ def parse_ics(content: bytes, start: str = "", today: date = None):
         if uid in repeating:                               # 반복 일정: 회차(원래 날짜)별로 따로 다룬다
             rid = ev.get("RECURRENCE-ID")
             key = f"{uid}|{_to_date(rid.dt) if rid is not None else d}"
-        out[key] = {"key": key, "summary": str(ev.get("SUMMARY", "")).strip(), "date": d,
+        out[key] = {"key": key, "summary": str(ev.get("SUMMARY", "")).strip(), "date": d, "end": _end_day(ev, d),
                     "desc": _clean_desc(ev.get("DESCRIPTION"))}
     return list(out.values()), total, (start.isoformat(), end.isoformat())
 
@@ -326,6 +336,8 @@ def _make_target(db, eng, row: CalendarEvent, site, sub: str, extra=(), inc: boo
         _apply_desc(old, "", row.description, only_empty=True)
         if row.kind == KIND_SCHEDULE and extra and not (old.extra_types or ""):
             old.extra_types = ",".join(extra)
+        if row.kind != KIND_INCIDENT and row.end_date and not (old.end_date or ""):
+            old.end_date = row.end_date                 # 여러 날 일정이면 마지막 날도
         row.need_review = False                         # 포털에 이미 있던 건은 사용자가 쓴 내용
         if inc and row.kind != KIND_INCIDENT and not _linked_incidents(db, old):
             _, found = _new_incident(db, eng, row, site, entry_id=old.id)
@@ -342,7 +354,7 @@ def _make_target(db, eng, row: CalendarEvent, site, sub: str, extra=(), inc: boo
         sub = sub if sub in SCHED_TYPES else "월간"
         obj = Schedule(id=str(uuid.uuid4()), site_id=site.id, engineer_id=eng.id, title=SCHED_TITLES[sub],
                        sched_date=row.event_date, sched_type=sub, status="예정", memo=row.description or IMPORT_NOTE,
-                       extra_types=",".join(extra))
+                       extra_types=",".join(extra), end_date=row.end_date or "")
         row.target_type = "schedule"
         # 작업자는 연동 레코드(id = 일정 id)에 둔다 — 혼자 가는 점검도 본인 이름을 넣는다
         db.add(WorkPlan(id=obj.id, engineer_id=eng.id, title=obj.title, work_date=obj.sched_date, site=site.name,
@@ -352,7 +364,7 @@ def _make_target(db, eng, row: CalendarEvent, site, sub: str, extra=(), inc: boo
         obj = WorkPlan(id=f"wp-{uuid.uuid4().hex[:8]}", engineer_id=eng.id,
                        title=desc_title(row.description, f"{row.customer} {sub.replace(',', '·')}"),
                        work_date=row.event_date, site=(site.name if site else row.customer), worker=row.workers or eng.name,
-                       status="예정", support_type=sub, purpose=row.description or IMPORT_NOTE)
+                       status="예정", support_type=sub, purpose=row.description or IMPORT_NOTE, end_date=row.end_date or "")
         row.target_type = "workplan"
     db.add(obj)
     row.target_id, row.site_id, row.sub_type = obj.id, (site.id if site else ""), sub
@@ -438,8 +450,8 @@ def sync_engineer(db: Session, eng_id: str, events=None) -> dict:
         workers = ", ".join(engineers)
         if row is None:
             row = CalendarEvent(id=str(uuid.uuid4()), engineer_id=eng_id, event_key=ev["key"], summary=ev["summary"],
-                                event_date=ev["date"], customer=customer, workers=workers, state=ST_WAIT,
-                                description=ev.get("desc", ""))
+                                event_date=ev["date"], end_date=ev.get("end", ""), customer=customer, workers=workers,
+                                state=ST_WAIT, description=ev.get("desc", ""))
             db.add(row)
             _resolve(db, eng, row, tag, sites)
             db.flush()                                 # 다음 일정이 같은 포털 건에 또 연결되지 않도록
@@ -447,7 +459,9 @@ def sync_engineer(db: Session, eng_id: str, events=None) -> dict:
             continue
         changed = (row.summary != ev["summary"] or row.event_date != ev["date"])
         old_date, old_desc, new_desc = row.event_date, row.description or "", ev.get("desc", "")
+        old_end, new_end = row.end_date or "", ev.get("end", "")
         row.summary, row.event_date, row.customer, row.workers = ev["summary"], ev["date"], customer, workers
+        row.end_date = new_end
         row.description = new_desc
         if row.state == ST_WAIT:
             _resolve(db, eng, row, tag, sites)
@@ -458,6 +472,14 @@ def sync_engineer(db: Session, eng_id: str, events=None) -> dict:
             obj = _target(db, row)
             if obj is None:
                 row.state = ST_GONE                    # 포털에서 직접 지운 건은 다시 만들지 않는다
+            # 여러 날 일정의 마지막 날: 포털에서 직接 고친 값은 그대로. 완료한 건은 아직 비어 있을 때(예전에 가져온 건)만 채운다
+            if (obj is not None and old_end != new_end and not isinstance(obj, Incident) and (obj.end_date or "") == old_end
+                    and (not _is_finished(obj) or not old_end)):
+                obj.end_date = new_end
+                if not changed:
+                    n["updated"] += 1
+            if obj is None:
+                pass
             elif not _is_finished(obj) and old_desc != new_desc and not changed:
                 if _sync_desc(db, row, obj, old_desc, new_desc):
                     n["updated"] += 1
