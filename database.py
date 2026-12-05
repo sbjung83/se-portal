@@ -744,7 +744,27 @@ def _ensure_column(table: str, column: str, ddl: str):
         if column not in cols:
             conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
 
+BASELINE_REV = "0001"      # Alembic 기준점 (migrations/versions/0001_baseline.py)
+
+
+def _migrate(eng, was_empty: bool):
+    """Alembic 마이그레이션을 최신(head)까지. 처음 만든 DB 는 create_all 이 최신 모델로 만들었으므로 head 로 표시만,
+    버전 표시가 없는 기존 DB 는 기준점(0001)으로 표시한 뒤 그 뒤의 마이그레이션을 적용한다."""
+    from alembic import command
+    from alembic.config import Config
+    from sqlalchemy import inspect
+    cfg = Config(os.path.join(BASE_DIR, "alembic.ini"))
+    cfg.set_main_option("script_location", os.path.join(BASE_DIR, "migrations"))
+    with eng.begin() as conn:
+        cfg.attributes["connection"] = conn
+        if not inspect(conn).has_table("alembic_version"):
+            command.stamp(cfg, "head" if was_empty else BASELINE_REV)
+        command.upgrade(cfg, "head")
+
+
 def init_db():
+    from sqlalchemy import inspect
+    was_empty = not inspect(engine).get_table_names()
     Base.metadata.create_all(bind=engine)
     _ensure_column("sessions", "expires_at", "DATETIME")
     _ensure_column("calendar_links", "start_date", "VARCHAR DEFAULT ''")
@@ -782,6 +802,8 @@ def init_db():
     for col in ("dept", "position", "email", "approved_at"):
         _ensure_column("users", col, "VARCHAR DEFAULT ''")
     _ensure_column("users", "approved", "BOOLEAN DEFAULT 1")     # 기존 계정은 승인된 것으로 둔다
+    # ↑ 여기까지 예전 방식(_ensure_column)의 열 추가 — 새로 붙이지 말 것. 이후 스키마 변경은 migrations/ 에
+    _migrate(engine, was_empty)
     _ensure_admin()
     _unify_workplan_status()
     _encrypt_access_passwords()

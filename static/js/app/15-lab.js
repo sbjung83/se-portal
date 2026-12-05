@@ -1,0 +1,236 @@
+// SE Portal 화면 스크립트 — 사내 테스트서버
+// static/js/app/ 의 파일들은 index.html 이 번호 순서대로 일반 <script> 로 불러온다(전역 함수·변수 공유, onclick 에서 바로 부름).
+// ── 사내 테스트서버 (routers/lab.py) ─────────────────────────
+let _labItems = [];
+const _labPw = {};
+async function renderLab(){
+  const el = $('lab-content');
+  try { _labItems = await _apiSend('GET', `/api/engineers/${ENG_ID}/lab`); }
+  catch(e){ el.innerHTML = `<div class="empty" style="color:#dc2626">${esc(e.message)}</div>`; return; }
+  drawLab();
+}
+function _labHit(s, q){
+  if(!q) return true;
+  const hay = [s.group_name, s.name, s.os, s.address, s.memo, ...s.accounts.map(a => a.label + ' ' + a.username),
+               ...s.conns.map(c => c.kind + ' ' + c.label + ' ' + c.host)].join(' ').toLowerCase();
+  return q.split(/\s+/).every(w => hay.includes(w));
+}
+function drawLab(){
+  const el = $('lab-content');
+  const q = $('lab-q').value.trim().toLowerCase();
+  const items = _labItems.filter(s => _labHit(s, q));
+  const groups = [];
+  items.forEach(s => {
+    const g = s.group_name || '미분류';
+    let grp = groups.find(x => x.name === g);
+    if(!grp){ grp = {name: g, rows: []}; groups.push(grp); }
+    grp.rows.push(s);
+  });
+  $('lab-summary').textContent = _labItems.length ? `서버 ${_labItems.length}대 · 계정 ${_labItems.reduce((n, s) => n + s.accounts.length, 0)}개` : '';
+  $('lab-groups').innerHTML = [...new Set(_labItems.map(s => s.group_name).filter(Boolean))].map(g => `<option value="${esc(g)}">`).join('');
+  if(!items.length){
+    el.innerHTML = `<div class="empty">${_labItems.length ? '검색 결과가 없습니다' : '등록된 서버가 없습니다. [+ 서버 추가]로 내 테스트 서버를 등록해주세요 (여기 등록한 정보는 본인에게만 보입니다)'}</div>`;
+    return;
+  }
+  const acc = a => `<div class="lab-acc">
+      ${a.label ? `<span class="lab-acc-label">${esc(a.label)}</span>` : ''}
+      <span class="lab-copy mono" title="눌러서 복사" onclick="labCopy(this)">${esc(a.username || '-')}</span>
+      ${a.has_password ? `<span class="pw-cell" id="lpw-${a.id}">••••••</span>
+        <button class="btn btn-sm pw-btn" onclick="labTogglePw('${a.id}')" id="lpwb-${a.id}">보기</button>
+        <button class="btn btn-sm pw-btn" onclick="labCopyPw('${a.id}')">복사</button>` : ''}
+    </div>`;
+  const addr = t => t.split('\n').filter(x => x.trim()).map(l => {
+    const m = l.match(/^(.*?[:：]\s+)(\S.*)$/);          // "설명 : 값" 형태면 값만 복사 대상
+    return `<div>${m ? `<span class="lab-addr-k">${esc(m[1])}</span>` : ''}<span class="lab-copy mono" title="눌러서 복사" onclick="labCopy(this)">${esc(m ? m[2] : l.trim())}</span></div>`;
+  }).join('') || '<span class="lab-none">-</span>';
+  const go = (s, c) => {
+    const tip = esc(c.kind === '웹' ? c.host : `${c.host}:${c.port || (c.kind === 'RDP' ? 3389 : 22)}`);
+    const text = esc(c.kind) + (c.label ? ` <span>${esc(c.label)}</span>` : '');
+    if(c.kind === '웹') return `<a class="lab-go web" href="${esc(c.host)}" target="_blank" rel="noopener noreferrer" title="${tip} 새 탭으로 열기">${text}</a>`;
+    return `<button class="lab-go ${c.kind === 'RDP' ? 'rdp' : 'ssh'}" title="${tip} 접속" onclick="labConnect('${s.id}','${c.id}')">${text}</button>`;
+  };
+  el.innerHTML = `<table class="lab-tbl">
+    <colgroup><col style="width:12%"><col style="width:11%"><col style="width:14%"><col style="width:15%"><col><col style="width:13%"><col style="width:84px"></colgroup>
+    <thead><tr><th>이름</th><th>OS / 버전</th><th>주소</th><th>접속</th><th>계정 / 비밀번호</th><th>메모</th><th class="act-h">관리</th></tr></thead>
+    <tbody>${groups.map(g => `
+      <tr class="lab-grp"><td colspan="7">${esc(g.name)} <span>${g.rows.length}</span></td></tr>
+      ${g.rows.map(s => `<tr>
+        <td class="lab-name">${esc(s.name)}</td>
+        <td class="lab-os">${esc(s.os) || '<span class="lab-none">-</span>'}</td>
+        <td>${addr(s.address)}</td>
+        <td class="lab-gos">${s.conns.map(c => go(s, c)).join('') || '<span class="lab-none">-</span>'}</td>
+        <td>${s.accounts.map(acc).join('') || '<span class="lab-none">-</span>'}</td>
+        <td class="lab-memo">${esc(s.memo) || '<span class="lab-none">-</span>'}</td>
+        <td class="lab-act">
+          <button class="icon-btn edit" title="수정" onclick="openEditLab('${s.id}')">${ICO_EDIT}</button>
+          <button class="icon-btn del" title="삭제" onclick="deleteLab('${s.id}')">${ICO_DEL}</button>
+        </td>
+      </tr>`).join('')}`).join('')}
+    </tbody></table>
+    <details class="lab-logs" id="lab-logs" ontoggle="if(this.open) labLoadLogs()">
+      <summary>접속·비밀번호 보기 기록 <span id="lab-logs-span">최근 100건</span></summary><div id="lab-logs-body"></div>
+    </details>`;
+}
+// 원격 접속: SSH·RDP 는 새 탭의 접속 화면(/remote)에서 포털이 대신 접속한다
+function labConnect(srvId, connId){
+  const s = _labItems.find(x => x.id === srvId), c = s && s.conns.find(x => x.id === connId);
+  if(!c) return;
+  if(!c.account_id){ toast('접속에 쓸 계정이 지정되지 않았습니다. 수정 창에서 계정을 골라주세요'); return; }
+  const q = new URLSearchParams({c: c.id, k: c.kind.toLowerCase(), n: s.name + (c.label ? ` (${c.label})` : ''),
+                                 t: `${c.host}:${c.port || (c.kind === 'RDP' ? 3389 : 22)}`});
+  window.open('/remote?' + q.toString(), '_blank');
+}
+let _labLogAll = false;     // 관리자: 모든 엔지니어 기록 보기
+function labLogAll(on){ _labLogAll = on; labLoadLogs(); }
+async function labLoadLogs(){
+  const el = $('lab-logs-body');
+  let rows;
+  try { rows = await _apiSend('GET', `/api/engineers/${ENG_ID}/lab/logs${IS_ADMIN && _labLogAll ? '/all' : ''}`); }
+  catch(e){ el.innerHTML = `<div class="empty" style="color:#dc2626">${esc(e.message)}</div>`; return; }
+  const all = IS_ADMIN && _labLogAll;
+  $('lab-logs-span').textContent = all ? '모든 엔지니어 · 최근 300건' : '최근 100건';
+  const bar = IS_ADMIN ? `<label class="lab-log-all"><input type="checkbox" ${all ? 'checked' : ''} onchange="labLogAll(this.checked)"> 모든 엔지니어의 기록 보기 (관리자)</label>` : '';
+  if(!rows.length){ el.innerHTML = bar + '<div class="empty">기록이 없습니다</div>'; return; }
+  el.innerHTML = bar + `<table class="lab-tbl lab-log-tbl">
+    <thead><tr><th>시작</th><th>종료</th>${all ? '<th>엔지니어</th>' : ''}<th>서버</th><th>방식</th><th>대상</th><th>계정</th><th>접속한 PC</th><th>결과</th></tr></thead>
+    <tbody>${rows.map(r => `<tr>
+      <td class="mono">${esc(r.started_at)}</td><td class="mono">${esc(r.ended_at ? r.ended_at.slice(11) : '-')}</td>${all ? `<td>${esc(r.engineer)}</td>` : ''}
+      <td class="lab-name">${esc(r.server_name)}</td><td>${r.kind === '비밀번호 보기' ? '<span class="badge b-amber">비밀번호 보기</span>' : esc(r.kind)}</td><td class="mono">${esc(r.target)}</td>
+      <td class="mono">${esc(r.username)}</td><td class="mono">${esc(r.client_ip || '-')}</td>
+      <td class="${r.result.startsWith('실패') ? 'lab-log-bad' : r.result === '접속 중' ? 'lab-log-on' : ''}">${esc(r.result)}</td>
+    </tr>`).join('')}</tbody></table>`;
+}
+function labAddConnRow(c){
+  c = c || {kind: 'SSH'};
+  const row = document.createElement('div');
+  row.className = 'lab-conn-row';
+  row.dataset.id = c.id || '';
+  row.dataset.acc = c.account_id || '';
+  row.innerHTML = `<select class="lc-kind" onchange="labConnKind(this.parentNode)">${['웹', 'SSH', 'RDP'].map(k => `<option${k === c.kind ? ' selected' : ''}>${k}</option>`).join('')}</select>
+    <input type="text" class="lc-label" placeholder="구분 (선택)" value="${esc(c.label || '')}">
+    <input type="text" class="lc-host" value="${esc(c.host || '')}">
+    <input type="number" class="lc-port" min="1" max="65535" value="${c.port || ''}">
+    <select class="lc-acc" onfocus="labFillConnAcc(this.parentNode)"></select>
+    <button class="icon-btn del" title="접속 대상 삭제" onclick="this.parentNode.remove()">${ICO_DEL}</button>`;
+  $('lab-conns').appendChild(row);
+  labConnKind(row);
+  labFillConnAcc(row);
+}
+function labConnKind(row){
+  const k = row.querySelector('.lc-kind').value, web = k === '웹';
+  row.querySelector('.lc-host').placeholder = web ? 'https://10.10.10.10' : 'IP 또는 호스트 이름';
+  row.querySelector('.lc-port').placeholder = web ? '-' : (k === 'RDP' ? '3389' : '22');
+  row.querySelector('.lc-port').disabled = web;
+  row.querySelector('.lc-acc').disabled = web;
+}
+// 계정 고르는 칸: 지금 창에 적힌 계정 줄을 그대로 보여 준다 (값 = 줄 번호)
+function labFillConnAcc(row){
+  const sel = row.querySelector('.lc-acc');
+  const accs = [...$('lab-accs').querySelectorAll('.lab-acc-row')];
+  let cur = sel.value;
+  if(sel.options.length === 0 && row.dataset.acc) cur = String(accs.findIndex(r => r.dataset.id === row.dataset.acc));
+  sel.innerHTML = '<option value="">계정 선택</option>' + accs.map((r, i) => {
+    const u = r.querySelector('.la-user').value.trim(), l = r.querySelector('.la-label').value.trim();
+    return u ? `<option value="${i}">${esc((l ? l + ' · ' : '') + u)}</option>` : '';
+  }).join('');
+  if(cur !== '' && cur !== '-1' && sel.querySelector(`option[value="${cur}"]`)) sel.value = cur;
+  else if(sel.options.length === 2 && sel.options.length - 1 === accs.length && !row.dataset.id) sel.selectedIndex = 1;   // 계정이 하나뿐이면 새 줄은 그 계정으로
+}
+async function _labCopyText(text, msg){
+  try {
+    if(navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(text);
+    else {
+      const ta = document.createElement('textarea');
+      ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove();
+    }
+    toast(msg);
+  } catch(e){ toast('복사 실패: 브라우저에서 클립보드 사용이 막혀 있습니다'); }
+}
+function labCopy(el){ const t = el.textContent.trim(); if(t && t !== '-') _labCopyText(t, `복사했습니다: ${t}`); }
+async function _labFetchPw(id){
+  if(_labPw[id] === undefined) _labPw[id] = (await _apiSend('GET', `/api/engineers/${ENG_ID}/lab/accounts/${id}/password`)).password;
+  return _labPw[id];
+}
+async function labTogglePw(id){
+  const cell = $('lpw-'+id), btn = $('lpwb-'+id);
+  if(!cell) return;
+  if(cell.dataset.shown){ cell.textContent = '••••••'; delete cell.dataset.shown; btn.textContent = '보기'; return; }
+  let pw;
+  try { pw = await _labFetchPw(id); } catch(e){ toast(e.message); return; }
+  cell.textContent = pw; cell.dataset.shown = '1'; btn.textContent = '숨기기';
+  clearTimeout(cell._t); cell._t = setTimeout(() => { if(cell.dataset.shown) labTogglePw(id); }, 30000);   // 30초 후 자동 숨김
+}
+async function labCopyPw(id){
+  let pw;
+  try { pw = await _labFetchPw(id); } catch(e){ toast(e.message); return; }
+  _labCopyText(pw, '비밀번호를 복사했습니다');
+}
+function labAddAccRow(a){
+  a = a || {};
+  const row = document.createElement('div');
+  row.className = 'lab-acc-row';
+  row.dataset.id = a.id || '';
+  row.innerHTML = `<input type="text" class="la-label" placeholder="용도 (OS, 웹 콘솔 ...)" value="${esc(a.label || '')}">
+    <input type="text" class="la-user" placeholder="계정" value="${esc(a.username || '')}">
+    <input type="password" class="la-pass" autocomplete="new-password" placeholder="${a.has_password ? '변경 시에만 입력' : '비밀번호'}">
+    <button class="icon-btn del" title="계정 삭제" onclick="this.parentNode.remove()">${ICO_DEL}</button>`;
+  $('lab-accs').appendChild(row);
+}
+function _labOpen(s){
+  $('lab-modal-title').textContent = s ? '서버 수정' : '서버 추가';
+  $('lab-id').value = s ? s.id : '';
+  $('lab-group').value = s ? s.group_name : '';
+  $('lab-name').value = s ? s.name : '';
+  $('lab-os').value = s ? s.os : '';
+  $('lab-addr').value = s ? s.address : '';
+  $('lab-addr').style.height = Math.max(34, 20 * ((s ? s.address : '').split('\n').length) + 14) + 'px';
+  $('lab-memo').value = s ? s.memo : '';
+  $('lab-accs').innerHTML = '';
+  (s && s.accounts.length ? s.accounts : [{}]).forEach(labAddAccRow);
+  $('lab-conns').innerHTML = '';
+  (s ? s.conns : []).forEach(labAddConnRow);
+  openModal('modal-lab');
+}
+function openAddLab(){ _labOpen(null); }
+function openEditLab(id){ const s = _labItems.find(x => x.id === id); if(s) _labOpen(s); }
+async function saveLab(){
+  const name = $('lab-name').value.trim();
+  if(!name){ toast('이름을 입력해주세요'); return; }
+  const id = $('lab-id').value;
+  const accounts = [...$('lab-accs').querySelectorAll('.lab-acc-row')].map(r => {
+    const a = {label: r.querySelector('.la-label').value, username: r.querySelector('.la-user').value};
+    const pw = r.querySelector('.la-pass').value;
+    if(r.dataset.id) a.id = r.dataset.id;
+    if(pw || !r.dataset.id) a.password = pw;      // 기존 계정은 비워 두면 그대로 유지
+    return a;
+  });
+  const conns = [];
+  for(const r of $('lab-conns').querySelectorAll('.lab-conn-row')){
+    labFillConnAcc(r);
+    const kind = r.querySelector('.lc-kind').value, host = r.querySelector('.lc-host').value.trim();
+    if(!host) continue;
+    const port = r.querySelector('.lc-port').value, acc = r.querySelector('.lc-acc').value;
+    if(kind !== '웹' && acc === ''){ toast(`${kind} 접속(${host})에 쓸 계정을 골라주세요`); return; }
+    conns.push({id: r.dataset.id || null, kind, label: r.querySelector('.lc-label').value, host,
+                port: kind === '웹' || !port ? null : parseInt(port), account_idx: kind === '웹' ? null : parseInt(acc)});
+  }
+  const body = {group_name: $('lab-group').value, name, os: $('lab-os').value, address: $('lab-addr').value, memo: $('lab-memo').value, accounts, conns};
+  try {
+    if(id) await _apiSend('PUT', `/api/engineers/${ENG_ID}/lab/${id}`, body);
+    else   await _apiSend('POST', `/api/engineers/${ENG_ID}/lab`, body);
+  } catch(e){ toast(e.message); return; }
+  accounts.forEach(a => { if(a.id) delete _labPw[a.id]; });
+  closeModal('modal-lab');
+  $('lab-accs').innerHTML = '';
+  toast(id ? '서버 정보 수정됨' : '서버 추가됨');
+  renderLab();
+}
+async function deleteLab(id){
+  const s = _labItems.find(x => x.id === id);
+  if(!s || !confirm(`'${s.name}' 접속 정보를 삭제하시겠습니까?`)) return;
+  try { await _apiSend('DELETE', `/api/engineers/${ENG_ID}/lab/${id}`); }
+  catch(e){ toast(e.message); return; }
+  toast('삭제됨'); renderLab();
+}
+

@@ -10,3 +10,4 @@ icalendar>=6,<7
 recurring-ical-events>=3,<4
 asyncssh>=2.14,<3
 lxml>=5,<7
+alembic>=1.13,<2

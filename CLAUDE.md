@@ -33,7 +33,7 @@ support.py           장비의 지금 지원(워런티·백계약·자체 유지
 license_guide.py     라이선스 정책 설명 기본 내용(분류·항목·근거 주소, routers/licenses.py 가 씀)
 eos_match.py         장비 OS 칸(자유 입력) → OS별 EOS 현황 제품·버전 맞추기 (sites·dashboard·notify 가 씀)
 templates/index.html SPA 전체 마크업 (모든 page-* 섹션과 modal-* 오버레이)
-static/js/app.js     프론트 로직 전체 (바닐라 JS, 프레임워크 없음)
+static/js/app/       프론트 로직 (바닐라 JS, 프레임워크 없음) — 화면별 파일 `NN-이름.js`, 번호 순서대로 불러옴(아래 '프론트엔드')
 static/css/style.css 공통 스타일
 data/portal.db       SQLite DB (git 제외)
 data/secret.key      접속 비밀번호 암호화 키 (git 제외, 분실 시 복구 불가)
@@ -158,8 +158,13 @@ uploads/             업로드 파일 (git 제외): 사이트 점검 보고서 `
   - 개발 체크리스트 status: 예정/진행중/완료
   - SiteChecklist.category: 일반/월간/분기 — 월간·분기는 `done_period`("YYYY-MM"/"YYYY-Qn")가 현재 주기와 같을 때만 완료로 응답(주기 바뀌면 자동 초기화, `routers/site_checklist.py` `period_info`)
 - **사용자 메시지/에러 detail은 한국어.**
-- **모델 추가/변경:** 모델은 모두 `database.py`에. `init_db()`는 `create_all`만 하므로
-  **새 테이블은 자동 생성되지만 기존 테이블의 컬럼 추가/변경은 반영되지 않는다** → 수동 `ALTER TABLE` 필요.
+- **모델 추가/변경:** 모델은 모두 `database.py`에. **스키마 변경은 Alembic 마이그레이션으로** (`migrations/versions/`, 2026-12-05부터):
+  1. 모델을 고친다 (새 테이블·열·인덱스).
+  2. `venv/bin/alembic revision -m "설명"` → 생성된 파일의 `upgrade()`/`downgrade()` 작성. SQLite 라 열 추가·변경은 `with op.batch_alter_table("표") as b: b.add_column(sa.Column(...))`. 초안이 필요하면 `--autogenerate`(운영 DB 를 읽기만 함, 꼭 검토).
+  3. `venv/bin/python -m pytest -q` (`tests/test_migrations.py` 가 갈래 하나·새 DB/기존 DB 적용·적용 후 모델과 DB 일치를 확인).
+  4. 재시작하면 `init_db()` → `_migrate()` 가 head 까지 적용(새로 만든 DB 는 create_all 후 head 로 표시만, 버전 표시가 없는 DB 는 기준점 `0001` 표시 후 적용). 파일 이름 `NNNN_설명.py`, `revision = "NNNN"` 처럼 번호를 이어 쓴다.
+  - `_ensure_column` 은 2026-12-05 이전 열 추가 기록으로만 남겨 두고 **새로 붙이지 않는다.** 새 테이블도 마이그레이션에 `op.create_table` 로 넣는 것이 원칙(create_all 이 먼저 만들 수 있으니 `if not inspect(bind).has_table(...)` 확인).
+  - 모델에 없는 옛 테이블 `rack_models`·`doc_templates` 는 `migrations/env.py` `LEGACY_TABLES` 로 무시(지우지 않음).
   Site 하위 자식 모델은 `Site`에 `relationship(..., cascade="all, delete")` 추가.
 - **인증:** 로그인 시 `SessionToken`을 DB에 저장하고 `session_id` httponly 쿠키 발급(`routers/auth.py`).
   - `/api/auth/*` 외 모든 라우터는 `app.py`에서 `dependencies=[Depends(require_login)]`로 등록 — 로그인 필수 + 주소의 `eng_id`가 로그인한 본인이어야 함(아니면 403). **새 라우터도 같은 방식으로 등록할 것.**
@@ -178,12 +183,15 @@ uploads/             업로드 파일 (git 제외): 사이트 점검 보고서 `
   `openpyxl`은 requirements.txt가 아닌 install.sh에서 설치됨.
 
 ### 프론트엔드 (SPA)
-- 빌드 도구/프레임워크 없음. `index.html` 한 장 + `app.js` 전역 함수 방식.
+- 빌드 도구/프레임워크 없음. `index.html` 한 장 + `static/js/app/*.js` 전역 함수 방식 (2026-12-05 에 예전 `app.js` 한 파일을 순서 그대로 나눔 — 이 문서에서 'app.js `함수`' 라고 쓴 것은 이 폴더 안에서 함수 이름으로 찾는다: `grep -n "function 이름" static/js/app/*.js`).
+  - 파일: 01-core(도우미·창 규칙·로그인·계정·알림·메뉴 이동) / 02-dashboard / 03-checklist / 04-sites / 05-svc-common(MOP·서비스 지원 목록 공통·기술지원) / 06-entry(공통 입력 창) / 07-incidents / 08-svc-history / 09-weekly / 10-schedules / 11-projects / 12-technotes / 13-gcal / 14-admin(개발 체크리스트·포털 기획서) / 15-lab / 16-docs(결재 문서·`ymPick`) / 17-eos / 18-licenses / 19-project-detail(프로젝트 장비·작업 기록) / 20-san / 21-team-report / 22-racks(실장도·배치도·위치 찾기) / 23-contracts / 24-rack-print / **99-boot(로그인 확인 → `initApp()`, 반드시 마지막)**.
+  - 일반 `<script>`(모듈 아님)라 최상위 `function`·`let`/`const` 는 모든 파일이 함께 쓴다(HTML `onclick` 에서 바로 부름). **파일을 불러오는 순간 실행되는 최상위 코드(이벤트 등록 밖의 호출)에서 뒤 번호 파일의 함수·변수를 쓰지 말 것** — 아직 없다. 시작 처리는 99-boot 에만.
+  - 새 화면은 새 파일 `NN-이름.js`(99 앞 빈 번호)를 만들고 `index.html` 의 script 목록에 같은 순서로 추가.
 - **디자인을 고칠 때는 지금 포털의 스타일을 먼저 보고 그대로 따른다.** 새 모양(카드·칩·별도 상자·바로가기 링크)을 만들지 말고 기존 부품을 쓴다: 표 `.cl-panel`+`.cl-table`(제목 줄 `--head-bg`), 위 줄 = 왼쪽 요약 글자·오른쪽 버튼(추가 = `btn-primary`), 관리 칸 `icon-btn edit/del`, 줄 클릭 = 수정 창, 입력은 `openModal` 창, 배지 `badge b-*`, 색은 `:root` 변수. 비슷한 기존 화면과 나란히 캡처해 선·색·글자 크기·버튼 위치가 같은지 확인한다.
 - **화면 추가 절차:**
   1. `index.html` 사이드바에 `<div class="nav-item" data-page="xxx">` 추가
   2. `<div class="page" id="page-xxx">` 섹션 추가
-  3. `app.js` NAV 핸들러에 `if(page==='xxx') renderXxx();` 추가
+  3. `01-core.js` NAV 핸들러에 `if(page==='xxx') renderXxx();` 추가 (화면 코드는 새 파일 `static/js/app/NN-xxx.js`)
 - **지금 화면은 주소 `#페이지`에 남는다**(메뉴 클릭 = `history.pushState`, `initApp()`이 `_navFromHash()`로 그 화면을 다시 엶, 뒤로/앞으로 = `popstate` → `_navTo`). 숨긴 메뉴(관리자·팀장)나 모르는 이름이면 대시보드. 화면 안 상태(고른 달·열린 창)는 남기지 않는다.
 - 모달: `<div class="overlay" id="modal-xxx">` + `openModal(id)` / `closeModal(id)`.
   창 겹침: `openModal`이 이미 열린 맨 위 창보다 z-index 를 하나 올려 **나중에 연 창이 늘 위**(HTML 순서 무관, `_ovTop`), Esc 도 맨 위 창부터.
@@ -192,7 +200,7 @@ uploads/             업로드 파일 (git 제외): 사이트 점검 보고서 `
 - 로그인 상태는 전역 `ENG_ID`, `ENG_NAME`; API URL은 `` `/api/engineers/${ENG_ID}/...` `` 형태.
 - 함수 네이밍: `renderXxx` (목록 렌더), `openAddXxx`/`openEditXxx` (모달), `saveXxx`, `deleteXxx`.
 - **색은 `style.css` 맨 위 `:root` 변수로 쓴다** (팔레트 `--slate-*`/`--blue-*`/`--red-*` 등, 용도 `--page-bg`/`--card-bg`/`--text`/`--accent`/`--line*`, 사이드바 `--sb-*`). 새 스타일에 hex 를 직접 쓰지 말 것. 회색은 slate 계열만(누런 회색 `#d4d4d0` 등은 없앴음), 파랑은 `--accent`(#2563eb) 하나(`--brand` 도 같은 값). 남색은 `--navy`(#2f3d56, 사이드바와 같은 채도 낮은 회청색 — 표 강조 칸·대시보드 막대에 씀)/`--navy-50`. 대시보드 카드 제목 띠(`dc-*`, 사이트 상세 개요 카드도 같이 씀)는 일정·체크리스트·프로젝트 = 남색, 이슈 = `--red-600`, 워런티 = `--amber-600` 만 색을 둔다(새 카드도 기본 남색, 주의가 필요한 것만 색). 표 제목 줄(`th`)·박스 머리(`wr-box-head` 등)는 `--head-bg`(#e2e8f0, 바탕 `--page-bg` 보다 한 단계 진하게)·`--head-text` 하나로 통일(style.css 맨 아래 묶음 규칙) — 새 표도 이 변수를 쓴다. 상태 배지 색은 아직 개별 hex.
-- 외부 라이브러리는 CDN(cdnjs): marked(마크다운), highlight.js. JS 변경 후 캐시 무효화 필요 시 `app.js?v=N` 증가.
+- 외부 라이브러리는 CDN(cdnjs): marked(마크다운), highlight.js. JS 변경 후 캐시 무효화는 `index.html` 의 `static/js/app/*.js?v=N` 을 모두 같은 번호로 올린다.
 
 ## 문서 갱신 규칙
 - **기능을 추가·변경·삭제하면 같은 커밋에서 `README.md`도 고친다**: 1부(사용 안내)의 해당 메뉴 항목, 운영에 영향이 있으면 2부(설치·백업·문제 해결), 맨 아래 **변경 이력** 표 맨 위에 한 줄. 개발용 상세(API·테이블·규칙)는 이 `CLAUDE.md`에 쓴다.
