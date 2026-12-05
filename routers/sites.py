@@ -79,7 +79,9 @@ def _site_dict(s, idx=None):
         "id": s.id, "name": s.name, "location": s.location,
         "manager": s.manager, "contact": s.contact, "memo": s.memo or "",
         "device_count": len(s.devices), "expiring_count": expiring, "eos_count": eos_cnt,
-        "os_missing": sum(1 for d in s.devices if d.status != "철수" and not (d.os or "").strip()),
+        # OS 미입력은 서버만 센다 (SAN·스토리지·네트워크·기타는 OS 없이 펌웨어로 관리하는 경우가 많음)
+        "os_missing": sum(1 for d in s.devices if d.status != "철수" and d.dev_type == "서버" and not (d.os or "").strip()),
+        "os_unknown": sum(1 for d in s.devices if eos_match.os_unknown(d, idx)),   # OS 는 썼는데 버전을 몰라 EOS 확인 불가
         "contract_start": s.contract_start or "", "contract_end": s.contract_end or "",
         "check_cycle": s.check_cycle or "", "archived": bool(s.archived), "contract_days": contract_days(s),
     }
@@ -289,6 +291,7 @@ def _dev_dict(d, idx=None):
         "warranty_days": _warranty_days(d.warranty),
         "support": support.device_support(d),     # 지금 지원 (계약 또는 워런티 날짜) — support.py
         "eos": eos_match.match_os(d.os, idx) if idx else None,
+        "os_unknown": eos_match.os_unknown(d, idx),
     }
 
 @router.get("/{site_id}/devices/{dev_id}/history")
@@ -528,13 +531,13 @@ def export_sites(eng_id: str, archived: bool = False, db: Session = Depends(get_
     wb = openpyxl.Workbook()
     ws = wb.active; ws.title = "사이트"
     _xl_head(ws, [("사이트", 28), ("위치", 22), ("담당자", 12), ("연락처", 16), ("계약 시작", 12), ("계약 종료", 12),
-                  ("점검 주기", 10), ("장비", 7), ("워런티 90일 이내", 15), ("OS 지원 종료·임박", 16), ("OS 미입력", 10),
+                  ("점검 주기", 10), ("장비", 7), ("워런티 90일 이내", 15), ("OS 지원 종료·임박", 16), ("OS 미입력(서버)", 14), ("OS 버전 확인", 12),
                   ("이번 달 점검", 12), ("상태", 9), ("메모", 40)])
     for r, s in enumerate(sites, start=2):
         d = _site_dict(s, idx); st = _site_status(s, today, today[:7])
         ms = st["month_sched"]
         vals = [s.name, s.location, s.manager, s.contact, d["contract_start"], d["contract_end"], d["check_cycle"] or "-",
-                d["device_count"], d["expiring_count"] or None, d["eos_count"] or None, d["os_missing"] or None,
+                d["device_count"], d["expiring_count"] or None, d["eos_count"] or None, d["os_missing"] or None, d["os_unknown"] or None,
                 f"{ms['done']}/{ms['total']}" if ms["total"] else ("없음" if st["check_missing"] else "-"),
                 "보관" if s.archived else "", s.memo or ""]
         for i, v in enumerate(vals, start=1):

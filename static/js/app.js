@@ -1090,7 +1090,7 @@ async function renderSites(){
   catch(e){ $('site-list').innerHTML = '<div class="empty" style="color:#dc2626">사이트 목록을 불러오지 못했습니다</div>'; return; }
   drawSites();
 }
-let _siteFilter = '';      // 요약 칸을 눌러 고른 조건: '' | open_issues | late_sched | check_missing | contract_due | checklist_todo | expiring_count | eos_count | os_missing
+let _siteFilter = '';      // 요약 칸을 눌러 고른 조건: '' | open_issues | late_sched | check_missing | contract_due | checklist_todo | expiring_count | eos_count | os_missing | os_unknown
 let _siteArchived = false; // 보관한 사이트 보기
 function siteFilter(k){ _siteFilter = _siteFilter === k ? '' : k; drawSites(); }
 function siteShowArchived(on){ _siteArchived = on; _siteFilter = ''; drawSites(); }
@@ -1108,7 +1108,7 @@ function drawSites(){
   const base = _siteArchived ? _sites.filter(s => s.archived) : live;
   const sum = k => base.reduce((a, s) => a + (s[k] || 0), 0);
   const FILTERS = [['open_issues','미해결 이슈','red'], ['late_sched','점검 지연','red'], ['check_missing','점검 누락','red'], ['contract_due','계약 만료·임박','amber'],
-                   ['checklist_todo','체크리스트','amber'], ['expiring_count','지원 만료·임박','amber'], ['eos_count','OS 지원 종료','red'], ['os_missing','OS 미입력','amber']];
+                   ['checklist_todo','체크리스트','amber'], ['expiring_count','지원 만료·임박','amber'], ['eos_count','OS 지원 종료','red'], ['os_missing','OS 미입력','amber'], ['os_unknown','OS 버전 확인','amber']];
   $('site-summary').innerHTML =
       `<div class="wr-sum-i"><span>사이트</span><b>${base.length}</b></div>`
     + `<div class="wr-sum-i"><span>장비</span><b>${sum('device_count')}</b></div>`
@@ -1135,7 +1135,8 @@ function drawSites(){
         s.checklist_todo ? `<span class="badge b-amber" title="이번 주기에 남은 체크리스트">체크 ${s.checklist_todo}</span>` : '',
         s.expiring_count ? `<span class="badge b-amber" title="지원(워런티·백계약·자체 유지보수)이 끝났거나 90일 안에 끝나는 장비 (철수 제외)">지원 ${s.expiring_count}</span>` : '',
         s.eos_count ? `<span class="badge b-red" title="OS 지원 종료(EOL)·1년 안에 종료되는 장비 (OS별 EOS 현황 기준)">OS ${s.eos_count}</span>` : '',
-        s.os_missing ? `<span class="badge b-gray" title="OS 칸이 비어 있어 지원 종료를 확인할 수 없는 장비 (철수 제외) — 장비 리스트의 엑셀 올리기로 한 번에 채울 수 있습니다">OS 미입력 ${s.os_missing}</span>` : '',
+        s.os_missing ? `<span class="badge b-gray" title="OS 칸이 비어 있는 서버 (철수 제외, SAN·스토리지·네트워크·기타는 세지 않음) — 장비 리스트의 엑셀 올리기로 한 번에 채울 수 있습니다">OS 미입력 ${s.os_missing}</span>` : '',
+        s.os_unknown ? `<span class="badge b-gray" title="OS 는 적었지만 버전을 알 수 없어 지원 종료를 확인하지 못하는 장비 — 'Windows Server 2019', 'RHEL 8.6', 'AIX 7.2 TL05'처럼 버전까지 적어 주세요">OS 버전 확인 ${s.os_unknown}</span>` : '',
       ].filter(Boolean).join(' ');
       return `<tr id="site-card-${s.id}" onclick="openSiteDetail('${s.id}')">
         <td><div class="wr-site">${esc(s.name)}${s.archived ? ' <span class="badge b-gray">보관</span>' : ''}</div>${s.memo ? `<div class="st-memo" title="${esc(s.memo)}">${esc(s.memo)}</div>` : ''}</td>
@@ -1468,7 +1469,7 @@ function drawDevices(){
     <thead><tr><th>장비명</th><th>유형</th><th>모델</th><th>OS</th><th>펌웨어</th><th>S/N</th><th>지원</th><th>메모</th><th class="act-h r">관리</th></tr></thead><tbody>
     ${list.map(d=>`<tr class="clickable" onclick="openEditDevice('${d.id}')">
       <td class="dev-name" title="${esc(d.name)}">${esc(d.name)}${d.status && d.status!=='운영중' ? ` <span class="badge ${sCls[d.status]||'b-gray'}">${esc(d.status)}</span>` : ''}</td>
-      ${cell(d.dev_type)}${cell(d.model)}<td title="${esc(d.eos ? d.os + ' — ' + _eosTip(d.eos) : d.os || '')}">${d.os ? esc(d.os) : '<span class="dev-muted">-</span>'}${_eosBadge(d.eos) ? '<br>' + _eosBadge(d.eos) : ''}</td>${cell(d.firmware)}${cell(d.serial_no,'mono')}
+      ${cell(d.dev_type)}${cell(d.model)}<td title="${esc(d.eos ? d.os + ' — ' + _eosTip(d.eos) : d.os || '')}">${d.os ? esc(d.os) : '<span class="dev-muted">-</span>'}${_eosBadge(d.eos) ? '<br>' + _eosBadge(d.eos) : d.os_unknown ? `<br><span class="badge b-gray" title="버전을 알 수 없어 지원 종료를 확인하지 못합니다 — 'Windows Server 2019', 'RHEL 8.6'처럼 버전까지 적어 주세요">버전 확인</span>` : ''}</td>${cell(d.firmware)}${cell(d.serial_no,'mono')}
       <td title="${esc(_supTip(d.support))}">${wBadge(d)}</td>${cell(d.memo,'dev-memo')}
       <td class="dev-act" onclick="event.stopPropagation()">
         ${_devHasSan(d) ? `<button class="icon-btn san" title="SAN 설정 (${d.config_count ? `${d.config_count}개 · 최근 ${esc(d.config_date)}` : '없음 — 눌러서 올리기'})" onclick="openSanConfig('${d.id}')">${ICO_SAN}${d.config_count ? '' : '<i class="san-dot"></i>'}</button>` : ''}
@@ -2165,6 +2166,13 @@ function _entryDrawDevs(){
   const sel = _entryDevs.filter(d => _entryDevSel.has(d.id));
   $('wp-devs').innerHTML = sel.length ? sel.map(d => `<span class="en-devchip" title="${esc([d.model, d.serial_no && 'S/N ' + d.serial_no, d.os].filter(Boolean).join(' · '))}">${esc(d.name)}<button type="button" title="빼기" onclick="entryDevToggle('${d.id}')">×</button></span>`).join('')
     : '<span class="en-devnone">선택 안 함</span>';
+  // 고른 장비의 지원(워런티·백계약·자체 유지보수) — 장애 때 누구에게 연락할지 바로 보이게 (support.py)
+  $('wp-dev-sup').style.display = sel.length ? '' : 'none';
+  $('wp-dev-sup').innerHTML = sel.map(d => { const sp = d.support;
+    if(!sp) return `<div class="en-sup-row"><b>${esc(d.name)}</b><span class="badge b-gray">지원 없음</span><span class="en-sup-t">지원 계약·워런티 정보가 없습니다</span></div>`;
+    const n = sp.days, end = n === null || n === undefined ? '' : n < 0 ? `<span class="badge b-red">만료 ${-n}일</span>` : n <= 90 ? `<span class="badge ${n <= 30 ? 'b-red' : 'b-amber'}">D-${n}</span>` : '';
+    const info = [sp.vendor, sp.contract_no && '#' + sp.contract_no, sp.sla, sp.end && '~' + sp.end].filter(Boolean).join(' · ');
+    return `<div class="en-sup-row" title="${esc(_supTip(sp))}"><b>${esc(d.name)}</b><span class="badge ${SUP_CLS[sp.kind] || 'b-gray'}">${esc(sp.kind)}</span>${end}<span class="en-sup-t">${esc(info || (sp.source === 'device' ? '장비의 워런티 만료일' : ''))}</span></div>`; }).join('');
   $('wp-dev-btn').textContent = `+ 장비 선택 (${_entryDevs.length}대 중)`;
   $('wp-dev-cnt').textContent = sel.length ? `${sel.length}대 선택` : '';
   if($('wp-dev-pop').style.display !== 'none') _entryDrawPop();
@@ -2177,7 +2185,7 @@ function _entryDrawPop(){
   const keys = Object.keys(groups).sort((a, b) => _devTypeIdx(a) - _devTypeIdx(b) || a.localeCompare(b, 'ko'));
   $('wp-dev-list').innerHTML = keys.length ? keys.map(k => `<div class="en-devgrp">${esc(k)} <span>${groups[k].length}</span></div>`
     + groups[k].map(d => `<label class="en-devitem${_entryDevSel.has(d.id) ? ' on' : ''}"><input type="checkbox" ${_entryDevSel.has(d.id) ? 'checked' : ''} onchange="entryDevToggle('${d.id}')">
-        <b>${esc(d.name)}</b><span class="en-devmeta">${esc([d.model, d.serial_no].filter(Boolean).join(' · '))}</span></label>`).join('')).join('')
+        <b>${esc(d.name)}</b><span class="en-devmeta">${esc([d.model, d.serial_no].filter(Boolean).join(' · '))}</span>${d.support ? `<span class="en-devmeta" style="margin-left:auto;flex-shrink:0">${esc(_supShort(d.support.kind))} ~${esc((d.support.end || '').slice(2))}</span>` : ''}</label>`).join('')).join('')
     : '<div class="en-devnone" style="padding:14px">찾는 장비가 없습니다</div>';
 }
 function entryDevPop(open){

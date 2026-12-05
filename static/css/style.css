@@ -1518,9 +1518,10 @@ button.wr-range{border:none;background:none;font-family:inherit;font-size:15px;f
 /* 사이트 파일 구분 고르기 (표 안 작은 선택 칸) */
 .dev-tbl select.rep-cat{height:26px;padding:0 6px;font-size:12px;border:1px solid var(--line);border-radius:4px;background:var(--card-bg);color:var(--slate-700)}
 /* 사이트 관리 요약: 칸이 많아 5칸씩 두 줄 */
-#site-summary{display:grid;grid-template-columns:repeat(5,minmax(0,1fr))}
-#site-summary .wr-sum-i:nth-child(5n){border-right:none}
-#site-summary .wr-sum-i:nth-child(-n+5){border-bottom:1px solid #d5dce6}
+#site-summary{display:grid;grid-template-columns:repeat(6,minmax(0,1fr))}   /* 11칸: 6 + 5(마지막 칸 2열) */
+#site-summary .wr-sum-i:nth-child(6n), #site-summary .wr-sum-i:last-child{border-right:none}
+#site-summary .wr-sum-i:last-child{grid-column:span 2}
+#site-summary .wr-sum-i:nth-child(-n+6){border-bottom:1px solid #d5dce6}
 /* 주간보고서 제출 상태 · 팀 주간보고서 */
 .wr-sub-st{display:inline-flex;align-items:center;gap:6px;font-size:12px}
 #page-team-report .wr-tbl tr.clickable{cursor:pointer}
@@ -1632,3 +1633,8 @@ th.act-h.r{text-align:right}
 /* 지원 계약 탭: 끝났거나 다른 계약으로 이어진 계약은 흐리게, 지원 없는 장비 안내 */
 .dev-tbl tr.ct-past td{color:var(--slate-400)}
 .ct-nosup{color:var(--amber-700)}
+/* 공통 입력 창: 고른 장비의 지원 계약 요약 */
+.en-sup{margin-top:6px;padding:0 4px;display:flex;flex-direction:column;gap:3px}
+.en-sup-row{display:flex;align-items:center;gap:6px;font-size:12px;min-width:0}
+.en-sup-row b{font-weight:600;color:var(--slate-800);white-space:nowrap}
+.en-sup-t{color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}

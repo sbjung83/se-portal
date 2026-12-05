@@ -29,14 +29,14 @@ def _guess(text: str):
         return None
     t1 = re.sub(r"\s+", " ", t)
     tn = t1.replace(" ", "")
-    # IBM AIX: "AIX 7.2 TL05 SP05" / oslevel "7200-05-05-2246" / "AIX 7.3.2"
+    # IBM AIX: "AIX 7.2 TL05 SP05" / oslevel "7200-05-05-2246" / "AIX 7.3.2" / "AIX 7.2-00-021614"(7.2 TL0)
     m = re.match(r"^(\d)(\d)00-(\d\d)", tn)
     if m:
         return "ibm-aix", [f"{m[1]}.{m[2]}.{int(m[3])}"]
     if "aix" in t1:
-        m = re.search(r"(\d)\.(\d)(?:\.(\d+)|\s*tl\s*0*(\d+))?", t1)
+        m = re.search(r"(\d)\.(\d)(?:\.(\d+)|\s*tl\s*0*(\d+)|-(\d\d)(?!\d))?", t1)
         if m:
-            tl = m[3] or m[4]
+            tl = m[3] or m[4] or m[5]
             return "ibm-aix", ([f"{m[1]}.{m[2]}.{int(tl)}"] if tl else []) + [f"{m[1]}.{m[2]}"]
         return None
     # IBM HMC: "V10R2M1030" / "HMC V10 R3"
@@ -134,6 +134,11 @@ def match_os(text: str, idx: dict, today: str = None):
 def needs_attention(m) -> bool:
     """사이트 '확인할 것'·대시보드에 올릴 상태: 지원 종료 / 연장 지원만 / 1년 안에 종료."""
     return bool(m) and m["state"] in ("end", "ext", "soon")
+
+
+def os_unknown(dev, idx) -> bool:
+    """OS 칸은 썼는데 제품·버전을 알아볼 수 없음(예: 'Windows', 'linux') → 지원 종료를 확인할 수 없다. 철수 제외."""
+    return bool(idx) and (dev.status or "") != "철수" and bool((dev.os or "").strip()) and not match_os(dev.os, idx)
 
 
 def device_alert(dev, idx):
