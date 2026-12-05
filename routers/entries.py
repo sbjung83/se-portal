@@ -11,7 +11,7 @@
 """
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
-from database import get_db, Site, Schedule, WorkPlan, CalendarEvent, Incident, Device, Engineer
+from database import get_db, Site, Schedule, WorkPlan, CalendarEvent, Incident, Device, Engineer, get_device_ids, set_device_ids
 from routers.incidents import PartIn, clean_parts, load_parts
 from pydantic import BaseModel
 from typing import Optional, List
@@ -96,12 +96,7 @@ def _from_incident(i: Incident, sites):
     for f in PLAN_FIELDS:
         d.setdefault(f, "")
     d.update(_inc_fields(i))
-    d["device_ids"] = split_ids(i.device_ids)
     return d
-
-
-def split_ids(v) -> list:
-    return [x for x in (v or "").split(",") if x]
 
 
 def _from_schedule(s: Schedule, plan, site_names: dict):
@@ -157,6 +152,7 @@ def get_entry(eng_id: str, entry_id: str, db: Session = Depends(get_db)):
         d = _from_workplan(plan, sites)
     elif inc:
         d = _from_incident(inc, sites)
+        d["device_ids"] = get_device_ids(db, inc)
         d["need_review"] = _need_review(db, eng_id, [inc.id])
         return d
     else:
@@ -164,7 +160,7 @@ def get_entry(eng_id: str, entry_id: str, db: Session = Depends(get_db)):
     d.update(_inc_fields(inc))
     if inc:
         d["types"].append(INCIDENT)
-    d["device_ids"] = split_ids((sch.device_ids if sch else plan.device_ids) or (inc.device_ids if inc else ""))
+    d["device_ids"] = get_device_ids(db, sch or plan) or get_device_ids(db, inc)
     d["need_review"] = _need_review(db, eng_id, [(sch or plan).id] + ([inc.id] if inc else []))
     return d
 
@@ -250,13 +246,11 @@ def _save(db, eng_id: str, data: EntryIn, entry_id: Optional[str]):
 
     # 대상 장비: 고른 사이트의 장비만. 안 보냈으면(None) 기존 값 유지, 사이트가 없으면 비움
     if data.device_ids is None:
-        old = next((o.device_ids for o in (old_sch, old_plan, old_inc) if o is not None and o.device_ids), "")
-        dev_ids = [x for x in split_ids(old)]
+        dev_ids = next((ids for ids in (get_device_ids(db, o) for o in (old_sch, old_plan, old_inc)) if ids), [])
     else:
         dev_ids = list(dict.fromkeys(x for x in data.device_ids if x))
     devs = db.query(Device).filter(Device.site_id == site.id, Device.id.in_(dev_ids)).all() if (site and dev_ids) else []
     dev_ids = [x for x in dev_ids if any(d.id == x for d in devs)]
-    dev_csv = ",".join(dev_ids)
     # 여러 날 일정의 마지막 날: 안 보냈으면 기존 값(점검 ↔ 기술지원으로 옮겨도 따라감), 날짜와 같거나 빠르면 하루짜리
     end = end_in if end_in is not None else next((o.end_date for o in (old_sch, old_plan) if o is not None and o.end_date), "")
     end = end if end and end > day else ""
@@ -268,7 +262,8 @@ def _save(db, eng_id: str, data: EntryIn, entry_id: Optional[str]):
             db.add(sch)
         sch.site_id, sch.title, sch.sched_date, sch.sched_type = site.id, title, day, sched_type
         sch.status, sch.memo, sch.extra_types = status, data.memo or "", ",".join(supports)
-        sch.device_ids, sch.end_date = dev_csv, end
+        sch.end_date = end
+        set_device_ids(db, sch, dev_ids)
         plan = old_plan if old_sch else None            # 연동 레코드(id = 일정 id)
         if plan is None and (has_plan_vals or tm):
             plan = WorkPlan(id=sch.id, engineer_id=eng_id, purpose="", support_type="기술지원")
@@ -292,7 +287,8 @@ def _save(db, eng_id: str, data: EntryIn, entry_id: Optional[str]):
             db.add(plan)
         plan.title, plan.work_date, plan.site, plan.status = title, when, site_name, status
         plan.purpose, plan.support_type = data.memo or "", ",".join(supports)
-        plan.device_ids, plan.end_date = dev_csv, end
+        plan.end_date = end
+        set_device_ids(db, plan, dev_ids)
         for f, v in plan_vals.items():
             setattr(plan, f, v)
         if old_sch is not None:                          # 점검 → 기술지원으로 옮김
@@ -309,7 +305,7 @@ def _save(db, eng_id: str, data: EntryIn, entry_id: Optional[str]):
             db.add(inc)
         inc.title = title if inc_only else ((data.inc_title or "").strip() or title)
         inc.site, inc.worker, inc.device = site_name, plan_vals["worker"].strip(), (data.inc_device or "").strip()
-        inc.device_ids = dev_csv
+        set_device_ids(db, inc, dev_ids)
         if not inc.device and devs:                      # 장애 장비 칸이 비었으면 고른 장비 이름으로
             inc.device = ", ".join(d.name for d in devs if d.id in dev_ids)
         inc.severity = data.inc_severity or "보통"

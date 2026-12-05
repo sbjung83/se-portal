@@ -311,17 +311,19 @@ def device_history(eng_id: str, site_id: str, dev_id: str, db: Session = Depends
     s = _get_valid_site(eng_id, site_id, db)
     dev = db.query(Device).filter(Device.id == dev_id, Device.site_id == site_id).first()
     if not dev: raise HTTPException(404, detail="장비를 찾을 수 없습니다")
-    has = lambda v: dev_id in (v or "").split(",")
+    from database import EntryDevice
+    linked_to = {(k, e) for k, e in db.query(EntryDevice.kind, EntryDevice.entry_id).filter(EntryDevice.device_id == dev_id)}
+    has = lambda kind, obj: (kind, obj.id) in linked_to
     name, sn = (dev.name or "").strip().lower(), (dev.serial_no or "").strip().lower()
     out, linked = [], set()
     for x in db.query(Schedule).filter(Schedule.engineer_id == eng_id, Schedule.site_id == site_id).all():
-        if has(x.device_ids):
+        if has("schedule", x):
             linked.add(x.id)
             out.append({"date": x.sched_date or "", "kinds": ["점검"] + [t for t in (x.extra_types or "").split(",") if t],
                         "title": x.title, "status": x.status, "open_id": x.id, "detail": x.memo or "", "parts": []})
     for p in db.query(WorkPlan).filter(WorkPlan.engineer_id == eng_id, WorkPlan.site == s.name,
                                        WorkPlan.id.startswith("wp-")).all():
-        if has(p.device_ids):
+        if has("workplan", p):
             linked.add(p.id)
             out.append({"date": p.work_date or "", "kinds": [t for t in (p.support_type or "기술지원").split(",") if t],
                         "title": p.title, "status": p.status, "open_id": p.id, "detail": p.purpose or "", "parts": []})
@@ -329,12 +331,12 @@ def device_history(eng_id: str, site_id: str, dev_id: str, db: Session = Depends
         parts = load_parts(i.parts)
         txt = (i.device or "").lower()
         legacy = (name and name in txt) or (sn and (sn in txt or any(sn in (str(q.get("old_sn", "")) + " " + str(q.get("new_sn", ""))).lower() for q in parts)))
-        if not (has(i.device_ids) or legacy):
+        if not (has("incident", i) or legacy):
             continue
         row = {"date": i.occurred_at or "", "kinds": ["장애처리"], "title": i.title, "status": i.status,
                "severity": i.severity, "open_id": i.id, "detail": i.action or i.symptom or "",
                "parts": [{k: q.get(k, "") for k in ("name", "part_no", "qty", "old_sn", "new_sn")} for q in parts],
-               "legacy": not has(i.device_ids)}
+               "legacy": not has("incident", i)}
         host = next((r for r in out if r["open_id"] == i.entry_id), None) if i.entry_id else None
         if host:                                   # 일정과 함께 등록한 장애는 그 일정 줄에 합친다
             host["kinds"].append("장애처리"); host["parts"] = row["parts"]; host["severity"] = i.severity

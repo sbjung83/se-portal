@@ -1,6 +1,7 @@
 from sqlalchemy import create_engine, Column, String, Integer, Float, Boolean, Text, DateTime, ForeignKey
 from sqlalchemy.ext.declarative import declarative_base
-from sqlalchemy.orm import sessionmaker, relationship
+from sqlalchemy.orm import sessionmaker, relationship, Session as _OrmSession
+from sqlalchemy import event, delete as _sa_delete
 from datetime import datetime
 import os, hashlib, hmac, secrets
 
@@ -114,6 +115,18 @@ class Device(Base):
     configs   = relationship("DeviceConfig", cascade="all, delete")
     rack_items = relationship("RackItem", cascade="all, delete")    # 장비를 지우면 랙 실장도에서도 빠진다
     support_links = relationship("SupportContractDevice", cascade="all, delete")   # 지원 계약 연결 (support.py)
+    entry_links = relationship("EntryDevice", cascade="all, delete")   # 점검·기술지원·장애의 대상 장비 연결
+
+class EntryDevice(Base):
+    """점검 일정·기술지원·장애처리 ↔ 대상 장비 (장비별 이력, 공통 입력 창 '대상 장비').
+    kind = schedule / workplan / incident — 점검 일정과 작업자 연동 레코드(WorkPlan)가 같은 id 를 쓰므로 구분이 필요.
+    pos = 고른 순서. 읽고 쓰기는 get_device_ids / set_device_ids. 기록을 지우면 after_flush 가 연결도 지운다.
+    (2026-12-05 마이그레이션 0003 전에는 각 표의 device_ids 열에 쉼표로 이어 썼다.)"""
+    __tablename__ = "entry_devices"
+    kind      = Column(String, primary_key=True)
+    entry_id  = Column(String, primary_key=True)
+    device_id = Column(String, ForeignKey("devices.id"), primary_key=True, index=True)
+    pos       = Column(Integer, default=0)
 
 class SupportContract(Base):
     """장비 지원 계약 (사이트별). kind = 워런티(신규 납품) / 백계약(파트만 벤더 계약) / 자체 유지보수(자체 부품).
@@ -251,7 +264,6 @@ class Schedule(Base):
     status      = Column(String, default="예정")   # 예정 / 완료
     memo        = Column(Text, default="")
     extra_types = Column(String, default="")        # 점검과 함께 한 지원 구분(쉼표로 이어 씀): 기술지원/납품/유선원격/이전/기타
-    device_ids  = Column(String, default="")        # 대상 장비 id (쉼표로 이어 씀) — 장비별 이력
     end_date    = Column(String, default="")        # 여러 날 일정의 마지막 날 "YYYY-MM-DD" (하루면 빈 값) — 주간보고서 '11/30~12/01'
     site        = relationship("Site", back_populates="schedules")
 
@@ -310,7 +322,6 @@ class WorkPlan(Base):
     rollback_plan = Column(Text, default="")
     status        = Column(String, default="예정")       # 예정 / 완료 (점검 일정과 같음)
     support_type  = Column(String, default="기술지원")   # 기술지원/납품/유선원격/이전/기타 — 여러 개면 쉼표로 이어 씀 (주간보고서 열 구분)
-    device_ids    = Column(String, default="")           # 대상 장비 id (쉼표로 이어 씀) — 장비별 이력
     end_date      = Column(String, default="")           # 여러 날 일정의 마지막 날 (하루면 빈 값)
 
 # ── 장애처리 ─────────────────────────────────
@@ -333,7 +344,6 @@ class Incident(Base):
     created_at   = Column(String, default="")
     entry_id     = Column(String, default="")        # 함께 등록한 점검 일정/기술지원의 id (routers/entries.py). 비면 장애처리만 한 건
     parts        = Column(Text, default="")          # 사용(교체) 파트 JSON 목록: [{name, part_no, qty, old_sn, new_sn, note}]
-    device_ids   = Column(String, default="")        # 대상 장비 id (쉼표로 이어 씀) — 장비별 이력
 
 class LabServer(Base):
     """사내 테스트 서버 접속 정보 (routers/lab.py)."""
@@ -788,8 +798,7 @@ def init_db():
         _ensure_column("sites", col, typ)
     _ensure_column("reports", "category", "VARCHAR DEFAULT '점검표'")
     _ensure_column("users", "is_lead", "BOOLEAN DEFAULT 0")
-    for t in ("schedules", "workplans", "incidents"):
-        _ensure_column(t, "device_ids", "VARCHAR DEFAULT ''")
+    # (schedules·workplans·incidents 의 device_ids 열은 마이그레이션 0003 에서 entry_devices 로 옮기고 없앴다)
     _ensure_column("car_profiles", "driver_name", "VARCHAR DEFAULT ''")
     _ensure_column("car_profiles", "biz_no", "VARCHAR DEFAULT ''")
     _ensure_column("car_trips", "driver", "VARCHAR DEFAULT ''")
@@ -804,6 +813,7 @@ def init_db():
     _ensure_column("users", "approved", "BOOLEAN DEFAULT 1")     # 기존 계정은 승인된 것으로 둔다
     # ↑ 여기까지 예전 방식(_ensure_column)의 열 추가 — 새로 붙이지 말 것. 이후 스키마 변경은 migrations/ 에
     _migrate(engine, was_empty)
+    _prune_entry_devices()
     _ensure_admin()
     _unify_workplan_status()
     _encrypt_access_passwords()
@@ -850,3 +860,48 @@ def _encrypt_access_passwords():
             db.commit()
     finally:
         db.close()
+
+
+# ── 대상 장비 연결 (entry_devices) ─────────────────────────────
+def entry_kind(obj) -> str:
+    return {"Schedule": "schedule", "WorkPlan": "workplan", "Incident": "incident"}[type(obj).__name__]
+
+
+def get_device_ids(db, obj) -> list:
+    """기록(점검 일정·기술지원·장애)에 연결된 장비 id 목록 (고른 순서)."""
+    if obj is None:
+        return []
+    rows = db.query(EntryDevice).filter(EntryDevice.kind == entry_kind(obj), EntryDevice.entry_id == obj.id) \
+             .order_by(EntryDevice.pos).all()
+    return [r.device_id for r in rows]
+
+
+def set_device_ids(db, obj, ids):
+    """기록의 대상 장비를 ids 로 통째로 바꾼다 (중복 제거, 순서 유지). 장비가 있는지는 부르는 쪽에서 확인."""
+    kind = entry_kind(obj)
+    db.query(EntryDevice).filter(EntryDevice.kind == kind, EntryDevice.entry_id == obj.id).delete(synchronize_session=False)
+    for pos, dev_id in enumerate(dict.fromkeys(x for x in ids if x)):
+        db.add(EntryDevice(kind=kind, entry_id=obj.id, device_id=dev_id, pos=pos))
+
+
+@event.listens_for(_OrmSession, "after_flush")
+def _drop_entry_links(session, ctx):
+    """점검 일정·기술지원·장애 기록을 지우면 대상 장비 연결도 지운다 (사이트 삭제 등 cascade 포함)."""
+    gone = [(entry_kind(o), o.id) for o in session.deleted if type(o).__name__ in ("Schedule", "WorkPlan", "Incident")]
+    if not gone:
+        return
+    conn = session.connection()
+    for kind in {k for k, _ in gone}:
+        ids = [i for k, i in gone if k == kind]
+        conn.execute(_sa_delete(EntryDevice).where(EntryDevice.kind == kind, EntryDevice.entry_id.in_(ids)))
+
+
+def _prune_entry_devices():
+    """기록이나 장비가 없어진 연결 정리 (query().delete() 처럼 위 이벤트를 거치지 않고 지운 경우)."""
+    with engine.begin() as conn:
+        conn.exec_driver_sql("""
+            DELETE FROM entry_devices WHERE
+              device_id NOT IN (SELECT id FROM devices)
+              OR (kind = 'schedule' AND entry_id NOT IN (SELECT id FROM schedules))
+              OR (kind = 'workplan' AND entry_id NOT IN (SELECT id FROM workplans))
+              OR (kind = 'incident' AND entry_id NOT IN (SELECT id FROM incidents))""")
