@@ -1581,12 +1581,22 @@ th.act-h.r{text-align:right}
 .rk-item.rk-off{opacity:.45}
 .rk-ghost{display:none;position:absolute;left:0;right:0;z-index:2;pointer-events:none;border:2px dashed var(--blue-500);background:rgba(59,130,246,.22);color:#fff;font-size:11px;font-weight:700;align-items:center;justify-content:center}
 .rk-ghost.bad{border-color:var(--red-600);background:rgba(220,38,38,.25)}
-.rk-lbls{position:relative;width:260px;background:var(--card-bg);margin-right:8px;border-radius:0 3px 3px 0}
-.rk-lbl{position:absolute;left:0;right:0;padding:0 8px;display:flex;flex-direction:column;justify-content:center;border-top:1px solid var(--line-soft);border-bottom:1px solid var(--line-soft);font-size:11.5px;line-height:1.25;cursor:pointer;overflow:hidden}
+/* 장비 이름표: 랙 틀 밖 오른쪽, 장비 높이에 맞춰 (틀 위 여백 8px 만큼 내림) */
+.rk-stack{display:flex;align-items:flex-start}
+.rk-lbls{position:relative;width:230px;margin-top:8px;flex-shrink:0}
+.rk-lbl{position:absolute;left:6px;right:0;padding:0 8px;background:var(--card-bg);border-left:3px solid var(--navy);border-right:1px solid var(--line-soft);display:flex;flex-direction:column;justify-content:center;border-top:1px solid var(--line-soft);border-bottom:1px solid var(--line-soft);font-size:11.5px;line-height:1.25;cursor:pointer;overflow:hidden}
 .rk-lbl:hover{background:var(--blue-50)}
 .rk-lbl b{color:var(--slate-800);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rk-lbl span{color:var(--text-muted);font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rk-lbl-etc{border-left-color:var(--slate-300)}
 .rk-lbl-etc b{color:var(--text-muted);font-weight:500}
+/* 오른쪽 랙 정보 */
+.rk-info{flex:1 1 320px;min-width:300px;max-width:620px}
+.rk-info .pj-tbar{margin-bottom:8px}
+.rk-info .cl-panel{margin:0 0 12px}
+.rk-info .pjo-tbl th,.rk-info .pjo-tbl td{padding:7px 10px;font-size:12.5px}
+.rk-info .rk-u{font-family:Arial,sans-serif;color:var(--slate-600);font-weight:600;text-align:center}
+.rk-info .dev-tbl th:first-child{text-align:center}
 /* 랙 실장도: 전산실 배치도·위치 찾기 */
 .rk-findbox{position:relative;flex:1;min-width:200px;max-width:380px;margin-left:auto}
 .rk-findbox input{width:100%;min-width:0}
@@ -1605,17 +1615,18 @@ th.act-h.r{text-align:right}
 .rk-floor-head{display:flex;align-items:center;gap:8px;padding:8px 10px;background:var(--head-bg);border-bottom:1px solid var(--line)}
 .rk-floor-head .pj-tbar-t{color:var(--head-text)}
 .rk-floor-wrap{display:flex;align-items:flex-start}
-.rk-floor-side{width:180px;flex-shrink:0;border-right:1px solid var(--line);max-height:420px;overflow:auto;align-self:stretch}
+.rk-floor-side{width:180px;flex-shrink:0;border-right:1px solid var(--line);max-height:584px;overflow:auto;align-self:stretch}
 .rk-floor-side .rk-side-h{background:var(--slate-50)}
-.rk-floor-scroll{flex:1;min-width:0;overflow:auto;max-height:520px;padding:12px}
+.rk-floor-scroll{flex:1;min-width:0;overflow:auto;max-height:560px;padding:12px}
+#rk-floor{margin:0 auto}
 .rk-floor{position:relative;background-color:var(--card-bg);background-image:linear-gradient(to right,var(--slate-200) 1px,transparent 1px),linear-gradient(to bottom,var(--slate-200) 1px,transparent 1px);background-size:var(--cell) var(--cell);border:1px solid var(--line-strong);user-select:none}
 .rk-bg{position:absolute;inset:0;width:100%;height:100%;object-fit:fill;opacity:.35;pointer-events:none}
-.rk-obj{position:absolute;display:flex;align-items:center;justify-content:center;font-size:10.5px;color:var(--slate-600);cursor:grab;overflow:hidden;text-align:center;line-height:1.1;background:var(--slate-200);border:1px solid var(--slate-400)}
+.rk-obj{position:absolute;display:flex;align-items:center;justify-content:center;font-size:clamp(10px,calc(var(--cell) * .28),12px);color:var(--slate-600);cursor:grab;overflow:hidden;text-align:center;line-height:1.1;background:var(--slate-200);border:1px solid var(--slate-400)}
 .rk-obj-col{background:var(--slate-500);border-color:var(--slate-600)}
 .rk-obj-wall{background:var(--slate-600);border-color:var(--slate-700)}
 .rk-obj-door{background:transparent;border:2px dashed var(--slate-500)}
 .rk-obj:hover{outline:2px solid var(--blue-500)}
-.rk-fr{position:absolute;display:flex;align-items:center;justify-content:center;background:var(--navy);color:#fff;font-size:10px;font-weight:700;cursor:pointer;border:3px solid var(--navy);box-sizing:border-box;overflow:hidden;z-index:1}
+.rk-fr{position:absolute;display:flex;align-items:center;justify-content:center;background:var(--navy);color:#fff;font-size:clamp(10px,calc(var(--cell) * .3),13px);font-weight:700;cursor:pointer;border:3px solid var(--navy);box-sizing:border-box;overflow:hidden;z-index:1}
 .rk-fr span{writing-mode:horizontal-tb;white-space:nowrap;transform-origin:center}
 .rk-face-t,.rk-face-b{flex-direction:column}
 .rk-face-t span,.rk-face-b span{writing-mode:vertical-rl;text-orientation:mixed}

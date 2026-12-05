@@ -1235,6 +1235,7 @@ function _siteTabCnt(key, n){ const e = $('tcnt-' + key); if(e) e.textContent = 
 function _siteTab(tab){
   document.querySelectorAll('.tab[data-dtab]').forEach(t => t.classList.toggle('active', t.dataset.dtab === tab));
   document.querySelectorAll('[id^="dtab-"]').forEach(t => t.classList.toggle('active', t.id === 'dtab-' + tab));
+  if(tab === 'racks' && _rkData.racks.length) drawRacks();   // 보이는 폭에 맞춰 배치도 칸 크기를 다시 잡는다
 }
 async function openSiteDetail(siteId, tab='overview'){
   currentSiteId = siteId; revealedPw = {};
@@ -5792,13 +5793,14 @@ function drawRacks(){
   }
   const racks = all.filter(r => r.id === _rkSel);
   const floorShown = rooms.length && _rkRoom !== '_none';
-  const nPlaced = all.reduce((n, r) => n + r.items.filter(i => i.device).length, 0);
   // 배치도가 없을 때(전산실 없음·전산실 미지정)는 랙 이름 탭으로 고른다
   $('rk-rack-tabs').style.display = !floorShown && inRoom.length > 1 ? '' : 'none';
   $('rk-rack-tabs').innerHTML = floorShown ? '' : inRoom.map(r => `<button class="svh-tab${r.id === _rkSel ? ' active' : ''}" onclick="rkSelect('${r.id}')">${esc(r.name)}</button>`).join('');
+  const cur = racks[0], curUsed = cur ? cur.items.reduce((n, i) => n + i.u_size, 0) : 0;
   $('rk-sum').innerHTML = !all.length ? '랙이 없습니다. <b>+ 랙 추가</b>로 시작하세요.'
-    : !racks.length ? ''
-    : `<b>${esc(racks[0].name)}</b> 랙${floorShown ? ' <span class="en-hint">배치도에서 다른 랙을 누르면 바뀝니다</span>' : ''} · 사이트 전체 놓인 장비 <b>${nPlaced}</b>대 · 랙에 없는 장비 <b>${unplaced.length}</b>대`;
+    : !cur ? ''
+    : `<b>${esc(cur.name)}</b> 실장도 · ${cur.size}U 중 <b>${curUsed}</b>U 사용`
+      + (floorShown ? ' <span class="en-hint">배치도에서 랙을 누르면 바뀝니다</span>' : '');
   $('rk-un-cnt').textContent = unplaced.length;
   $('rk-unplaced').innerHTML = unplaced.length ? unplaced.map(d => `<div class="rk-un" draggable="true" data-dev="${d.id}" title="끌어서 랙에 놓기 · 누르면 위치를 골라 놓기" onclick="openRackItem('', '${d.id}')">
       <span class="rk-un-n">${esc(d.name)}</span><span class="rk-un-m">${esc(d.model || d.dev_type || '')} · ${rackDefaultU(d)}U</span></div>`).join('')
@@ -5815,21 +5817,65 @@ function drawRacks(){
       items += `<div class="rk-item${d && d.status === '철수' ? ' rk-off' : ''}" draggable="true" data-item="${it.id}" style="${pos}" title="${tip}" onclick="event.stopPropagation();openRackItem('${it.id}')">${_rkFace(it)}</div>`;
       lbls += `<div class="rk-lbl${d ? '' : ' rk-lbl-etc'}" style="${pos}" title="${tip}" onclick="openRackItem('${it.id}')"><b>${esc(_rkName(it))}</b>${d && d.model && it.u_size*uh >= 26 ? `<span>${esc(d.model)}</span>` : ''}</div>`;
     });
-    return `<div class="rk-rack">
-      <div class="rk-head"><b>${esc(r.name)}</b><span title="${esc([r.location, r.memo].filter(Boolean).join('\n'))}">${r.size}U · ${used}U 사용${r.location ? ' · ' + esc(r.location) : ''}${r.memo ? ' · ' + esc(r.memo.split('\n')[0]) : ''}</span>
-        <button class="icon-btn edit" title="랙 수정" onclick="openRack('${r.id}')">${ICO_EDIT}</button></div>
+    return `<div class="rk-rack"><div class="rk-stack">
       <div class="rk-frame" style="--uh:${uh}px">
         <div class="rk-nums">${nums}</div>
         <div class="rk-body" data-rack="${r.id}" style="width:${w}px;height:${r.size*uh}px" onclick="rackEmptyClick(event,'${r.id}')" title="빈 칸을 누르면 그 위치에 놓기">${items}<div class="rk-ghost"></div></div>
         <div class="rk-nums">${nums}</div>
-        <div class="rk-lbls" style="height:${r.size*uh}px">${lbls}</div>
-      </div></div>`;
+      </div>
+      <div class="rk-lbls" style="height:${r.size*uh}px">${lbls}</div></div></div>` + _rkInfo(r);
   }).join('') : (all.length ? '<div class="empty" style="padding:30px 0">이 전산실에 랙이 없습니다. <b>+ 랙 추가</b>로 만들거나 랙 수정 창에서 전산실을 고르세요.</div>' : ''));
   _rkBindDrag();
 }
 
-// ── 전산실 배치도 (격자 1칸 = RK_CELL px) ──
-const RK_CELL = 24;
+// 실장도 오른쪽 '랙 정보': 기본 정보(테두리 표 .pjo-tbl) + 실장 목록(.dev-tbl, 위 U 부터, 줄 클릭 = 수정)
+function _rkInfo(r){
+  const used = r.items.reduce((n, i) => n + i.u_size, 0), taken = new Set();
+  r.items.forEach(i => { for(let u = i.u_pos; u < i.u_pos + i.u_size; u++) taken.add(u); });
+  let run = 0, best = 0;
+  for(let u = 1; u <= r.size; u++){ run = taken.has(u) ? 0 : run + 1; best = Math.max(best, run); }
+  const room = _rkData.rooms.find(x => x.id === r.room_id), nDev = r.items.filter(i => i.device).length;
+  const none = '<span class="dev-muted">-</span>';
+  const kv = (a, b, c, d) => `<tr><th>${a}</th><td>${b}</td><th>${c}</th><td>${d}</td></tr>`;
+  const hasModel = r.items.some(i => !i.device || i.device.model);   // 모델이 모두 비면 모델 열을 뺀다
+  const rows = r.items.slice().sort((a, b) => b.u_pos - a.u_pos).map(it => { const d = it.device;
+    return `<tr class="clickable" onclick="openRackItem('${it.id}')" title="누르면 수정">
+      <td class="rk-u">${it.u_size > 1 ? `${it.u_pos + it.u_size - 1}~${it.u_pos}` : it.u_pos}</td>
+      <td class="dev-name" title="${esc(_rkName(it))}">${esc(_rkName(it))}${d && d.status && d.status !== '운영중' ? ` <span class="badge b-gray">${esc(d.status)}</span>` : ''}</td>
+      ${hasModel ? `<td title="${esc(d ? d.model || '' : it.kind)}">${d ? (d.model ? esc(d.model) : none) : `<span class="dev-muted">${esc(it.kind)}</span>`}</td>` : ''}
+      <td class="mono" title="${esc(d && d.serial_no || '')}">${d && d.serial_no ? esc(d.serial_no) : none}</td></tr>`; }).join('');
+  return `<div class="rk-info">
+    <div class="pj-tbar"><span class="pj-tbar-t"><b>${esc(r.name)}</b> 랙 정보</span>
+      <button class="btn btn-sm" onclick="openRack('${r.id}')">랙 수정</button></div>
+    <div class="cl-panel"><table class="pjo-tbl">
+      <colgroup><col style="width:72px"><col><col style="width:72px"><col></colgroup>
+      ${kv('크기', `${r.size}U`, '사용', `${used}U <span class="dev-muted">(${Math.round(used / r.size * 100)}%)</span>`)}
+      <tr><th>빈 칸</th><td colspan="3">${r.size - used}U <span class="dev-muted">· 이어진 빈 칸 최대 ${best}U</span></td></tr>
+      ${kv('장비', `${nDev}대`, '앞면', room && r.floor_x !== null && r.floor_x !== undefined ? esc(r.facing) : none)}
+      ${kv('전산실', room ? esc(room.name) : none, '위치', r.location ? esc(r.location) : none)}
+      ${r.memo ? `<tr><th>메모</th><td colspan="3" style="white-space:pre-wrap">${esc(r.memo)}</td></tr>` : ''}
+    </table></div>
+    <div class="cl-panel rk-info-list">${r.items.length ? `<div class="dev-wrap"><table class="dev-tbl">
+      <colgroup><col style="width:62px"><col>${hasModel ? '<col style="width:24%">' : ''}<col style="width:30%"></colgroup>
+      <thead><tr><th>U</th><th>장비명</th>${hasModel ? '<th>모델</th>' : ''}<th>S/N</th></tr></thead><tbody>${rows}</tbody></table></div>`
+      : '<div class="empty" style="padding:18px 0">랙이 비어 있습니다. 왼쪽 장비를 끌어다 놓거나 빈 칸을 누르세요.</div>'}</div>
+  </div>`;
+}
+
+// ── 전산실 배치도 (격자 1칸 = _rkC px — 보이는 폭에 맞춰 RK_CELL ~ RK_CELL_MAX) ──
+const RK_CELL = 24, RK_CELL_MAX = 46, RK_FLOOR_MAXH = 520;
+let _rkC = RK_CELL;
+function _rkCellSize(room){
+  const sc = document.querySelector('#rk-floor-panel .rk-floor-scroll'), side = document.querySelector('#rk-floor-panel .rk-floor-side');
+  let wAvail = sc ? sc.clientWidth - 26 : 0;
+  if(wAvail <= 0){   // 탭이 아직 안 보일 때: 창 폭으로 어림
+    const m = document.querySelector('#modal-site-detail .modal');
+    wAvail = (m ? m.clientWidth : 0) - 48 - (side ? 180 : 0) - 26;
+  }
+  if(wAvail <= 0) return RK_CELL;
+  const c = Math.min(Math.floor(wAvail / room.cols), Math.floor(RK_FLOOR_MAXH / room.rows), RK_CELL_MAX);
+  return Math.max(RK_CELL, c);
+}
 const _rkFoot = f => (f === '왼쪽' || f === '오른쪽') ? [2, 1] : [1, 2];
 function rkSelect(id){ _rkSel = id; drawRacks(); }
 function rkRoomTab(id){ _rkRoom = id; _rkSel = ''; drawRacks(); }
@@ -5842,7 +5888,7 @@ function drawRackFloor(){
   const room = rooms.find(r => r.id === _rkRoom);
   panel.style.display = room ? '' : 'none';
   if(!room) return;
-  const C = RK_CELL, inRoom = racks.filter(r => r.room_id === room.id), onFloor = inRoom.filter(r => r.floor_x !== null && r.floor_x !== undefined);
+  const C = _rkC = _rkCellSize(room), inRoom = racks.filter(r => r.room_id === room.id), onFloor = inRoom.filter(r => r.floor_x !== null && r.floor_x !== undefined);
   const offFloor = racks.filter(r => r.room_id === room.id && !onFloor.includes(r)).concat(noRoom);
   $('rk-floor-sum').innerHTML = `<b>${esc(room.name)}</b> · ${room.cols}×${room.rows}칸 · 랙 <b>${inRoom.length}</b>개${room.memo ? ' · ' + esc(room.memo.split('\n')[0]) : ''}`
     + ` <span class="en-hint">랙을 누르면 아래에 실장도 · 끌어서 옮기기</span>`;
@@ -5881,13 +5927,13 @@ function _rkRackBusy(room, x, y, w, h, skip){   // 랙을 놓을 때: 다른 랙
   return o ? `'${o.label || o.kind}' 표시` : null;
 }
 function _rkBindFloor(){
-  const C = RK_CELL, f = $('rk-floor');
+  const f = $('rk-floor');
   const curRoom = () => _rkData.rooms.find(r => r.id === _rkRoom);
   // 끌기 시작: 다시 그릴 때마다 새로 생기는 요소들이라 매번 붙인다
   document.querySelectorAll('#rk-nofloor [draggable], #rk-floor [draggable]').forEach(el => el.addEventListener('dragstart', ev => {
     const room = curRoom(); if(!room) return;
     const r = el.getBoundingClientRect(), inFloor = f.contains(el);
-    const gx = inFloor ? Math.floor((ev.clientX - r.left) / C) : 0, gy = inFloor ? Math.floor((ev.clientY - r.top) / C) : 0;
+    const gx = inFloor ? Math.floor((ev.clientX - r.left) / _rkC) : 0, gy = inFloor ? Math.floor((ev.clientY - r.top) / _rkC) : 0;
     if(el.dataset.frack){
       const rk = _rkData.racks.find(x => x.id === el.dataset.frack), [w, h] = _rkFoot(rk.facing);
       _rkFDrag = {rack: rk, w, h, gx: Math.max(0, Math.min(w - 1, gx || 0)), gy: Math.max(0, Math.min(h - 1, gy || 0))};
@@ -5900,7 +5946,7 @@ function _rkBindFloor(){
   // 배치도 바탕(#rk-floor)은 다시 그려도 같은 요소 → 놓기 처리는 한 번만 붙이고, 놓는 순간의 전산실·목록을 읽는다
   if(f._rkBound) return;
   f._rkBound = true;
-  const cellAt = (ev, g) => { const r = f.getBoundingClientRect(); return [Math.floor((ev.clientX - r.left) / C) - g.gx, Math.floor((ev.clientY - r.top) / C) - g.gy]; };
+  const cellAt = (ev, g) => { const r = f.getBoundingClientRect(); return [Math.floor((ev.clientX - r.left) / _rkC) - g.gx, Math.floor((ev.clientY - r.top) / _rkC) - g.gy]; };
   const why = (room, g, x, y) => {   // 놓을 수 없는 까닭 (놓을 수 있으면 '')
     if(x < 0 || y < 0 || x + g.w > room.cols || y + g.h > room.rows) return '격자 밖입니다';
     const b = g.rack ? _rkRackBusy(room, x, y, g.w, g.h, g.rack.id) : _rkObjBusy(room, x, y, g.w, g.h, '');
@@ -5910,7 +5956,7 @@ function _rkBindFloor(){
     const g = _rkFDrag, room = curRoom(); if(!g || !room) return;
     ev.preventDefault();
     const [x, y] = cellAt(ev, g), ghost = f.querySelector('.rk-fghost'); if(!ghost) return;
-    Object.assign(ghost.style, {display: 'block', left: Math.max(0, x) * C + 'px', top: Math.max(0, y) * C + 'px', width: g.w * C + 'px', height: g.h * C + 'px'});
+    Object.assign(ghost.style, {display: 'block', left: Math.max(0, x) * _rkC + 'px', top: Math.max(0, y) * _rkC + 'px', width: g.w * _rkC + 'px', height: g.h * _rkC + 'px'});
     ghost.classList.toggle('bad', !!why(room, g, x, y));
   });
   f.addEventListener('dragleave', ev => { const gh = f.querySelector('.rk-fghost'); if(gh && !f.contains(ev.relatedTarget)) gh.style.display = 'none'; });
