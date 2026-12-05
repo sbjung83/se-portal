@@ -791,6 +791,8 @@
       <div class="pj-tbar rk-tbar">
         <div class="svh-tabs" id="rk-rack-tabs" style="display:none"></div>
         <span class="pj-tbar-t" id="rk-sum"></span>
+        <button class="btn btn-sm" id="rk-print-btn" onclick="rkPrint(false)" title="이 랙을 A4 세로 한 장으로 출력 — 랙 앞문에 붙이는 용도 (인쇄 창에서 PDF로 저장도 가능)">A4 출력</button>
+        <button class="btn btn-sm" id="rk-print-all" onclick="rkPrint(true)" title="이 전산실(또는 탭)의 랙을 모두 — 랙마다 A4 한 장">전체 랙 출력</button>
         <span class="svh-tabs" title="그림 크기">
           <button class="svh-tab" data-rkz="0.4" onclick="rackZoom(0.4)">작게</button>
           <button class="svh-tab" data-rkz="0.5" onclick="rackZoom(0.5)">보통</button>
@@ -1727,6 +1729,6 @@
 
 <div class="toast" id="toast"></div>
 
-<script src="/static/js/app.js?v=174"></script>
+<script src="/static/js/app.js?v=177"></script>
 </body>
 </html>
