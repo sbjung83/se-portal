@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
 <title>SE Portal</title>
-<link rel="stylesheet" href="/static/css/style.css?v=118">
+<link rel="stylesheet" href="/static/css/style.css?v=119">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/9.1.2/marked.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/highlight.min.js"></script>
@@ -1588,20 +1588,21 @@
     <div class="modal-head"><div class="modal-title" id="ri-title">랙에 놓기</div><button class="btn btn-sm" onclick="closeModal('modal-rack-item')">✕</button></div>
     <input type="hidden" id="ri-id">
     <div class="grid2">
-      <div class="form-row"><label>랙</label><select id="ri-rack"></select></div>
+      <div class="form-row"><label>랙</label><select id="ri-rack" onchange="_riWhere()"></select></div>
       <div class="form-row"><label>종류</label><select id="ri-kind" onchange="rackItemKind()"><option>장비</option><option>패치 패널</option><option>블랭크</option><option>선반</option><option>PDU</option><option>기타</option></select></div>
     </div>
     <div class="form-row" id="ri-dev-row"><label>장비 <span class="en-hint" id="ri-dev-hint">이 사이트 장비 리스트에서 (랙에 없는 것)</span></label><select id="ri-dev" onchange="rackItemDev()"></select></div>
     <div class="form-row" id="ri-label-row"><label>이름</label><input type="text" id="ri-label" placeholder="예: 패치 패널 1, 1U 블랭크"></div>
     <div class="grid2">
-      <div class="form-row"><label>시작 위치 (맨 아래 U)</label><input type="number" id="ri-pos" min="1" max="42"></div>
-      <div class="form-row"><label>높이 (U)</label><input type="number" id="ri-size" min="1" max="12"></div>
+      <div class="form-row"><label>시작 위치 (맨 아래 U)</label><input type="number" id="ri-pos" min="1" max="42" oninput="_riWhere()"></div>
+      <div class="form-row"><label>높이 (U)</label><input type="number" id="ri-size" min="1" max="12" oninput="_riWhere()"></div>
     </div>
     <div class="form-row"><label>메모</label><input type="text" id="ri-memo" placeholder="예: 전원 PDU-A 7번, 레일 없음"></div>
+    <div class="en-hint" id="ri-where" style="margin:-2px 0 10px"></div>
     <div class="form-actions">
       <button class="btn" id="ri-del" style="margin-right:auto;color:var(--red-600)" onclick="deleteRackItem()">랙에서 빼기</button>
       <button class="btn" onclick="closeModal('modal-rack-item')">취소</button>
-      <button class="btn btn-primary" onclick="saveRackItem()">저장</button>
+      <button class="btn btn-primary" id="ri-save" onclick="saveRackItem()">저장</button>
     </div>
   </div>
 </div>
@@ -1726,6 +1727,6 @@
 
 <div class="toast" id="toast"></div>
 
-<script src="/static/js/app.js?v=173"></script>
+<script src="/static/js/app.js?v=174"></script>
 </body>
 </html>

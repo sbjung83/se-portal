@@ -63,7 +63,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans KR',sans
 .nav-item:hover svg{color:#fff}
 .nav-group{padding:20px 0 4px}
 .nav-group-label{font-size:11px;font-weight:700;color:var(--sb-muted);letter-spacing:0.8px;padding:0 24px 8px;text-transform:uppercase}
-.main{flex:1;overflow-y:auto;padding:32px 40px;background:var(--page-bg)}
+.main{flex:1;overflow-y:auto;scrollbar-gutter:stable;padding:32px 40px;background:var(--page-bg)}   /* 내용 길이가 바뀌어 스크롤바가 생기고 없어져도 폭이 흔들리지 않게 */
 .page{display:none;animation:fadeIn 0.3s ease}.page.active{display:block}
 @keyframes fadeIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
 .page-title{font-size:24px;font-weight:800;margin-bottom:24px;color:var(--slate-900);letter-spacing:-0.5px}
@@ -1043,11 +1043,12 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans KR',sans
 .wr-sum-i.st-f:not(.zero):hover{background:var(--slate-100)}
 .wr-sum-i.st-f.on{background:var(--navy);color:#dbe6f3}
 .wr-sum-i.st-f.on b,.wr-sum-i.st-f.on em{color:#fff}
-.st-tbl td{vertical-align:middle}
+.st-tbl{table-layout:fixed}   /* 검색으로 줄이 바뀌어도 열 너비가 움직이지 않게 (너비는 th 에 지정) */
+.st-tbl td{vertical-align:middle;overflow-wrap:anywhere}
 .st-tbl tbody tr{cursor:pointer}
 .st-tbl tbody tr:hover td{background:var(--slate-50)}
 .st-tbl .st-loc{color:var(--slate-600);font-size:12.5px}
-.st-tbl .st-tel{font-size:12.5px;white-space:nowrap}
+.st-tbl .st-tel{font-size:12.5px;word-break:keep-all}
 .st-memo{font-size:12px;color:var(--slate-400);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:260px}
 .st-ok{font-size:12px;color:var(--slate-400)}
 .wr-box-sub a{color:var(--blue-700)}

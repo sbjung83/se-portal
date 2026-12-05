@@ -6226,9 +6226,19 @@ function openRackItem(itemId, devId, rackId, u){
   $('ri-size').value = it ? it.u_size : 1;
   $('ri-pos').value = it ? it.u_pos : (u || '');
   $('ri-del').style.display = it ? '' : 'none';
+  $('ri-save').textContent = it ? '저장' : '랙에 놓기';
   rackItemKind(!!it);
   if(!it && devId) rackItemDev();
+  _riWhere();
   openModal('modal-rack-item');
+}
+// 저장하면 어디에 놓이는지 창 아래에 한 줄로 (새로 놓을 때 시작 위치를 자동으로 채우므로 분명히 보여 준다)
+function _riWhere(){
+  const rack = _rkData.racks.find(r => r.id === $('ri-rack').value), p = Number($('ri-pos').value), n = Number($('ri-size').value) || 1;
+  const isNew = !$('ri-id').value;
+  $('ri-where').innerHTML = !rack || !p ? (isNew ? '시작 위치를 넣으면 그 자리에 놓입니다' : '')
+    : `${isNew ? '<b>[랙에 놓기]</b>를 누르면' : '저장하면'} <b>${esc(rack.name)}</b> 랙 <b>${n > 1 ? `${p}~${p + n - 1}U` : `${p}U`}</b> 자리에 ${isNew ? '놓입니다' : '옮겨집니다'}`
+      + (isNew ? ' · 높이는 랙에 놓인 자리의 값이라, 놓지 않고 높이만 저장할 수는 없습니다' : '');
 }
 function rackItemKind(keep){
   const k = $('ri-kind').value;
@@ -6239,6 +6249,7 @@ function rackItemKind(keep){
 function rackItemDev(){   // 장비를 고르면 높이 = 사진·모델 기본값, 위치가 비었으면 들어갈 첫 자리(위에서부터)
   const d = _rkData.unplaced.find(x => x.id === $('ri-dev').value); if(!d) return;
   const size = rackDefaultU(d); $('ri-size').value = size;
+  setTimeout(_riWhere, 0);
   const rack = _rkData.racks.find(r => r.id === $('ri-rack').value);
   const want = Number($('ri-pos').value);
   if(want && rack && _rkFree(rack, want - size + 1, size) && want - size + 1 >= 1){ $('ri-pos').value = want - size + 1; return; }
