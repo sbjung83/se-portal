@@ -1,0 +1,163 @@
+"""주간보고서 집계 규칙 (routers/reports.py build_weekly) — 기획서 2-3 '업무 규칙' 표."""
+import uuid
+from datetime import date
+
+import pytest
+
+from database import Schedule, WorkPlan, Incident, CalendarEvent
+from routers.reports import build_weekly, _days_in, date_span, _summary, _week, _weekend, _part_lines
+
+MON = "2026-11-30"          # 월요일 (11/30 ~ 12/06 주)
+
+
+def sched(db, eng, site, day, status="완료", **kw):
+    s = Schedule(id=str(uuid.uuid4()), site_id=site.id, engineer_id=eng.id, title=kw.pop("title", "정기점검"),
+                 sched_date=day, status=status, **kw)
+    db.add(s)
+    db.commit()
+    return s
+
+
+def plan(db, eng, site_name, day, status="완료", **kw):
+    p = WorkPlan(id=kw.pop("id", f"wp-{uuid.uuid4().hex[:8]}"), engineer_id=eng.id, title=kw.pop("title", "작업"),
+                 work_date=day, site=site_name, status=status, support_type=kw.pop("support_type", "기술지원"), **kw)
+    db.add(p)
+    db.commit()
+    return p
+
+
+def rows(db, eng, start=MON):
+    return build_weekly(eng.id, start, db)
+
+
+def only_counts(r):
+    return {k: v for k, v in r["counts"].items() if v}
+
+
+# ── 한 건 = 한 줄, 구분별 건수 ──
+def test_completed_inspection_counts_once(db, eng, make_site):
+    s = make_site()
+    sched(db, eng, s, "2026-12-02")
+    d = rows(db, eng)
+    assert [(r["date"], r["site"]) for r in d["rows"]] == [("2026-12-02", "가나병원")]
+    assert only_counts(d["rows"][0]) == {"F": 1}
+    assert d["total"] == 1
+
+
+def test_planned_weekday_inspection_excluded(db, eng, make_site):
+    sched(db, eng, make_site(), "2026-12-02", status="예정")
+    assert rows(db, eng)["rows"] == []
+
+
+def test_weekend_inspection_included_before_completion(db, eng, make_site):
+    sched(db, eng, make_site(), "2026-12-05", status="예정")        # 토요일
+    r = rows(db, eng)["rows"][0]
+    assert r["planned"] is True and only_counts(r) == {"F": 1}
+
+
+def test_inspection_with_extra_support_counts_each_type(db, eng, make_site):
+    sched(db, eng, make_site(), "2026-12-02", extra_types="기술지원,납품")
+    assert only_counts(rows(db, eng)["rows"][0]) == {"F": 1, "H": 1, "I": 1}
+
+
+def test_support_types_map_to_columns(db, eng, make_site):
+    make_site()
+    plan(db, eng, "가나병원", "2026-12-03", support_type="유선원격,이전,기타")
+    assert only_counts(rows(db, eng)["rows"][0]) == {"J": 1, "K": 1, "L": 1}
+
+
+def test_linked_plan_of_inspection_is_not_support(db, eng, make_site):
+    """점검 일정의 작업자 연동 레코드(id = 일정 id)는 기술지원 건수에 들어가지 않는다."""
+    s = sched(db, eng, make_site(), "2026-12-02")
+    plan(db, eng, "가나병원", "2026-12-02", id=s.id, worker="홍길동")
+    r = rows(db, eng)["rows"][0]
+    assert only_counts(r) == {"F": 1}
+    assert "홍길동" in r["workers"]
+
+
+def test_same_day_same_site_merges_into_one_row(db, eng, make_site):
+    sched(db, eng, make_site(), "2026-12-02")
+    plan(db, eng, "가나병원", "2026-12-02")
+    d = rows(db, eng)
+    assert len(d["rows"]) == 1 and only_counts(d["rows"][0]) == {"F": 1, "H": 1}
+
+
+def test_incident_counts_in_g(db, eng, make_site):
+    make_site()
+    db.add(Incident(id=str(uuid.uuid4()), engineer_id=eng.id, title="디스크 장애", site="가나병원",
+                    occurred_at="2026-12-03T10:00", status="접수", severity="보통"))
+    db.commit()
+    assert only_counts(rows(db, eng)["rows"][0]) == {"G": 1}
+
+
+def test_other_week_excluded(db, eng, make_site):
+    sched(db, eng, make_site(), "2026-12-08")
+    assert rows(db, eng)["rows"] == []
+
+
+# ── 여러 날 일정: 한 줄에 기간, 건수 = 그 주에 든 날 수 ──
+def test_multi_day_support_counts_days(db, eng, make_site):
+    make_site()
+    plan(db, eng, "가나병원", "2026-11-30", end_date="2026-12-01")
+    r = rows(db, eng)["rows"][0]
+    assert r["end"] == "2026-12-01"
+    assert only_counts(r) == {"H": 2}
+
+
+def test_multi_day_inspection_counts_days(db, eng, make_site):
+    sched(db, eng, make_site(), "2026-12-01", end_date="2026-12-03", extra_types="기술지원")
+    assert only_counts(rows(db, eng)["rows"][0]) == {"F": 3, "H": 3}
+
+
+def test_cross_week_event_split_by_week(db, eng, make_site):
+    make_site()
+    plan(db, eng, "가나병원", "2026-11-29", end_date="2026-12-01")     # 일 ~ 화
+    prev = rows(db, eng, "2026-11-23")["rows"]
+    this = rows(db, eng, MON)["rows"]
+    assert [(r["date"], r["end"], only_counts(r)) for r in prev] == [("2026-11-29", "2026-12-01", {"H": 1})]
+    assert [(r["date"], r["end"], only_counts(r)) for r in this] == [("2026-11-29", "2026-12-01", {"H": 2})]
+
+
+def test_days_in():
+    mon, sun = date(2026, 11, 30), date(2026, 12, 6)
+    assert _days_in("2026-12-02", "", mon, sun) == 1
+    assert _days_in("2026-12-02", "2026-12-02", mon, sun) == 1
+    assert _days_in("2026-12-05", "2026-12-08", mon, sun) == 2
+    assert _days_in("2026-12-07", "", mon, sun) == 0
+    assert _days_in("2026-12-02", "2026-12-01", mon, sun) == 1         # 종료일이 더 빠르면 하루짜리
+    assert _days_in("잘못된", "", mon, sun) == 0
+
+
+def test_date_span():
+    assert date_span("2026-11-30", "2026-12-01") == "2026/11/30~12/01"
+    assert date_span("2026-12-31", "2027-01-02") == "2026/12/31~2027/01/02"
+
+
+# ── 지원요약 ──
+def test_summary_calendar_description_lines():
+    assert _summary("정기점검", "- 정기점검\n• 드라이브 연결\n\n", True) == ["정기점검", "드라이브 연결"]
+
+
+def test_summary_falls_back_to_title():
+    assert _summary("정기점검", "구글 캘린더에서 가져옴", True) == ["정기점검"]
+    assert _summary("정기점검", "", True) == ["정기점검"]
+    assert _summary("직접 등록", "메모는 쓰지 않음", False) == ["직접 등록"]
+
+
+def test_calendar_inspection_summary_in_report(db, eng, make_site):
+    s = sched(db, eng, make_site(), "2026-12-02", memo="구글 캘린더에서 가져옴")
+    db.add(CalendarEvent(id=str(uuid.uuid4()), engineer_id=eng.id, event_key="k1", target_id=s.id, state="등록"))
+    db.commit()
+    assert rows(db, eng)["rows"][0]["summary"] == ["정기점검"]
+
+
+# ── 그 밖의 도우미 ──
+def test_week_and_weekend():
+    assert _week("2026-12-03") == (date(2026, 11, 30), date(2026, 12, 6))
+    assert _week("2026-11-30")[0] == date(2026, 11, 30)
+    assert _weekend("2026-12-05") and _weekend("2026-12-06T09:00") and not _weekend("2026-12-04")
+
+
+def test_part_lines():
+    raw = '[{"name": "SAS 디스크", "part_no": "01AB123", "qty": 2}, {"name": "", "part_no": "X1"}, {"name": "팬"}]'
+    assert _part_lines(raw) == ["PN : 01AB123", "[ SAS 디스크 ]", "PN : X1", "[ 팬 ]"]

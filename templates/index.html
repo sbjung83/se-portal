@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
 <title>SE Portal</title>
-<link rel="stylesheet" href="/static/css/style.css?v=122">
+<link rel="stylesheet" href="/static/css/style.css?v=123">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/9.1.2/marked.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/highlight.min.js"></script>
@@ -161,6 +161,9 @@
       </div>
       <div class="nav-item" data-page="dev-checklist" data-admin style="display:none">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11"/></svg>개발 체크리스트
+      </div>
+      <div class="nav-item" data-page="portal-plan" data-admin style="display:none">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>포털 기획서
       </div>
     </div>
     </div><!-- /sidebar-nav -->
@@ -710,6 +713,20 @@
       <div class="dv-layout">
         <div class="dv-cats" id="dev-cats"></div>
         <div id="dev-checklist-content"></div>
+      </div>
+    </div>
+
+    <!-- 포털 기획서 (관리자만, data/portal-plan.md) -->
+    <div class="page" id="page-portal-plan" data-admin>
+      <div class="page-title">포털 기획서</div>
+      <div class="sh-month sm-panel">
+        <div class="sm-panel-head">
+          <span class="sm-panel-title">기획서</span>
+          <span class="sm-panel-info"><span id="plan-updated" class="sh-mon-cnt"></span></span>
+          <span style="flex:1"></span>
+          <button class="btn btn-primary" onclick="openPlanEdit()">수정</button>
+        </div>
+        <div id="plan-body" class="tn-body"></div>
       </div>
     </div>
   </div>
@@ -1689,6 +1706,17 @@
 </div>
 
 <!-- 기술 노트 추가/수정 -->
+<div class="overlay" id="modal-portal-plan">
+  <div class="modal modal-lg">
+    <div class="modal-head"><div class="modal-title">포털 기획서 수정</div><button class="btn btn-sm" onclick="closeModal('modal-portal-plan')">✕</button></div>
+    <div class="form-row"><label>내용 <span class="en-hint">마크다운</span></label><textarea id="plan-text" class="tn-editor"></textarea></div>
+    <div class="form-actions">
+      <button class="btn" onclick="closeModal('modal-portal-plan')">취소</button>
+      <button class="btn btn-primary" onclick="savePlan()">저장</button>
+    </div>
+  </div>
+</div>
+
 <div class="overlay" id="modal-add-technote">
   <div class="modal modal-lg">
     <div class="modal-head"><div class="modal-title" id="tn-modal-title">기술 노트 작성</div><button class="btn btn-sm" onclick="closeModal('modal-add-technote')">✕</button></div>
@@ -1739,6 +1767,6 @@
 
 <div class="toast" id="toast"></div>
 
-<script src="/static/js/app.js?v=183"></script>
+<script src="/static/js/app.js?v=184"></script>
 </body>
 </html>

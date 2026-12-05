@@ -1657,3 +1657,7 @@ th.act-h.r{text-align:right}
 .en-days input{flex:1;min-width:0}
 #wp-end-wrap{display:contents}
 .en-days-sep{color:var(--slate-400);font-size:13px}
+/* 포털 기획서: 패널 안 본문은 높이 제한 없이 */
+#plan-body{max-height:none;border:0;border-radius:0;padding:20px 26px}
+#plan-body table{width:100%}
+#plan-body th{background:var(--head-bg);color:var(--head-text)}

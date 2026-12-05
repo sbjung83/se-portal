@@ -33,6 +33,12 @@ uploads/
 *.sublime-project
 *.sublime-workspace
 
+# 포털 기획서 (관리자만 보는 내부 문서)
+data/portal-plan.md
+
 # 회사 문서 양식 (실명 포함)
 data/doc_templates/
 data/report_templates/
+
+# 테스트
+.pytest_cache/

@@ -338,6 +338,7 @@ document.querySelectorAll('.nav-item').forEach(el=>{
     if(page==='weekly-report')  renderWeeklyReport();
     if(page==='team-report')    renderTeamReport();
     if(page==='dev-checklist')  loadDevChecklist();
+    if(page==='portal-plan')    renderPortalPlan();
     if(page==='users')          renderUsers();
     if(page==='gcal')           renderGcal();
     if(page==='lab')            renderLab();
@@ -4142,6 +4143,30 @@ const _devName = c => String(c || '').replace(/^[^0-9A-Za-z가-힣]+/, '');   //
 function devSetCat(cat){ _devCat = cat; renderDevChecklist(); const m = document.querySelector('.main'); if(m) m.scrollTop = 0; }
 function devToggle(id){ _devOpen.has(id) ? _devOpen.delete(id) : _devOpen.add(id); renderDevChecklist(); }
 function devToggleAll(){ _devOpenAll = !_devOpenAll; _devOpen.clear(); renderDevChecklist(); }
+
+// ── 포털 기획서 (관리자만, /api/dev/plan) ──
+let _planText = '';
+async function renderPortalPlan(){
+  try {
+    const d = await api.get('/api/dev/plan');
+    _planText = d.text || '';
+    $('plan-updated').textContent = d.updated ? `수정 ${d.updated}` : '';
+    if(_planText) _tnRender($('plan-body'), _planText);
+    else $('plan-body').innerHTML = '<div class="empty">작성된 기획서가 없습니다</div>';
+  } catch(e) {
+    $('plan-body').innerHTML = '<div class="empty">기획서를 불러오지 못했습니다</div>';
+  }
+}
+function openPlanEdit(){
+  $('plan-text').value = _planText;
+  openModal('modal-portal-plan');
+}
+async function savePlan(){
+  const r = await fetch('/api/dev/plan', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({text: $('plan-text').value})});
+  if(!r.ok){ toast((await r.json().catch(() => ({}))).detail || '저장하지 못했습니다'); return; }
+  closeModal('modal-portal-plan'); toast('저장했습니다');
+  renderPortalPlan();
+}
 
 async function loadDevChecklist() {
   try {

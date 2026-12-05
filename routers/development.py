@@ -152,3 +152,37 @@ def get_stats():
         })
     
     return stats
+
+
+# ── 포털 기획서 (시스템 메뉴 '포털 기획서', 관리자만) ─────────────
+# 본문은 data/portal-plan.md (git 제외 — 공개 저장소에 올리지 않음)
+PLAN_FILE = os.path.join(BASE_DIR, "data", "portal-plan.md")
+
+
+class PlanIn(BaseModel):
+    text: str
+
+
+def _plan_dict():
+    if not os.path.exists(PLAN_FILE):
+        return {"text": "", "updated": ""}
+    from datetime import datetime
+    with open(PLAN_FILE, "r", encoding="utf-8") as f:
+        text = f.read()
+    return {"text": text, "updated": datetime.fromtimestamp(os.path.getmtime(PLAN_FILE)).strftime("%Y-%m-%d %H:%M")}
+
+
+@router.get("/plan")
+def get_plan():
+    return _plan_dict()
+
+
+@router.put("/plan")
+def save_plan(data: PlanIn):
+    if len(data.text) > 500_000:
+        raise HTTPException(400, detail="내용이 너무 깁니다")
+    tmp = PLAN_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(data.text)
+    os.replace(tmp, PLAN_FILE)
+    return _plan_dict()
