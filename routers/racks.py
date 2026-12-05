@@ -23,7 +23,8 @@ router = APIRouter(prefix="/api/engineers/{eng_id}/sites/{site_id}/racks", tags=
 search_router = APIRouter(prefix="/api/engineers/{eng_id}/rack-search", tags=["racks"])
 
 RACK_SIZES = (42, 36)
-KINDS = ("장비", "패치 패널", "블랭크", "선반", "PDU", "기타")
+KINDS = ("장비", "확장 장치", "패치 패널", "블랭크", "선반", "PDU", "기타")
+EXT = "확장 장치"          # 본체(parent_device_id)에 딸린 I/O 드로어·디스크 인클로저·확장 셸프 (label = 장치 종류, model)
 IMG_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}
 ROOM_DIR = os.path.join(UPLOAD_DIR, "rack_rooms")
 ROOM_IMG_MAX = 10 * 1024 * 1024
@@ -36,8 +37,11 @@ OBJ_KINDS = ("기둥", "출입문", "항온항습기", "UPS", "분전반", "벽"
 # ── 직렬화 ───────────────────────────────────────
 def _item_dict(it: RackItem, devs: dict):
     d = devs.get(it.device_id) if it.device_id else None
+    p = devs.get(it.parent_device_id) if it.parent_device_id else None
     return {"id": it.id, "rack_id": it.rack_id, "device_id": it.device_id or "", "kind": it.kind or "장비",
             "label": it.label or "", "u_pos": it.u_pos, "u_size": it.u_size, "memo": it.memo or "",
+            "model": it.model or "", "parent_device_id": it.parent_device_id or "",
+            "parent": {"id": p.id, "name": p.name, "model": p.model or "", "dev_type": p.dev_type or ""} if p else None,
             "device": {"id": d.id, "name": d.name, "model": d.model or "", "serial_no": d.serial_no or "",
                        "dev_type": d.dev_type or "", "status": d.status or ""} if d else None}
 
@@ -99,6 +103,8 @@ class ItemIn(BaseModel):
     u_pos:     int
     u_size:    int = 1
     memo:      Optional[str] = ""
+    parent_device_id: Optional[str] = ""     # 확장 장치의 본체
+    model:     Optional[str] = ""
 
 
 class ItemUpdate(BaseModel):
@@ -107,6 +113,16 @@ class ItemUpdate(BaseModel):
     u_size:  Optional[int] = None
     label:   Optional[str] = None
     memo:    Optional[str] = None
+    parent_device_id: Optional[str] = None
+    model:   Optional[str] = None
+
+
+def _check_parent(db: Session, site_id: str, pid: str) -> str:
+    if not pid:
+        raise HTTPException(400, detail="확장 장치를 붙일 본체 장비를 고르세요")
+    if not db.query(Device.id).filter(Device.id == pid, Device.site_id == site_id).first():
+        raise HTTPException(400, detail="본체는 이 사이트의 장비여야 합니다")
+    return pid
 
 
 def _get_rack(site_id: str, rack_id: str, db: Session) -> Rack:
@@ -163,6 +179,8 @@ def _check_fit(db: Session, rack: Rack, u_pos: int, u_size: int, skip_id: str = 
     for o in db.query(RackItem).filter(RackItem.rack_id == rack.id, RackItem.id != skip_id):
         if u_pos <= o.u_pos + o.u_size - 1 and o.u_pos <= u_pos + u_size - 1:
             name = o.label or (db.get(Device, o.device_id).name if o.device_id and db.get(Device, o.device_id) else o.kind)
+            if o.kind == EXT and o.parent_device_id and db.get(Device, o.parent_device_id):
+                name = f"{db.get(Device, o.parent_device_id).name} {o.label or '확장 장치'}"
             raise HTTPException(400, detail=f"{o.u_pos}~{o.u_pos + o.u_size - 1}U 에 이미 '{name}' 이(가) 있습니다")
 
 
@@ -381,9 +399,11 @@ def add_item(eng_id: str, site_id: str, rack_id: str, data: ItemIn, db: Session 
             raise HTTPException(400, detail=f"'{dev.name}' 은(는) 이미 {rk.name if rk else '다른 랙'} {other.u_pos}U 에 있습니다")
     else:
         dev_id = None
+    parent = _check_parent(db, site_id, data.parent_device_id) if data.kind == EXT else None
     _check_fit(db, r, data.u_pos, data.u_size)
     it = RackItem(id=str(uuid.uuid4()), rack_id=r.id, device_id=dev_id, kind=data.kind,
-                  label=(data.label or "").strip(), u_pos=data.u_pos, u_size=data.u_size, memo=data.memo or "")
+                  label=(data.label or "").strip(), u_pos=data.u_pos, u_size=data.u_size, memo=data.memo or "",
+                  parent_device_id=parent, model=(data.model or "").strip() if data.kind == EXT else "")
     db.add(it); db.commit()
     return {"ok": True, "id": it.id}
 
@@ -402,6 +422,9 @@ def update_item(eng_id: str, site_id: str, item_id: str, data: ItemUpdate, db: S
     it.rack_id, it.u_pos, it.u_size = rack.id, u_pos, u_size
     if data.label is not None: it.label = data.label.strip()
     if data.memo is not None: it.memo = data.memo
+    if it.kind == EXT:
+        if data.parent_device_id is not None: it.parent_device_id = _check_parent(db, site_id, data.parent_device_id)
+        if data.model is not None: it.model = data.model.strip()
     db.commit()
     return {"ok": True}
 

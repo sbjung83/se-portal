@@ -175,16 +175,20 @@ class Rack(Base):
 
 
 class RackItem(Base):
-    """랙에 놓인 것: 사이트 장비(device_id) 또는 패치 패널·블랭크·선반·PDU·기타(kind, label). u_pos = 맨 아래 U 번호."""
+    """랙에 놓인 것: 사이트 장비(device_id) 또는 패치 패널·블랭크·선반·PDU·기타(kind, label). u_pos = 맨 아래 U 번호.
+    kind '확장 장치' = 본체(parent_device_id, 이 사이트 장비)에 딸린 I/O 드로어·디스크 인클로저·확장 셸프 등
+    (label = 장치 종류, model = 모델). 장비 리스트에 따로 등록하지 않는다. 본체를 지우면 함께 지운다(sites.delete_device)."""
     __tablename__ = "rack_items"
     id        = Column(String, primary_key=True)
     rack_id   = Column(String, ForeignKey("racks.id"), nullable=False, index=True)
     device_id = Column(String, ForeignKey("devices.id"), nullable=True, index=True)
-    kind      = Column(String, default="장비")     # 장비 / 패치 패널 / 블랭크 / 선반 / PDU / 기타
+    kind      = Column(String, default="장비")     # 장비 / 확장 장치 / 패치 패널 / 블랭크 / 선반 / PDU / 기타
     label     = Column(String, default="")
     u_pos     = Column(Integer, default=1)
     u_size    = Column(Integer, default=1)
     memo      = Column(String, default="")
+    parent_device_id = Column(String, nullable=True, index=True)   # 확장 장치의 본체 (FK 없이: Device.rack_items 와 겹치지 않게)
+    model     = Column(String, default="")
 
 
 class DeviceConfig(Base):
@@ -768,6 +772,8 @@ def init_db():
     _ensure_column("car_trips", "driver", "VARCHAR DEFAULT ''")
     for col, ddl in (("room_id", "VARCHAR"), ("floor_x", "INTEGER"), ("floor_y", "INTEGER"), ("facing", "VARCHAR DEFAULT '아래'")):
         _ensure_column("racks", col, ddl)      # 전산실 배치도 (나중에 붙인 열)
+    _ensure_column("rack_items", "parent_device_id", "VARCHAR")      # 확장 장치(I/O 드로어 등)의 본체
+    _ensure_column("rack_items", "model", "VARCHAR DEFAULT ''")
     for col in ("dept", "position", "email", "approved_at"):
         _ensure_column("users", col, "VARCHAR DEFAULT ''")
     _ensure_column("users", "approved", "BOOLEAN DEFAULT 1")     # 기존 계정은 승인된 것으로 둔다

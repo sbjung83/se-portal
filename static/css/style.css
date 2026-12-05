@@ -1650,3 +1650,5 @@ th.act-h.r{text-align:right}
 .en-sup-row{display:flex;align-items:center;gap:6px;font-size:12px;min-width:0}
 .en-sup-row b{font-weight:600;color:var(--slate-800);white-space:nowrap}
 .en-sup-t{color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+/* 랙 실장도: 확장 장치(I/O 드로어·디스크 인클로저) 이름표 — 본체에 딸린 것이라 점선 */
+.rk-lbl-ext{border-left:3px dashed var(--navy)}

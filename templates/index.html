@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
 <title>SE Portal</title>
-<link rel="stylesheet" href="/static/css/style.css?v=119">
+<link rel="stylesheet" href="/static/css/style.css?v=120">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/9.1.2/marked.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/highlight.min.js"></script>
@@ -1591,9 +1591,16 @@
     <input type="hidden" id="ri-id">
     <div class="grid2">
       <div class="form-row"><label>랙</label><select id="ri-rack" onchange="_riWhere()"></select></div>
-      <div class="form-row"><label>종류</label><select id="ri-kind" onchange="rackItemKind()"><option>장비</option><option>패치 패널</option><option>블랭크</option><option>선반</option><option>PDU</option><option>기타</option></select></div>
+      <div class="form-row"><label>종류</label><select id="ri-kind" onchange="rackItemKind()"><option>장비</option><option>확장 장치</option><option>패치 패널</option><option>블랭크</option><option>선반</option><option>PDU</option><option>기타</option></select></div>
     </div>
     <div class="form-row" id="ri-dev-row"><label>장비 <span class="en-hint" id="ri-dev-hint">이 사이트 장비 리스트에서 (랙에 없는 것)</span></label><select id="ri-dev" onchange="rackItemDev()"></select></div>
+    <div id="ri-ext-row" style="display:none">
+      <div class="form-row"><label>본체 장비 <span class="en-hint">이 확장 장치가 딸린 서버·스토리지 (장비 리스트에 '확장 n'으로 표시)</span></label><select id="ri-parent"></select></div>
+      <div class="grid2">
+        <div class="form-row"><label>장치 종류</label><input type="text" id="ri-ext" list="ri-ext-list" oninput="riExtType()" placeholder="I/O 드로어"><datalist id="ri-ext-list"><option value="I/O 드로어"><option value="디스크 인클로저"><option value="NVMe 드로어"><option value="확장 셸프"><option value="기타"></datalist></div>
+        <div class="form-row"><label>모델</label><input type="text" id="ri-model" list="ri-model-list" oninput="riExtModel()" placeholder="예: EMX0, EXP24SX"><datalist id="ri-model-list"><option value="EMX0 PCIe Gen3 I/O Drawer"><option value="EXP24SX SFF 디스크 드로어"><option value="EXP12SX LFF 디스크 드로어"><option value="NED24 NVMe 확장 드로어"><option value="확장 인클로저 2U 24 SFF"><option value="확장 인클로저 2U 12 LFF"></datalist></div>
+      </div>
+    </div>
     <div class="form-row" id="ri-label-row"><label>이름</label><input type="text" id="ri-label" placeholder="예: 패치 패널 1, 1U 블랭크"></div>
     <div class="grid2">
       <div class="form-row"><label>시작 위치 (맨 아래 U)</label><input type="number" id="ri-pos" min="1" max="42" oninput="_riWhere()"></div>
@@ -1729,6 +1736,6 @@
 
 <div class="toast" id="toast"></div>
 
-<script src="/static/js/app.js?v=177"></script>
+<script src="/static/js/app.js?v=178"></script>
 </body>
 </html>

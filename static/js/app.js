@@ -1469,7 +1469,7 @@ function drawDevices(){
     <colgroup><col style="width:16%"><col style="width:8%"><col style="width:14%"><col style="width:13%"><col style="width:12%"><col style="width:12%"><col style="width:12%"><col style="width:8%"><col style="width:${list.some(_devHasSan) ? 136 : 104}px"></colgroup>
     <thead><tr><th>장비명</th><th>유형</th><th>모델</th><th>OS</th><th>펌웨어</th><th>S/N</th><th>지원</th><th>메모</th><th class="act-h r">관리</th></tr></thead><tbody>
     ${list.map(d=>`<tr class="clickable" onclick="openEditDevice('${d.id}')">
-      <td class="dev-name" title="${esc(d.name)}">${esc(d.name)}${d.status && d.status!=='운영중' ? ` <span class="badge ${sCls[d.status]||'b-gray'}">${esc(d.status)}</span>` : ''}</td>
+      <td class="dev-name" title="${esc(d.name)}">${esc(d.name)}${d.status && d.status!=='운영중' ? ` <span class="badge ${sCls[d.status]||'b-gray'}">${esc(d.status)}</span>` : ''}${(d.ext || []).length ? ` <span class="badge b-blue" title="랙 실장도에서 붙인 확장 장치\n${esc(d.ext.map(x => `${x.label}${x.model ? ' · ' + x.model : ''} — ${x.rack} ${x.u}U`).join('\n'))}">확장 ${d.ext.length}</span>` : ''}</td>
       ${cell(d.dev_type)}${cell(d.model)}<td title="${esc(d.eos ? d.os + ' — ' + _eosTip(d.eos) : d.os || '')}">${d.os ? esc(d.os) : '<span class="dev-muted">-</span>'}${_eosBadge(d.eos) ? '<br>' + _eosBadge(d.eos) : d.os_unknown ? `<br><span class="badge b-gray" title="버전을 알 수 없어 지원 종료를 확인하지 못합니다 — 'Windows Server 2019', 'RHEL 8.6'처럼 버전까지 적어 주세요">버전 확인</span>` : ''}</td>${cell(d.firmware)}${cell(d.serial_no,'mono')}
       <td title="${esc(_supTip(d.support))}">${wBadge(d)}</td>${cell(d.memo,'dev-memo')}
       <td class="dev-act" onclick="event.stopPropagation()">
@@ -5714,6 +5714,17 @@ const RACK_FACES = {
     return RK.ears(h, 'url(#rk-black)') + RK.body(h) + RK.ctrl(RK_EAR+4, 4, Math.min(h-8, 76), '#94a3b8')
       + RK.sff(RK_EAR+30, 4, 200, Math.min(h-8, 80), 8, '#7c858f') + _rkS('rect', {x:RK_EAR+236, y:4, width:RK_W-2*RK_EAR-240, height:h-8, fill:'url(#rk-holes)', opacity:.8})
       + _rkS('rect', {x:RK_EAR+246, y:h/2-8, width:190, height:16, rx:2, fill:'#0b0c0e', stroke:'#475569'}) + RK.label(RK_EAR+252, h/2+3.5, m || '서버', '#e2e8f0', 8.5); },
+  iodrawer: (m, u) => { const h = u*RK_U;   // PCIe I/O 드로어 (IBM Power EMX0 등): 좌우 팬·전원 모듈 두 묶음 + 가운데 상태 패널
+    const fan = (x, w) => { let f = _rkS('rect', {x, y:6, width:w, height:h-12, rx:2, fill:'#1b1f23', stroke:'#0b0c0e', 'stroke-width':.6});
+      const n = 3, cw = w / n, r = Math.min(cw, h-16) * .38;
+      for(let i = 0; i < n; i++){ const cx = x + cw*(i+.5), cy = h/2;
+        f += _rkS('circle', {cx, cy, r, fill:'url(#rk-slots)', stroke:'#4b535b', 'stroke-width':1}) + _rkS('circle', {cx, cy, r:r*.25, fill:'#3a3f45'}); }
+      return f; };
+    const mid = RK_W/2, pw = 54;
+    return RK.ears(h, 'url(#rk-black)') + RK.body(h) + fan(RK_EAR+6, mid-RK_EAR-pw/2-10) + fan(mid+pw/2+4, mid-RK_EAR-pw/2-10)
+      + _rkS('rect', {x:mid-pw/2, y:6, width:pw, height:h-12, rx:2, fill:'#2c3137'})
+      + RK.led(mid-12, 16, '#22c55e', 1.8) + RK.led(mid, 16, '#38bdf8', 1.8) + RK.led(mid+12, 16, '#f59e0b', 1.8)
+      + RK.label(mid-pw/2+5, h-10, (m || 'I/O').slice(0, 9), '#9fb3c8', 7); },
   generic: (m, u) => { const h = u*RK_U;
     return RK.ears(h, 'url(#rk-black)') + RK.body(h) + _rkS('rect', {x:RK_EAR+4, y:5, width:RK_W-2*RK_EAR-8, height:h-10, fill:'url(#rk-holes)', opacity:.6})
       + _rkS('rect', {x:RK_W/2-100, y:h/2-9, width:200, height:18, rx:3, fill:'#0b0c0e', stroke:'#475569'}) + RK.label(RK_W/2-94, h/2+4, m, '#e2e8f0', 9); },
@@ -5746,6 +5757,18 @@ const RACK_PROFILES = [
   [/Catalyst|Nexus|C9[23]00|N[3579]K|S5[0-9]{3}|S6[0-9]{3}|Aruba|EX[234][0-9]{3}/i, ['net48', 1]],
 ];
 const RACK_TYPE_DEFAULT = {'서버': ['server', 2], '스토리지': ['storlff', 2], 'SAN Switch': ['san24', 1], '네트워크': ['net48', 1], '기타': ['generic', 1]};
+// 확장 장치(본체에 딸린 드로어·셸프): 종류·모델 글자로 앞면 고르기, 기본 높이
+const RK_EXT_TYPES = ['I/O 드로어', '디스크 인클로저', 'NVMe 드로어', '확장 셸프', '기타'];
+const RK_EXT_MODELS = [   // [모델, 종류, 높이] — 고르면 종류·높이를 채움
+  ['EMX0 PCIe Gen3 I/O Drawer', 'I/O 드로어', 4], ['EXP24SX SFF 디스크 드로어', '디스크 인클로저', 2],
+  ['EXP12SX LFF 디스크 드로어', '디스크 인클로저', 2], ['NED24 NVMe 확장 드로어', 'NVMe 드로어', 2],
+  ['확장 인클로저 2U 24 SFF', '확장 셸프', 2], ['확장 인클로저 2U 12 LFF', '확장 셸프', 2]];
+function _rkExtShape(it){
+  const t = `${it.label || ''} ${it.model || ''}`.toLowerCase();
+  if(/i\/o|드로어 *i|emx0|pcie/.test(t) && !/nvme|ned24/.test(t)) return 'iodrawer';
+  if(/lff|3\.5|exp12|12 *lff/.test(t)) return 'storlff';
+  return 'stor2u';
+}
 const RACK_KIND_FACE = {'패치 패널': ['patch', 1], '블랭크': ['blank', 1], '선반': ['shelf', 1], 'PDU': ['pdu', 1], '기타': ['generic', 1]};
 function _rkProfile(model, type){   // → [모양, 높이]
   const p = RACK_PROFILES.find(([re]) => re.test(model || ''));
@@ -5759,10 +5782,14 @@ function _rkFace(it){   // 랙 항목 → 앞면 SVG
     const [shape] = _rkProfile(d.model, d.dev_type);
     return `<svg viewBox="0 0 ${RK_W} ${u*RK_U}" preserveAspectRatio="none">${RACK_FACES[shape](d.model || d.dev_type || '', u)}</svg>`;
   }
+  if(it.kind === '확장 장치') return `<svg viewBox="0 0 ${RK_W} ${u*RK_U}" preserveAspectRatio="none">${RACK_FACES[_rkExtShape(it)]((it.model || '').split(' ')[0] || it.label || '', u)}</svg>`;
   const [shape] = RACK_KIND_FACE[it.kind] || ['generic'];
   return `<svg viewBox="0 0 ${RK_W} ${u*RK_U}" preserveAspectRatio="none">${RACK_FACES[shape](it.kind === '기타' ? (it.label || '기타') : (it.label || ''), u)}</svg>`;
 }
-const _rkName = it => it.device ? it.device.name : (it.label || it.kind);
+const _rkName = it => it.device ? it.device.name
+  : it.kind === '확장 장치' ? `${it.parent ? it.parent.name : '(본체 없음)'} · ${it.label || '확장 장치'}` : (it.label || it.kind);
+const _rkModel = it => it.device ? (it.device.model || '') : it.kind === '확장 장치' ? (it.model || '') : '';   // 장비명 칸
+const _rkMain = it => !!it.device || it.kind === '확장 장치';                                                    // 장비처럼 강조
 
 async function loadRacks(){
   const sid = currentSiteId;
@@ -5814,10 +5841,10 @@ function drawRacks(){
     let items = '', lbls = '';
     r.items.forEach(it => {
       const top = (r.size - it.u_pos - it.u_size + 1) * uh, d = it.device, pos = `top:${top}px;height:${it.u_size*uh}px`;
-      const tip = esc([_rkName(it), d ? (d.model || '(모델 미입력)') : it.kind, d && d.serial_no ? 'S/N ' + d.serial_no : '',
+      const tip = esc([_rkName(it), d ? (d.model || '(모델 미입력)') : it.kind === '확장 장치' ? `확장 장치 · ${it.model || '모델 미입력'}` : it.kind, d && d.serial_no ? 'S/N ' + d.serial_no : '',
         `${it.u_pos}${it.u_size > 1 ? '~' + (it.u_pos + it.u_size - 1) : ''}U (${it.u_size}U)`, it.memo, '— 누르면 수정 · 끌어서 옮기기'].filter(Boolean).join('\n'));
       items += `<div class="rk-item${d && d.status === '철수' ? ' rk-off' : ''}" draggable="true" data-item="${it.id}" style="${pos}" title="${tip}" onclick="event.stopPropagation();openRackItem('${it.id}')">${_rkFace(it)}</div>`;
-      lbls += `<div class="rk-lbl${d ? '' : ' rk-lbl-etc'}" style="${pos}" title="${tip}" onclick="openRackItem('${it.id}')"><b>${esc(_rkName(it))}</b>${d && d.model && it.u_size*uh >= 26 ? `<span>${esc(d.model)}</span>` : ''}</div>`;
+      lbls += `<div class="rk-lbl${_rkMain(it) ? (d ? '' : ' rk-lbl-ext') : ' rk-lbl-etc'}" style="${pos}" title="${tip}" onclick="openRackItem('${it.id}')"><b>${esc(_rkName(it))}</b>${_rkModel(it) && it.u_size*uh >= 26 ? `<span>${esc(_rkModel(it))}</span>` : ''}</div>`;
     });
     return `<div class="rk-rack"><div class="rk-stack">
       <div class="rk-frame" style="--uh:${uh}px">
@@ -5839,12 +5866,12 @@ function _rkInfo(r){
   const room = _rkData.rooms.find(x => x.id === r.room_id), nDev = r.items.filter(i => i.device).length;
   const none = '<span class="dev-muted">-</span>';
   const kv = (a, b, c, d) => `<tr><th>${a}</th><td>${b}</td><th>${c}</th><td>${d}</td></tr>`;
-  const hasModel = r.items.some(i => !i.device || i.device.model);   // 모델이 모두 비면 모델 열을 뺀다
+  const hasModel = r.items.some(i => !_rkMain(i) || _rkModel(i));   // 모델이 모두 비면 모델 열을 뺀다
   const rows = r.items.slice().sort((a, b) => b.u_pos - a.u_pos).map(it => { const d = it.device;
     return `<tr class="clickable" onclick="openRackItem('${it.id}')" title="누르면 수정">
       <td class="rk-u">${it.u_size > 1 ? `${it.u_pos + it.u_size - 1}~${it.u_pos}` : it.u_pos}</td>
       <td class="dev-name" title="${esc(_rkName(it))}">${esc(_rkName(it))}${d && d.status && d.status !== '운영중' ? ` <span class="badge b-gray">${esc(d.status)}</span>` : ''}</td>
-      ${hasModel ? `<td title="${esc(d ? d.model || '' : it.kind)}">${d ? (d.model ? esc(d.model) : none) : `<span class="dev-muted">${esc(it.kind)}</span>`}</td>` : ''}
+      ${hasModel ? `<td title="${esc(_rkMain(it) ? _rkModel(it) : it.kind)}">${_rkMain(it) ? (_rkModel(it) ? esc(_rkModel(it)) : none) : `<span class="dev-muted">${esc(it.kind)}</span>`}</td>` : ''}
       <td class="mono" title="${esc(d && d.serial_no || '')}">${d && d.serial_no ? esc(d.serial_no) : none}</td></tr>`; }).join('');
   return `<div class="rk-info">
     <div class="pj-tbar"><span class="pj-tbar-t"><b>${esc(r.name)}</b> 랙 정보</span>
@@ -6076,7 +6103,9 @@ function rkFind(){
   if(!q){ pop.style.display = 'none'; return; }
   const m = d => [d.name, d.serial_no, d.model].some(v => (v || '').toLowerCase().includes(q));
   const roomName = id => (_rkData.rooms.find(r => r.id === id) || {}).name || '';
-  const hits = _rkData.racks.flatMap(r => r.items.filter(i => i.device && m(i.device)).map(i => ({d: i.device, item: i, rack: r})))
+  const hits = _rkData.racks.flatMap(r => r.items.filter(i => i.device && m(i.device)).map(i => ({d: i.device, item: i, rack: r}))
+      .concat(r.items.filter(i => i.kind === '확장 장치' && [_rkName(i), i.model].some(v => (v || '').toLowerCase().includes(q)))
+        .map(i => ({d: {name: _rkName(i), model: i.model}, item: i, rack: r}))))
     .concat(_rkData.unplaced.filter(m).map(d => ({d})));
   $('rk-find-list').innerHTML = hits.length ? hits.slice(0, 40).map(h => `<div class="rk-hit" onclick="${h.item ? `rkLocate('${h.item.id}')` : `rkLocateDev('${h.d.id}')`}">
       <b>${esc(h.d.name)}</b><span class="en-devmeta">${esc([h.d.serial_no && 'S/N ' + h.d.serial_no, h.d.model].filter(Boolean).join(' · '))}</span>
@@ -6219,6 +6248,14 @@ function openRackItem(itemId, devId, rackId, u){
   $('ri-rack').value = it ? it.rack_id : (rackId || _rkSel || racks[0].id);
   $('ri-kind').value = it ? it.kind : '장비';
   $('ri-kind').disabled = !!it;
+  // 확장 장치: 본체 = 이 사이트 장비(철수 제외, 지금 본체는 유지), 종류·모델
+  $('ri-parent').innerHTML = '<option value="">-- 본체 장비 선택 --</option>' + _siteDevs
+    .filter(d => d.status !== '철수' || (it && it.parent_device_id === d.id))
+    .sort((a, b) => _devTypeIdx(a.dev_type) - _devTypeIdx(b.dev_type) || (a.name || '').localeCompare(b.name || '', 'ko', {numeric: true}))
+    .map(d => `<option value="${d.id}">${esc(d.name)}${d.model ? ' · ' + esc(d.model) : ''} (${esc(d.dev_type || '기타')})</option>`).join('');
+  $('ri-parent').value = it ? (it.parent_device_id || '') : '';
+  $('ri-ext').value = it && it.kind === '확장 장치' ? it.label : '';
+  $('ri-model').value = it ? (it.model || '') : '';
   const devs = it && it.device ? [it.device] : _rkData.unplaced;
   $('ri-dev').innerHTML = (it ? '' : '<option value="">-- 장비 선택 --</option>') + devs.map(d => `<option value="${d.id}">${esc(d.name)}${d.model ? ' · ' + esc(d.model) : ''}</option>`).join('');
   $('ri-dev').value = it && it.device ? it.device.id : (devId || '');
@@ -6245,8 +6282,16 @@ function _riWhere(){
 function rackItemKind(keep){
   const k = $('ri-kind').value;
   $('ri-dev-row').style.display = k === '장비' ? '' : 'none';
-  $('ri-label-row').style.display = k === '장비' ? 'none' : '';
-  if(keep !== true && k !== '장비') $('ri-size').value = (RACK_KIND_FACE[k] || [0, 1])[1];
+  $('ri-label-row').style.display = k === '장비' || k === '확장 장치' ? 'none' : '';
+  $('ri-ext-row').style.display = k === '확장 장치' ? '' : 'none';
+  if(keep !== true && k === '확장 장치'){ if(!$('ri-ext').value) $('ri-ext').value = 'I/O 드로어'; riExtType(); }
+  else if(keep !== true && k !== '장비') $('ri-size').value = (RACK_KIND_FACE[k] || [0, 1])[1];
+  if(typeof _riWhere === 'function') _riWhere();
+}
+function riExtType(){ $('ri-size').value = $('ri-ext').value === 'I/O 드로어' ? 4 : 2; _riWhere(); }   // 종류 기본 높이
+function riExtModel(){   // 목록의 모델을 고르면 종류·높이도
+  const m = RK_EXT_MODELS.find(x => x[0] === $('ri-model').value.trim()); if(!m) return;
+  $('ri-ext').value = m[1]; $('ri-size').value = m[2]; _riWhere();
 }
 function rackItemDev(){   // 장비를 고르면 높이 = 사진·모델 기본값, 위치가 비었으면 들어갈 첫 자리(위에서부터)
   const d = _rkData.unplaced.find(x => x.id === $('ri-dev').value); if(!d) return;
@@ -6263,6 +6308,10 @@ async function saveRackItem(){
   const body = {rack_id: $('ri-rack').value, u_pos: Number($('ri-pos').value), u_size: Number($('ri-size').value), label: $('ri-label').value.trim(), memo: $('ri-memo').value.trim()};
   if(!body.u_pos){ toast('시작 위치(U)를 입력하세요'); return; }
   if(!id && kind === '장비' && !$('ri-dev').value){ toast('장비를 고르세요'); return; }
+  if(kind === '확장 장치'){
+    if(!$('ri-parent').value){ toast('확장 장치를 붙일 본체 장비를 고르세요'); return; }
+    Object.assign(body, {parent_device_id: $('ri-parent').value, model: $('ri-model').value.trim(), label: $('ri-ext').value.trim() || '확장 장치'});
+  }
   try {
     if(id) await _apiSend('PATCH', `/api/engineers/${ENG_ID}/sites/${currentSiteId}/racks/items/${id}`, body);
     else await _apiSend('POST', `/api/engineers/${ENG_ID}/sites/${currentSiteId}/racks/${body.rack_id}/items`, {...body, kind, device_id: kind === '장비' ? $('ri-dev').value : ''});
@@ -6429,8 +6478,8 @@ function rkPrint(all){
     r.items.forEach(it => {
       const d = it.device, topU = it.u_pos + it.u_size - 1, p = pos(topU, it.u_size);
       items += `<div class="dev" style="${p}">${_rkFace(it)}</div>`;
-      const sys = d ? d.name : (it.label || it.kind), model = d ? (d.model || '') : (it.label ? it.kind : '');
-      rows += `<div class="row ${d ? 'on' : 'etc'}${it.u_size > 1 ? ' multi' : ''}" style="${p}">
+      const sys = _rkName(it), model = _rkMain(it) ? _rkModel(it) : (it.label ? it.kind : '');
+      rows += `<div class="row ${_rkMain(it) ? 'on' : 'etc'}${it.u_size > 1 ? ' multi' : ''}" style="${p}">
         <span class="u">${it.u_size > 1 ? `${topU}<i>–</i>${it.u_pos}` : it.u_pos}</span><span class="sys">${esc(sys)}</span><span class="mdl">${esc(model)}</span></div>`;
     });
     return `<section class="sheet">
@@ -6490,6 +6539,7 @@ function rkPrint(all){
   .row.on .sys{font-weight:800;font-size:9.5pt}
   .row.on .mdl{font-size:8.5pt;color:#475569}
   .row.multi .sys{font-size:11pt;white-space:normal;line-height:1.2;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+  .row.multi .mdl{white-space:normal;line-height:1.25;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
   .row.etc .sys{font-size:8.5pt;color:#64748b;font-weight:600}
   .row.etc .mdl{font-size:8pt;color:#94a3b8}
   .row.free .u{color:#94a3b8;font-weight:600;font-size:7pt}

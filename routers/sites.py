@@ -228,8 +228,15 @@ def list_devices(eng_id: str, site_id: str, db: Session = Depends(get_db)):
     devs = db.query(Device).filter(Device.site_id == site_id).all()
     cfg = {r[0]: (r[1], r[2]) for r in db.query(DeviceConfig.device_id, func.count(DeviceConfig.id), func.max(DeviceConfig.taken_date))
            .filter(DeviceConfig.device_id.in_([d.id for d in devs])).group_by(DeviceConfig.device_id).all()} if devs else {}
-    return [{**_dev_dict(d, idx), "config_count": cfg.get(d.id, (0, ""))[0], "config_date": cfg.get(d.id, (0, ""))[1] or ""}
-            for d in devs]
+    # 랙 실장도에서 이 장비에 붙인 확장 장치(I/O 드로어·디스크 인클로저 등)
+    from database import RackItem, Rack
+    ext = {}
+    if devs:
+        for it, rk in db.query(RackItem, Rack).join(Rack, Rack.id == RackItem.rack_id).filter(RackItem.parent_device_id.in_([d.id for d in devs])):
+            ext.setdefault(it.parent_device_id, []).append({"label": it.label or "확장 장치", "model": it.model or "", "rack": rk.name or "",
+                                                            "u": f"{it.u_pos + it.u_size - 1}~{it.u_pos}" if it.u_size > 1 else str(it.u_pos)})
+    return [{**_dev_dict(d, idx), "config_count": cfg.get(d.id, (0, ""))[0], "config_date": cfg.get(d.id, (0, ""))[1] or "",
+             "ext": ext.get(d.id, [])} for d in devs]
 
 class DeviceIn(BaseModel):
     name:      str
@@ -279,6 +286,8 @@ def delete_device(eng_id: str, site_id: str, dev_id: str, db: Session = Depends(
     _get_valid_site(eng_id, site_id, db)
     dev = db.query(Device).filter(Device.id == dev_id, Device.site_id == site_id).first()
     if not dev: raise HTTPException(404)
+    from database import RackItem
+    db.query(RackItem).filter(RackItem.parent_device_id == dev.id).delete(synchronize_session=False)   # 딸린 확장 장치(I/O 드로어 등)
     db.delete(dev); db.commit()
     site = db.query(Site).filter(Site.id == site_id).first()
     return {"ok": True, "site_device_count": len(site.devices) if site else 0}
