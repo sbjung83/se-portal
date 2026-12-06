@@ -208,6 +208,7 @@ cp -a /opt/se-portal/data/secret.key /opt/se-portal/data/doc_templates /opt/se-p
 - 비밀번호는 PBKDF2로 저장합니다. 사이트·테스트서버 접속 비밀번호와 카드 번호는 `secret.key`로 암호화합니다.
 - nginx 보안 헤더: `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`. HSTS는 자체 서명 인증서 경고를 넘길 수 없게 되므로 넣지 않았습니다.
 - 원격 접속 대상으로 루프백, 컨테이너 내부망, 링크 로컬, 멀티캐스트 주소는 등록할 수 없습니다.
+- **패키지 취약점 점검**: `venv/bin/pip-audit` (처음 한 번 `venv/bin/pip install -r requirements-dev.txt`). 알려진 취약점이 나오면 해당 패키지를 올리고 테스트를 통과시킨 뒤 반영합니다. 한 달에 한 번 이상 돌려 보세요. `requirements.txt` 끝의 최소 버전(starlette·anyio)은 취약점이 있던 버전으로 내려가지 않게 막는 것입니다.
 
 ## 문제가 생겼을 때
 
@@ -230,6 +231,7 @@ cp -a /opt/se-portal/data/secret.key /opt/se-portal/data/doc_templates /opt/se-p
 
 | 날짜 | 내용 |
 |---|---|
+| 2026-12-06 | 보안: 알려진 취약점이 있는 패키지 업데이트(FastAPI 0.165·Starlette 1.10·python-multipart 0.0.34·Jinja2 3.1.6·uvicorn 0.55 등, 화면 변화 없음), 패키지 취약점 점검(pip-audit) 안내 |
 | 2026-12-06 | 대시보드 디자인 정리: 네 카드를 한 화면에 맞추고(넘치면 카드 안 스크롤) 요약 칸을 제목 오른쪽 줄로, 카드 머리·목록을 다른 화면과 같은 형식으로, 카드 4장을 2×2로 맞춤, 지원 만료·OS 지원 종료를 탭 카드 하나로, 요약 칸은 챙길 것이 있을 때만 색, 겹치는 건수 표시 정리 |
 | 2026-12-06 | 점검·기술지원·장애처리 저장을 표 하나로 통합(마이그레이션 0004, 화면 변화 없음 — 옛 표는 DB 안에 보관) |
 | 2026-12-05 | 점검·기술지원·장애의 대상 장비를 연결 표로 저장(마이그레이션 0003, 화면 변화 없음) |
