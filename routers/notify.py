@@ -191,6 +191,18 @@ def build_digest(db: Session, eng_id: str, now: Optional[datetime] = None):
                          [f"{s.name} — {s.contract_end} ({'D-' + str(d) if d >= 0 else f'{-d}일 지남'})" for d, s in con]))
 
     try:
+        from routers import gcal as _gc
+        wait = _gc.waiting_events(db, eng_id)
+        if wait:
+            sections.append((f"캘린더 확인 대기 {len(wait)}건 — 포털에 아직 등록 안 됨 (서비스 지원 > 캘린더 가져오기)",
+                             [f"{_md(w.event_date)} {w.summary}" for w in wait[:8]] + ([f"외 {len(wait) - 8}건"] if len(wait) > 8 else [])))
+        tr = _gc.sync_trouble(db.query(_gc.CalendarLink).filter(_gc.CalendarLink.engineer_id == eng_id).first())
+        if tr:
+            sections.append(("구글 캘린더 가져오기 실패", [f"{tr['reason']} — 마지막 성공 {tr['since'] or '없음'} (서비스 지원 > 캘린더 가져오기에서 주소 확인)"]))
+    except Exception:
+        pass
+
+    try:
         from routers.vulns import todo_counts
         vc = todo_counts(db, eng_id, today)
         if vc["unchecked"]:

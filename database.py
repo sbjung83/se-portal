@@ -624,6 +624,7 @@ class CalendarLink(Base):
     url         = Column(Text, default="")          # iCal 비공개 주소 — secure_store 로 암호화 저장
     last_sync   = Column(String, default="")        # 마지막으로 읽은 시각 "YYYY-MM-DD HH:MM"
     last_result = Column(Text, default="")
+    last_ok     = Column(String, default="")        # 마지막으로 성공한 시각 — 실패가 하루 넘게 이어지면 대시보드·아침 알림에 표시
     start_date  = Column(String, default="")        # 이 날짜 이후 일정만 가져온다 "YYYY-MM-DD"
 
 class CalendarEvent(Base):

@@ -178,3 +178,27 @@ def test_inspection_with_incident_links_incident(db, eng, linked):
     s = Schedule.query(db).one()
     inc = Incident.query(db).one()
     assert inc.entry_id == s.id and inc.status == "접수"
+
+
+# ── 가져오기 실패·확인 대기 알림 (대시보드 '확인할 것'·아침 알림) ──
+def test_last_ok_and_sync_trouble(db, eng, linked):
+    from datetime import datetime
+    from routers import gcal
+    run(db, eng, ev("e1", "[점검] 가나병원 - 테스터", "2026-12-02"))
+    link = db.get(CalendarLink, eng.id)
+    assert link.last_ok and link.last_ok == link.last_sync and gcal.sync_trouble(link) is None
+    link.last_result, link.last_ok = "실패: HTTP 404", "2026-12-05 09:00"
+    assert gcal.sync_trouble(link, datetime(2026, 12, 5, 20, 0)) is None            # 하루 안 = 아직 알리지 않음
+    tr = gcal.sync_trouble(link, datetime(2026, 12, 6, 9, 30))
+    assert tr == {"since": "2026-12-05 09:00", "reason": "HTTP 404"}
+    link.last_ok = ""                                                              # 한 번도 성공 못 함 = 바로
+    assert gcal.sync_trouble(link)["since"] == ""
+
+
+def test_waiting_events_in_dashboard_todo(db, eng, linked):
+    from routers import dashboard, gcal
+    run(db, eng, ev("e1", "[점검] 없는병원 - 테스터", "2026-12-03"), ev("e2", "[점검] 가나병원 - 테스터", "2026-12-02"))
+    assert [w.summary for w in gcal.waiting_events(db, eng.id)] == ["[점검] 없는병원 - 테스터"]
+    todo = {t["key"]: t for t in dashboard._todo(db, eng.id, [linked], "2026-12-06")}
+    assert todo["gcal_wait"]["count"] == 1 and todo["gcal_wait"]["go"] == "gcal" and "12/3" in todo["gcal_wait"]["detail"]
+    assert "gcal_fail" not in todo

@@ -1743,3 +1743,11 @@ th.act-h.r{text-align:right}
 .vul-devn{display:inline-block;margin-right:10px;color:var(--slate-700)}
 .vul-devn em{font-style:normal;color:var(--slate-400);font-size:11.5px}
 .vul-none{font-size:12.5px;color:var(--slate-500)}
+
+/* 대시보드 프로젝트 현황 '확인할 것' (dashProjTodo) */
+.dp-acts{display:flex;align-items:center;gap:6px}
+.dp-todo-btn{display:inline-flex;align-items:center;gap:5px}
+.dp-todo-btn .badge{padding:1px 6px}
+.dp-todo-btn.on{background:var(--slate-100);border-color:var(--slate-300)}
+#page-dashboard .dash-list .dp-todo-row{border-radius:0}
+.dp-todo-h{color:var(--slate-600)}

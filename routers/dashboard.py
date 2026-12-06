@@ -97,6 +97,7 @@ def get_dashboard(eng_id: str, db: Session = Depends(get_db)):
         "open_incidents": {"total": len(open_inc), "hot": sum(1 for i in open_inc if i.severity in ("긴급", "높음")),
                            "received": sum(1 for i in open_inc if i.status == "접수")},
         "todo": _todo(db, eng_id, sites, today),
+        "project_todo": _project_todo(db, eng_id, today),
         "schedule_summary":  {"total": sched_total, "done": sched_done},
         "schedules":  [_sch(s, sites) for s in schedules_this_month],
         "issues":     [_iss(i, sites) for i in open_issues],   # 전체
@@ -129,6 +130,17 @@ def _todo(db, eng_id, sites, today):
     oldest = lambda rows, col: min(getattr(r, col)[:10] for r in rows)
     add("late_sched", "지연된 점검", len(late_s), f"가장 오래된 일정 {oldest(late_s, 'sched_date')}" if late_s else "", "schedule-mgmt")
     add("late_plan", "지연된 기술지원", len(late_w), f"가장 오래된 일정 {oldest(late_w, 'work_date')}" if late_w else "", "work-plan")
+    # 2-0) 캘린더 가져오기: 하루 넘게 실패 중 / '확인 대기'(포털에 아직 등록 안 됨 — 주간보고서에서 빠짐)
+    trouble = gcal.sync_trouble(db.query(gcal.CalendarLink).filter(gcal.CalendarLink.engineer_id == eng_id).first())
+    if trouble:
+        add("gcal_fail", "캘린더 가져오기 실패", 1,
+            (f"마지막 성공 {trouble['since'][5:16].replace('-', '/')}" if trouble["since"] else "아직 한 번도 가져오지 못함")
+            + f" — {trouble['reason']}", "gcal")
+    wait = gcal.waiting_events(db, eng_id)
+    if wait:
+        w0 = wait[0]
+        add("gcal_wait", "캘린더 확인 대기 (포털에 미등록)", len(wait),
+            f"사이트·종류를 정해 등록하세요 ({w0.event_date[5:7].lstrip('0')}/{w0.event_date[8:10].lstrip('0')} {w0.summary[:30]}{' 외' if len(wait) > 1 else ''})", "gcal")
     # 2) 구글 캘린더에서 가져와 내용을 확인하지 않은 기술지원·장애처리 (주간보고서 제목이 됨)
     rv = db.query(gcal.CalendarEvent).filter(gcal.CalendarEvent.engineer_id == eng_id, gcal.CalendarEvent.state == gcal.ST_DONE,
                                              gcal.CalendarEvent.need_review == True).order_by(gcal.CalendarEvent.event_date).all()   # noqa: E712
@@ -158,19 +170,7 @@ def _todo(db, eng_id, sites, today):
     add("check_missing", "점검 일정 누락", len(miss), ", ".join(f"{n}({p})" for n, p in miss[:3]) + (" 외" if len(miss) > 3 else ""), "sites", "check_missing")
     due = sorted((contract_days(s), s.name) for s in sites if not s.archived and contract_days(s) is not None and contract_days(s) <= CONTRACT_WARN)
     add("contract_due", "계약 종료·임박", len(due), ", ".join(f"{n} {'D-' + str(d) if d >= 0 else '종료'}" for d, n in due[:3]) + (" 외" if len(due) > 3 else ""), "sites", "contract_due")
-    # 5) 프로젝트: 산출물 미제출(완료·지연·작업 100%인데 다 안 냄) / 이번 달 마감
-    docs_due, month_due = [], []
-    for p in db.query(Project).filter(Project.engineer_id == eng_id).all():
-        d = _docs(p)
-        tasks = list(p.tasks)
-        full = bool(tasks) and all(t.status == "완료" for t in tasks)
-        late = bool(p.end_date) and p.status not in ("완료", "보류") and p.end_date < today
-        if len(d["done"]) < len(d["required"]) and (p.status == "완료" or late or full):
-            docs_due.append(p.name)
-        if p.status not in ("완료", "보류") and (p.end_date or "").startswith(today[:7]):
-            month_due.append(p.name)
-    add("docs_due", "프로젝트 산출물 미제출", len(docs_due), ", ".join(docs_due[:2]) + (" 외" if len(docs_due) > 2 else ""), "projects", "산출물 미제출")
-    add("month_due", "이번 달 마감 프로젝트", len(month_due), ", ".join(month_due[:2]) + (" 외" if len(month_due) > 2 else ""), "projects", "이번 달 마감")
+    # 5) 프로젝트 관련(산출물 미제출·이번 달 마감)은 프로젝트 현황 카드의 '확인할 것'(_project_todo)
     # 6) 라이선스 정책 근거 문서 변경 감지 (누구나 확인 가능)
     lic = licenses.pending_changes(db)
     add("license", "라이선스 근거 문서 변경", len(lic), ", ".join(sorted({n for n, _ in lic})[:2]), "license")
@@ -178,6 +178,30 @@ def _todo(db, eng_id, sites, today):
     vc = vulns.todo_counts(db, eng_id, today)
     add("vuln_new", "내 장비에 해당하는 보안 권고 확인", len(vc["unchecked"]), ", ".join(vc["unchecked"][:2]) + (" 외" if len(vc["unchecked"]) > 2 else ""), "vulns", "unchecked")
     add("vuln_action", "보안 권고 조치 필요", vc["action"], "", "vulns", "action")
+    return out
+
+
+def _project_todo(db, eng_id, today):
+    """프로젝트 현황 카드의 '확인할 것': 산출물 미제출(완료·지연·작업 100%인데 다 안 냄) / 이번 달 마감.
+    [{key, label, projects: [{id, name, detail}]}] — 화면 _pjDocsDue·_pjMonthDue 와 같은 기준."""
+    docs_due, month_due = [], []
+    for p in db.query(Project).filter(Project.engineer_id == eng_id).order_by(Project.end_date).all():
+        d = _docs(p)
+        tasks = list(p.tasks)
+        full = bool(tasks) and all(t.status == "완료" for t in tasks)
+        late = bool(p.end_date) and p.status not in ("완료", "보류") and p.end_date < today
+        if len(d["done"]) < len(d["required"]) and (p.status == "완료" or late or full):
+            miss = [x for x in d["required"] if x not in d["done"]]
+            docs_due.append({"id": p.id, "name": p.name, "detail": "미제출: " + ", ".join(miss)})
+        if p.status not in ("완료", "보류") and (p.end_date or "").startswith(today[:7]):
+            left = sum(1 for t in tasks if t.status != "완료")
+            month_due.append({"id": p.id, "name": p.name,
+                              "detail": f"마감 {p.end_date[5:7].lstrip('0')}/{p.end_date[8:10].lstrip('0')}" + (f" · 남은 작업 {left}개" if left else "")})
+    out = []
+    if docs_due:
+        out.append({"key": "docs_due", "label": "산출물 미제출", "projects": docs_due})
+    if month_due:
+        out.append({"key": "month_due", "label": "이번 달 마감", "projects": month_due})
     return out
 
 

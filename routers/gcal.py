@@ -525,10 +525,33 @@ def sync_engineer(db: Session, eng_id: str, events=None) -> dict:
                         n["removed"] += 1
             db.delete(row)
 
-    link.last_sync = now
+    link.last_sync = link.last_ok = now
     link.last_result = f"새로 등록 {n['added']}건 · 기존 일정과 연결 {n['linked']}건 · 확인 대기 {n['waiting']}건 · 변경 반영 {n['updated']}건 · 삭제 반영 {n['removed']}건"
     db.commit()
     return n
+
+
+FAIL_HOURS = 24
+
+
+def sync_trouble(link: Optional[CalendarLink], now: Optional[datetime] = None) -> Optional[dict]:
+    """가져오기가 실패 중이고 (한 번도 성공 못 했거나) 마지막 성공에서 FAIL_HOURS 넘게 지났으면 {since, reason}."""
+    if not link or not (link.last_result or "").startswith("실패"):
+        return None
+    now = now or datetime.now(KST).replace(tzinfo=None)
+    if link.last_ok:
+        try:
+            if now - datetime.strptime(link.last_ok, "%Y-%m-%d %H:%M") < timedelta(hours=FAIL_HOURS):
+                return None
+        except ValueError:
+            pass
+    return {"since": link.last_ok or "", "reason": link.last_result[3:].strip(" :")}
+
+
+def waiting_events(db: Session, eng_id: str) -> list:
+    """'확인 대기'(사이트·종류를 못 정해 포털에 아직 등록 안 된) 일정, 날짜순."""
+    return (db.query(CalendarEvent).filter(CalendarEvent.engineer_id == eng_id, CalendarEvent.state == ST_WAIT)
+            .order_by(CalendarEvent.event_date).all())
 
 
 def sync_all():
@@ -581,6 +604,7 @@ def get_calendar(eng_id: str, db: Session = Depends(get_db)):
         "linked": bool(link),
         "last_sync": link.last_sync if link else "",
         "last_result": link.last_result if link else "",
+        "last_ok": (link.last_ok or "") if link else "",
         "start_date": link.start_date if link else "",
         "today": datetime.now(KST).strftime("%Y-%m-%d"),
         "engineer_name": eng.name if eng else "",

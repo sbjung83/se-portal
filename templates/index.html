@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
 <title>SE Portal</title>
-<link rel="stylesheet" href="/static/css/style.css?v=127">
+<link rel="stylesheet" href="/static/css/style.css?v=128">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/9.1.2/marked.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/highlight.min.js"></script>
@@ -127,6 +127,9 @@
       <div class="nav-item" data-page="team-report" data-lead>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87"/><path d="M16 3.13a4 4 0 010 7.75"/></svg>팀 주간보고서
       </div>
+      <div class="nav-item" data-page="gcal">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><polyline points="8 16 11 19 16 13"/></svg>캘린더 가져오기
+      </div>
     </div>
     <!-- 결재 문서 그룹 -->
     <div class="nav-group">
@@ -154,14 +157,11 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><polyline points="14 3 14 9 20 9"/><circle cx="12" cy="14" r="2.2"/><path d="M10.6 15.8 10 19l2-1 2 1-.6-3.2"/></svg>라이선스 정책
       </div>
     </div>
-    <!-- 시스템 관리 그룹 -->
+    <!-- 도구: 엔지니어가 쓰는 도구 (사내 테스트서버 원격 접속 등) -->
     <div class="nav-group">
-      <div class="nav-group-label">시스템</div>
+      <div class="nav-group-label">도구</div>
       <div class="nav-item" data-page="lab">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><line x1="6" y1="6.5" x2="6.01" y2="6.5"/><line x1="6" y1="17.5" x2="6.01" y2="17.5"/></svg>사내 테스트서버
-      </div>
-      <div class="nav-item" data-page="gcal">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><polyline points="8 16 11 19 16 13"/></svg>구글 캘린더 연동
       </div>
     </div>
     <!-- 관리자 그룹: 관리자 계정에만 보임 (그룹째 data-admin, initApp 이 숨김) -->
@@ -209,7 +209,10 @@
         <div class="card dash-card dc-proj">
           <div class="dash-card-title">
             <span>프로젝트 현황 <span id="dash-proj-cnt" class="dcl-summary"></span></span>
-            <button class="btn btn-sm" onclick="document.querySelector('.nav-item[data-page=projects]').click()">전체 보기</button>
+            <span class="dp-acts">
+              <button class="btn btn-sm dp-todo-btn" id="dash-proj-todo-btn" style="display:none" onclick="dashProjTodo()" title="산출물 미제출 · 이번 달 마감 프로젝트 보기"></button>
+              <button class="btn btn-sm" onclick="document.querySelector('.nav-item[data-page=projects]').click()">전체 보기</button>
+            </span>
           </div>
           <div class="dash-card-body">
             <div id="dash-projects" class="dash-list dash-scroll"></div>
@@ -720,7 +723,7 @@
 
     <!-- GOOGLE CALENDAR -->
     <div class="page" id="page-gcal">
-      <div class="page-title">구글 캘린더 연동</div>
+      <div class="page-title">캘린더 가져오기</div>
       <div id="gcal-content"></div>
     </div>
 
@@ -1811,31 +1814,31 @@
 <div class="toast" id="toast"></div>
 
 <!-- 화면 스크립트: static/js/app/ 를 번호 순서대로 (일반 script — 전역 함수 공유, 99-boot 가 마지막). 바꾸면 v 를 함께 올린다 -->
-<script src="/static/js/app/01-core.js?v=193"></script>
-<script src="/static/js/app/02-dashboard.js?v=193"></script>
-<script src="/static/js/app/03-checklist.js?v=193"></script>
-<script src="/static/js/app/04-sites.js?v=193"></script>
-<script src="/static/js/app/05-svc-common.js?v=193"></script>
-<script src="/static/js/app/06-entry.js?v=193"></script>
-<script src="/static/js/app/07-incidents.js?v=193"></script>
-<script src="/static/js/app/08-svc-history.js?v=193"></script>
-<script src="/static/js/app/09-weekly.js?v=193"></script>
-<script src="/static/js/app/10-schedules.js?v=193"></script>
-<script src="/static/js/app/11-projects.js?v=193"></script>
-<script src="/static/js/app/12-technotes.js?v=193"></script>
-<script src="/static/js/app/13-gcal.js?v=193"></script>
-<script src="/static/js/app/14-admin.js?v=193"></script>
-<script src="/static/js/app/15-lab.js?v=193"></script>
-<script src="/static/js/app/16-docs.js?v=193"></script>
-<script src="/static/js/app/17-eos.js?v=193"></script>
-<script src="/static/js/app/18-licenses.js?v=193"></script>
-<script src="/static/js/app/19-project-detail.js?v=193"></script>
-<script src="/static/js/app/20-san.js?v=193"></script>
-<script src="/static/js/app/21-team-report.js?v=193"></script>
-<script src="/static/js/app/22-racks.js?v=193"></script>
-<script src="/static/js/app/23-contracts.js?v=193"></script>
-<script src="/static/js/app/24-rack-print.js?v=193"></script>
-<script src="/static/js/app/25-vulns.js?v=193"></script>
-<script src="/static/js/app/99-boot.js?v=193"></script>
+<script src="/static/js/app/01-core.js?v=195"></script>
+<script src="/static/js/app/02-dashboard.js?v=195"></script>
+<script src="/static/js/app/03-checklist.js?v=195"></script>
+<script src="/static/js/app/04-sites.js?v=195"></script>
+<script src="/static/js/app/05-svc-common.js?v=195"></script>
+<script src="/static/js/app/06-entry.js?v=195"></script>
+<script src="/static/js/app/07-incidents.js?v=195"></script>
+<script src="/static/js/app/08-svc-history.js?v=195"></script>
+<script src="/static/js/app/09-weekly.js?v=195"></script>
+<script src="/static/js/app/10-schedules.js?v=195"></script>
+<script src="/static/js/app/11-projects.js?v=195"></script>
+<script src="/static/js/app/12-technotes.js?v=195"></script>
+<script src="/static/js/app/13-gcal.js?v=195"></script>
+<script src="/static/js/app/14-admin.js?v=195"></script>
+<script src="/static/js/app/15-lab.js?v=195"></script>
+<script src="/static/js/app/16-docs.js?v=195"></script>
+<script src="/static/js/app/17-eos.js?v=195"></script>
+<script src="/static/js/app/18-licenses.js?v=195"></script>
+<script src="/static/js/app/19-project-detail.js?v=195"></script>
+<script src="/static/js/app/20-san.js?v=195"></script>
+<script src="/static/js/app/21-team-report.js?v=195"></script>
+<script src="/static/js/app/22-racks.js?v=195"></script>
+<script src="/static/js/app/23-contracts.js?v=195"></script>
+<script src="/static/js/app/24-rack-print.js?v=195"></script>
+<script src="/static/js/app/25-vulns.js?v=195"></script>
+<script src="/static/js/app/99-boot.js?v=195"></script>
 </body>
 </html>

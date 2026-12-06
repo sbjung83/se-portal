@@ -99,7 +99,7 @@ function renderDashTodo(){
   if(list.length) $('dash-todo').innerHTML = list.map((t, i) => `
     <div class="wk-row clickable" onclick="dashTodoGo(${i})" title="눌러서 해당 화면으로 이동">
       <span class="wk-title" title="${esc(t.label + (t.detail ? ' — ' + t.detail : ''))}">${esc(t.label)}${t.detail ? `<span class="wk-note">${esc(t.detail)}</span>` : ''}</span>
-      <span class="badge ${/^(late|weekly|team|check)/.test(t.key) ? 'b-red' : 'b-amber'}">${t.count}${t.key.startsWith('weekly') ? '주' : t.key.startsWith('team') ? '명' : '건'}</span>
+      <span class="badge ${/^(late|weekly|team|check|gcal)/.test(t.key) ? 'b-red' : 'b-amber'}">${t.key === 'gcal_fail' ? '실패' : t.count + (t.key.startsWith('weekly') ? '주' : t.key.startsWith('team') ? '명' : '건')}</span>
     </div>`).join('');
 }
 function dashTodoGo(i){
@@ -330,8 +330,25 @@ function _dashSupPick(){
   if(!_dashSupPicked) switchDashSup(nt ? 'todo' : nw ? 'warr' : ne ? 'eos' : 'todo'); else switchDashSup(_dashSup);
 }
 // ── 대시보드: 프로젝트 현황 (완료 전 프로젝트의 진행률, 없으면 최근 완료 건) ──
+// 프로젝트 현황 카드 '확인할 것'(서버 _project_todo: 산출물 미제출 / 이번 달 마감) — 머리 버튼으로 목록 위에 펼침
+let _dashProjTodoOpen = false;
+function dashProjTodo(){ _dashProjTodoOpen = !_dashProjTodoOpen; renderDashProjects(); }
+function _dashProjTodoHtml(list){
+  return list.map(g => `<div class="dp-sub dp-todo-h">${esc(g.label)} ${g.projects.length}</div>`
+    + g.projects.map(p => `<div class="wk-row clickable dp-todo-row" onclick="openProjectDetail('${p.id}')" title="프로젝트 상세 보기">
+        <span class="wk-title" title="${esc(p.name + ' — ' + p.detail)}">${esc(p.name)}<span class="wk-note">${esc(p.detail)}</span></span>
+        <span class="badge ${g.key === 'docs_due' ? 'b-red' : 'b-amber'}">${esc(g.label)}</span></div>`).join('')).join('')
+    + '<div class="dp-sub">진행 중인 프로젝트</div>';
+}
 function renderDashProjects(){
   const pj = _dashData?.projects || { active: [], recent_done: [] };
+  const ptodo = _dashData?.project_todo || [];
+  const nTodo = new Set(ptodo.flatMap(g => g.projects.map(p => p.id))).size;
+  if(!nTodo) _dashProjTodoOpen = false;
+  const tb = $('dash-proj-todo-btn');
+  tb.style.display = nTodo ? '' : 'none';
+  tb.classList.toggle('on', _dashProjTodoOpen);
+  tb.innerHTML = `확인할 것 <span class="badge ${ptodo.some(g => g.key === 'docs_due') ? 'b-red' : 'b-amber'}">${nTodo}</span> ${_dashProjTodoOpen ? '▴' : '▾'}`;
   const today = _ymd(new Date());
   const cnt = st => pj.active.filter(p => p.status === st).length;
   $('dash-proj-cnt').innerHTML = pj.active.length
@@ -350,9 +367,9 @@ function renderDashProjects(){
         : '<span class="dp-pct none">세부 작업 없음</span>'}</div>
     </div>`;
   };
-  $('dash-projects').innerHTML = pj.active.length ? pj.active.map(p => row(p, false)).join('')
+  $('dash-projects').innerHTML = (_dashProjTodoOpen ? _dashProjTodoHtml(ptodo) : '') + (pj.active.length ? pj.active.map(p => row(p, false)).join('')
     : `<div class="empty">진행 중인 프로젝트가 없습니다</div>`
-      + (pj.recent_done.length ? `<div class="dp-sub">최근 완료</div>${pj.recent_done.map(p => row(p, true)).join('')}` : '');
+      + (pj.recent_done.length ? `<div class="dp-sub">최근 완료</div>${pj.recent_done.map(p => row(p, true)).join('')}` : ''));
 }
 
 // 장비 OS ↔ OS별 EOS 현황 (서버 eos_match.py) — 상태 배지

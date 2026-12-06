@@ -1,4 +1,4 @@
-// SE Portal 화면 스크립트 — 구글 캘린더 연동
+// SE Portal 화면 스크립트 — 캘린더 가져오기 (구글 캘린더 연동)
 // static/js/app/ 의 파일들은 index.html 이 번호 순서대로 일반 <script> 로 불러온다(전역 함수·변수 공유, onclick 에서 바로 부름).
 // ── GOOGLE CALENDAR ───────────────────────
 let _gcal = null, _gcalSites = [];
@@ -30,7 +30,7 @@ function drawGcal(){
     <div class="dv-panel-head">
       <span class="dv-panel-title">연동 설정</span>
       <span class="gc-state ${g.linked ? (failed ? 'bad' : 'ok') : 'off'}">${g.linked ? (failed ? '가져오기 실패' : '연동 중') : '연동 안 됨'}</span>
-      ${g.linked ? `<span class="gc-last">마지막 확인 ${esc(g.last_sync || '-')} · ${esc(g.last_result || '')}</span>
+      ${g.linked ? `<span class="gc-last">마지막 확인 ${esc(g.last_sync || '-')} · ${/^실패/.test(g.last_result || '') ? `<b style="color:var(--red-600)">${esc(g.last_result)}</b> · 마지막 성공 ${esc(g.last_ok || '없음')}` : esc(g.last_result || '')}</span>
         <button class="btn btn-sm btn-primary gc-right" id="gc-sync-btn" onclick="gcalSync()">지금 가져오기</button>
         <button class="btn btn-sm" onclick="gcalUnlink()">연동 해제</button>` : ''}
     </div>
