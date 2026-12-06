@@ -190,6 +190,15 @@ def build_digest(db: Session, eng_id: str, now: Optional[datetime] = None):
         sections.append((f"유지보수 계약 종료 30일 이내 {len(con)}곳",
                          [f"{s.name} — {s.contract_end} ({'D-' + str(d) if d >= 0 else f'{-d}일 지남'})" for d, s in con]))
 
+    try:
+        from routers.vulns import todo_counts
+        vc = todo_counts(db, eng_id, today)
+        if vc["unchecked"]:
+            sections.append((f"내 장비에 해당하는 보안 권고 확인 안 함 {len(vc['unchecked'])}건 (지식 창고 > 보안 권고)", vc["unchecked"][:8]
+                             + ([f"외 {len(vc['unchecked']) - 8}건"] if len(vc["unchecked"]) > 8 else [])))
+    except Exception:
+        pass
+
     extra = []
     if n_iss:
         extra.append(f"미해결 이슈 {n_iss}건")

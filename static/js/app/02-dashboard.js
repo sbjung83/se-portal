@@ -73,28 +73,28 @@ function _wrDay(r, fmt){
   const [y, m, d] = r.end.split('-').map(Number);
   return `${fmt(r.date)} (${r.weekday})<br>~ ${fmt(r.end)} (${_WD[new Date(y, m-1, d).getDay()]})`;
 }
-// '할 일' 카드: 확인할 것(자동) / 사이트 이슈 / 체크리스트 탭. 사용자가 탭을 고르기 전에는 건수가 있는 첫 탭을 보여 준다.
-let _dashTask = 'todo', _dashTaskPicked = false;
+// '사이트 할 일' 카드: 사이트 이슈 / 사이트 체크리스트 탭. 사용자가 탭을 고르기 전에는 건수가 있는 첫 탭을 보여 준다.
+let _dashTask = 'issue', _dashTaskPicked = false;
 function switchDashTask(tab, picked){
   _dashTask = tab; if(picked) _dashTaskPicked = true;
   document.querySelectorAll('[data-dtask]').forEach(b => b.classList.toggle('active', b.dataset.dtask === tab));
   document.querySelectorAll('[data-dtask-pane]').forEach(p => p.style.display = p.dataset.dtaskPane === tab ? '' : 'none');
-  $('dash-task-add').style.display = tab === 'todo' ? 'none' : '';
   $('dash-task-add').title = tab === 'issue' ? '사이트 이슈 추가' : '체크리스트 항목 추가';
 }
 function dashTaskAdd(){ _dashTask === 'issue' ? $('btn-add-issue').click() : openAddCLItem(); }
 function dashTaskShow(tab){ switchDashTask(tab, true); $('dash-task-card').scrollIntoView({behavior:'smooth', block:'center'}); }
 function _dashTaskCounts(){   // 탭 옆 건수, 기본 탭 고르기
-  const n = {todo: (_dashData?.todo || []).length, issue: (_allIssues || []).length, cl: (_allCLItems || []).filter(i => !i.done).length};
+  const n = {issue: (_allIssues || []).length, cl: (_allCLItems || []).filter(i => !i.done).length};
   const tag = (id, v) => { $(id).textContent = v || ''; };   // 체크리스트 '할 일 n' 탭과 같은 모양
-  tag('dash-todo-cnt', n.todo); tag('dash-issue-cnt', n.issue); tag('dash-cl-cnt', n.cl);
-  if(!_dashTaskPicked) switchDashTask(['todo', 'issue', 'cl'].find(k => n[k]) || 'todo');
+  tag('dash-issue-cnt', n.issue); tag('dash-cl-cnt', n.cl);
+  if(!_dashTaskPicked) switchDashTask(['issue', 'cl'].find(k => n[k]) || 'issue');
   else switchDashTask(_dashTask);
 }
-// '확인할 것' (routers/dashboard.py _todo): 줄 클릭 = 그 화면으로 (사이트·프로젝트는 그 조건으로 거른 채)
+// '확인할 것' 카드의 첫 탭 (routers/dashboard.py _todo): 줄 클릭 = 그 화면으로 (사이트·프로젝트는 그 조건으로 거른 채)
 function renderDashTodo(){
   const list = _dashData?.todo || [];
-  _dashTaskCounts();
+  $('dash-todo-cnt').textContent = list.length || '';
+  _dashSupPick();
   $('dash-todo').innerHTML = list.length ? '' : '<div class="empty">확인할 것이 없습니다</div>';
   if(list.length) $('dash-todo').innerHTML = list.map((t, i) => `
     <div class="wk-row clickable" onclick="dashTodoGo(${i})" title="눌러서 해당 화면으로 이동">
@@ -109,6 +109,7 @@ function dashTodoGo(i){
   if(t.go === 'projects'){ _projTab = t.arg; _projYearAll = true; }
   if(t.go === 'weekly-report') _wrStart = t.arg;
   if(t.go === 'team-report') _trStart = t.arg;
+  if(t.go === 'vulns') _vulPreset = t.arg;   // unchecked = 내 장비·미확인·30일, action = 조치 필요
   document.querySelector(`.nav-item[data-page="${t.go}"]`)?.click();   // 메뉴 클릭과 같게(주소 #화면 남김)
 }
 function renderDashWeek(){
@@ -312,20 +313,21 @@ function showIssuePopup(i){
   openModal('modal-issue-popup');
 }
 
-// ── 장비 지원 만료 카드: 지원 계약 / OS 지원 종료 탭 (고르기 전에는 건수 있는 첫 탭) ──
-let _dashSup = 'warr', _dashSupPicked = false;
+// ── 확인할 것 카드: 확인할 것 / 지원 계약 / OS 지원 종료 탭 (고르기 전에는 건수 있는 첫 탭) ──
+let _dashSup = 'todo', _dashSupPicked = false;
 function switchDashSup(tab, picked){
   _dashSup = tab; if(picked) _dashSupPicked = true;
   document.querySelectorAll('[data-dsup]').forEach(b => b.classList.toggle('active', b.dataset.dsup === tab));
   document.querySelectorAll('[data-dsup-pane]').forEach(p => p.style.display = p.dataset.dsupPane === tab ? '' : 'none');
-  $('dash-sup-sum').innerHTML = (tab === 'warr' ? _dashSupSum.warr : _dashSupSum.eos) || '';
+  $('dash-sup-sum').innerHTML = _dashSupSum[tab] || '';
   $('dash-sup-sum').title = $('dash-sup-sum').textContent;
 }
-const _dashSupSum = {warr: '', eos: ''};   // 탭 오른쪽 구분별 건수(탭 숫자와 다른 내용만)
+const _dashSupSum = {todo: '', warr: '', eos: ''};   // 탭 오른쪽 구분별 건수(탭 숫자와 다른 내용만)
 function _dashSupPick(){
   const nw = (_dashData?.expiring_warranties || []).filter(w => w.warranty_days > 0).length;
   const ne = (_dashData?.eos_devices || []).length;
-  if(!_dashSupPicked) switchDashSup(nw || !ne ? 'warr' : 'eos'); else switchDashSup(_dashSup);
+  const nt = (_dashData?.todo || []).length;
+  if(!_dashSupPicked) switchDashSup(nt ? 'todo' : nw ? 'warr' : ne ? 'eos' : 'todo'); else switchDashSup(_dashSup);
 }
 // ── 대시보드: 프로젝트 현황 (완료 전 프로젝트의 진행률, 없으면 최근 완료 건) ──
 function renderDashProjects(){

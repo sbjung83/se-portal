@@ -439,6 +439,43 @@ class LicWatch(Base):
     acked_by   = Column(String, default="")
     error      = Column(String, default="")        # 마지막 시도 실패 사유
 
+class VulnAdvisory(Base):
+    """보안 권고 1건 (지식 창고 > 보안 권고, routers/vulns.py) — 하루 한 번 출처에서 가져온다. 엔지니어 공용.
+    id = '출처:원래 번호'. products = 관심 제품 키 쉼표(vulns.PRODUCTS), 비면 관심 제품과 관계없는 글."""
+    __tablename__ = "vuln_advisories"
+    id         = Column(String, primary_key=True)
+    source     = Column(String, index=True)          # vmware / kisa / kev
+    ext_id     = Column(String, default="")          # VMSA-2026-0011 · 보호나라 글 번호 · CVE
+    title      = Column(String, default="")
+    url        = Column(String, default="")
+    published  = Column(String, default="", index=True)   # YYYY-MM-DD
+    updated    = Column(String, default="")          # 출처가 알려 준 마지막 수정 (VMware)
+    severity   = Column(String, default="")          # critical / high / medium / low / "" (모름)
+    exploited  = Column(Boolean, default=False)      # CISA KEV 에 든 CVE 가 있음 = 실제 공격에 쓰이는 중
+    cves       = Column(Text, default="")            # 쉼표
+    products   = Column(String, default="")          # 관심 제품 키 쉼표
+    summary    = Column(Text, default="")            # 조치 안내 등 짧은 설명 (KEV requiredAction 등)
+    first_seen = Column(String, default="")          # 포털이 처음 가져온 때
+    revised_at = Column(String, default="")          # 처음 가져온 뒤 출처에서 내용이 바뀐 때
+
+class VulnCheck(Base):
+    """엔지니어별 보안 권고 확인 상태: 해당 없음 / 조치 필요 / 조치 완료 (줄이 없으면 미확인)."""
+    __tablename__ = "vuln_checks"
+    engineer_id = Column(String, ForeignKey("engineers.id"), primary_key=True)
+    advisory_id = Column(String, primary_key=True)
+    status      = Column(String, default="")
+    memo        = Column(Text, default="")
+    checked_at  = Column(String, default="")         # "YYYY-MM-DD HH:MM:SS"
+
+class VulnSource(Base):
+    """보안 권고 출처별 마지막 가져오기 결과."""
+    __tablename__ = "vuln_sources"
+    key      = Column(String, primary_key=True)
+    tried_at = Column(String, default="")
+    ok_at    = Column(String, default="")
+    error    = Column(String, default="")
+    count    = Column(Integer, default=0)            # 마지막으로 받은 건수
+
 class NotifySetting(Base):
     """아침 알림 (엔지니어당 1건): 메신저 웹훅으로 그날 확인할 것을 보낸다 (routers/notify.py)."""
     __tablename__ = "notify_settings"

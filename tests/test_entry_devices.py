@@ -216,7 +216,7 @@ def test_migration_0004_builds_entries():
     with eng.connect() as c:
         links = c.execute(text("SELECT entry_id, device_id, pos FROM entry_devices ORDER BY entry_id, pos")).fetchall()
         assert [tuple(r) for r in links] == [("i2", "d2", 0), ("wp-1", "d2", 0), ("x1", "d3", 0), ("x1", "d1", 1)]
-        assert c.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0004"
+        assert c.execute(text("SELECT version_num FROM alembic_version")).scalar() >= "0004"   # head 까지(뒤 번호가 생겨도)
         assert c.execute(text("SELECT count(*) FROM zz_schedules_0004")).scalar() == 1    # 옛 표는 보관
     assert not inspect(eng).has_table("schedules")
 

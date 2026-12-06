@@ -343,6 +343,7 @@ document.querySelectorAll('.nav-item').forEach(el=>{
     if(page==='lab')            renderLab();
     if(page==='eos')            renderEos();
     if(page==='license')        renderLicenses();
+    if(page==='vulns')          renderVulns();
     if(page==='docs')           renderDocs();
   });
 });

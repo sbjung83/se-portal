@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, date
 from routers.technotes import support_only
 from routers.sites import check_missing, contract_days, CONTRACT_WARN
 from routers.projects import _docs
-from routers import gcal, licenses
+from routers import gcal, licenses, vulns
 import eos_match
 import support
 
@@ -174,6 +174,10 @@ def _todo(db, eng_id, sites, today):
     # 6) 라이선스 정책 근거 문서 변경 감지 (누구나 확인 가능)
     lic = licenses.pending_changes(db)
     add("license", "라이선스 근거 문서 변경", len(lic), ", ".join(sorted({n for n, _ in lic})[:2]), "license")
+    # 7) 보안 권고: 내 장비에 해당하는 최근 30일 권고 중 확인 안 한 것 / '조치 필요'로 둔 것
+    vc = vulns.todo_counts(db, eng_id, today)
+    add("vuln_new", "내 장비에 해당하는 보안 권고 확인", len(vc["unchecked"]), ", ".join(vc["unchecked"][:2]) + (" 외" if len(vc["unchecked"]) > 2 else ""), "vulns", "unchecked")
+    add("vuln_action", "보안 권고 조치 필요", vc["action"], "", "vulns", "action")
     return out
 
 
