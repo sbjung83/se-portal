@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
 <title>SE Portal</title>
-<link rel="stylesheet" href="/static/css/style.css?v=123">
+<link rel="stylesheet" href="/static/css/style.css?v=126">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/9.1.2/marked.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/highlight.min.js"></script>
@@ -172,97 +172,95 @@
   <div class="main">
     <!-- DASHBOARD -->
     <div class="page active" id="page-dashboard">
-      <div class="dash-head" id="dash-title"></div>
-      <div class="grid4" id="dash-metrics"></div>
+      <!-- 머리 한 줄: 왼쪽 제목·이름·날짜, 오른쪽 요약 칸 4개 -->
+      <div class="dash-head">
+        <div id="dash-title"></div>
+        <div id="dash-metrics"></div>
+      </div>
+      <!-- 2×2 격자, 화면 높이에 맞춤(넘치면 카드 안에서 스크롤): 이번 주 일정 | 프로젝트 현황 / 할 일 | 장비 지원 만료 -->
       <div class="dash-body">
-        <!-- 왼쪽 6 : 이번 주 일정, 할 일(확인할 것·사이트 이슈·체크리스트) -->
-        <div class="dash-left">
-          <div class="card dash-card dc-week">
-            <div class="dash-card-title">
-              <span><span id="dash-week-title">이번 주 일정</span> <span id="dash-week-cnt" class="dcl-summary"></span></span>
-              <span style="display:flex;align-items:center;gap:8px">
-                <span id="dash-week-range" class="dash-range"></span>
-                <span class="svh-tabs">
-                  <button class="svh-tab active" data-wk="this" onclick="switchDashWeek('this')">이번 주</button>
-                  <button class="svh-tab" data-wk="next" onclick="switchDashWeek('next')">다음 주</button>
-                </span>
+        <div class="card dash-card dc-week">
+          <div class="dash-card-title">
+            <span><span id="dash-week-title">이번 주 일정</span> <span id="dash-week-cnt" class="dcl-summary"></span></span>
+            <span style="display:flex;align-items:center;gap:8px">
+              <span id="dash-week-range" class="dash-range"></span>
+              <span class="svh-tabs">
+                <button class="svh-tab active" data-wk="this" onclick="switchDashWeek('this')">이번 주</button>
+                <button class="svh-tab" data-wk="next" onclick="switchDashWeek('next')">다음 주</button>
               </span>
-            </div>
-            <div class="dash-card-body">
-              <div id="dash-week" class="dash-scroll" style="max-height:520px"></div>
-            </div>
+            </span>
           </div>
-          <!-- 할 일: 확인할 것(자동, routers/dashboard.py _todo) / 사이트 이슈 / 사이트 체크리스트 를 탭 하나로 -->
-          <div class="card dash-card dc-cl" id="dash-task-card">
-            <div class="dash-card-title">
-              <span>할 일 <span id="dash-task-cnt" class="dcl-summary"></span></span>
-              <button class="btn btn-sm" id="dash-task-add" onclick="dashTaskAdd()">+ 추가</button><button id="btn-add-issue" style="display:none"></button>
+          <div class="dash-card-body">
+            <div id="dash-week" class="dash-scroll"></div>
+          </div>
+        </div>
+
+        <div class="card dash-card dc-proj">
+          <div class="dash-card-title">
+            <span>프로젝트 현황 <span id="dash-proj-cnt" class="dcl-summary"></span></span>
+            <button class="btn btn-sm" onclick="document.querySelector('.nav-item[data-page=projects]').click()">전체 보기</button>
+          </div>
+          <div class="dash-card-body">
+            <div id="dash-projects" class="dash-list dash-scroll"></div>
+          </div>
+        </div>
+
+        <!-- 할 일: 확인할 것(자동, routers/dashboard.py _todo) / 사이트 이슈 / 사이트 체크리스트 를 탭 하나로 -->
+        <div class="card dash-card dc-cl" id="dash-task-card">
+          <div class="dash-card-title">
+            <span>할 일</span>
+            <button class="btn btn-sm" id="dash-task-add" onclick="dashTaskAdd()">+ 추가</button><button id="btn-add-issue" style="display:none"></button>
+          </div>
+          <div class="dash-card-body">
+            <div class="dcl-bar">
+              <div class="svh-tabs">
+                <button class="svh-tab active" data-dtask="todo" onclick="switchDashTask('todo', true)">확인할 것 <span id="dash-todo-cnt"></span></button>
+                <button class="svh-tab" data-dtask="issue" onclick="switchDashTask('issue', true)">사이트 이슈 <span id="dash-issue-cnt"></span></button>
+                <button class="svh-tab" data-dtask="cl" onclick="switchDashTask('cl', true)">체크리스트 <span id="dash-cl-cnt"></span></button>
+              </div>
             </div>
-            <div class="dash-card-body">
+            <div class="dtask-pane" data-dtask-pane="todo">
+              <div id="dash-todo" class="dash-list dash-scroll"></div>
+            </div>
+            <div class="dtask-pane" data-dtask-pane="issue" style="display:none">
+              <div id="dash-issues" class="dash-list dash-scroll"></div>
+            </div>
+            <div class="dtask-pane" data-dtask-pane="cl" style="display:none">
               <div class="dcl-bar">
-                <div class="svh-tabs">
-                  <button class="svh-tab active" data-dtask="todo" onclick="switchDashTask('todo', true)">확인할 것 <span id="dash-todo-cnt"></span></button>
-                  <button class="svh-tab" data-dtask="issue" onclick="switchDashTask('issue', true)">사이트 이슈 <span id="dash-issue-cnt"></span></button>
-                  <button class="svh-tab" data-dtask="cl" onclick="switchDashTask('cl', true)">체크리스트 <span id="dash-cl-cnt"></span></button>
-                </div>
-              </div>
-              <div class="dtask-pane" data-dtask-pane="todo">
-                <div id="dash-todo" class="wk-group dash-scroll" style="max-height:420px"></div>
-              </div>
-              <div class="dtask-pane" data-dtask-pane="issue" style="display:none">
-                <div id="dash-issues" class="dash-scroll" style="max-height:420px"></div>
-              </div>
-              <div class="dtask-pane" data-dtask-pane="cl" style="display:none">
-                <div class="dcl-bar">
-                  <span style="display:flex;align-items:center;gap:6px">
-                    <span class="svh-tabs">
-                      <button class="svh-tab active" data-dcl="todo" onclick="switchDashCL('todo')">할 일 <span id="dcl-todo-cnt"></span></button>
-                      <button class="svh-tab" data-dcl="done" onclick="switchDashCL('done')">완료 <span id="dcl-done-cnt"></span></button>
-                    </span>
-                    <span id="dash-cl-summary" class="dcl-summary"></span>
+                <span style="display:flex;align-items:center;gap:6px">
+                  <span class="svh-tabs">
+                    <button class="svh-tab active" data-dcl="todo" onclick="switchDashCL('todo')">할 일 <span id="dcl-todo-cnt"></span></button>
+                    <button class="svh-tab" data-dcl="done" onclick="switchDashCL('done')">완료 <span id="dcl-done-cnt"></span></button>
                   </span>
-                  <select id="dcl-site" class="filter-select" onchange="drawDashCL()"><option value="">전체 사이트</option></select>
-                </div>
-                <div id="dash-cl" class="dash-scroll dcl-list"></div>
+                  <span id="dash-cl-summary" class="dcl-summary"></span>
+                </span>
+                <select id="dcl-site" class="filter-select" onchange="drawDashCL()"><option value="">전체 사이트</option></select>
               </div>
+              <div id="dash-cl" class="dash-scroll dcl-list"></div>
             </div>
           </div>
         </div>
-        <!-- 오른쪽 4 : 프로젝트 현황, 지원 만료, OS 지원 종료 -->
-        <div class="dash-right">
 
-
-          <div class="card dash-card dc-proj">
-            <div class="dash-card-title">
-              <span>프로젝트 현황 <span id="dash-proj-cnt" class="dcl-summary"></span></span>
-              <button class="btn btn-sm" onclick="document.querySelector('.nav-item[data-page=projects]').click()">전체 보기</button>
+        <!-- 장비 지원 만료: 지원 계약(워런티·백계약·자체 유지보수) / OS 지원 종료(장비 OS 칸 ↔ OS별 EOS 현황) 를 탭 하나로 -->
+        <div class="card dash-card dc-warr" id="dash-sup-card">
+          <div class="dash-card-title">
+            <span>장비 지원 만료</span>
+          </div>
+          <div class="dash-card-body">
+            <div class="dcl-bar">
+              <div class="svh-tabs">
+                <button class="svh-tab active" data-dsup="warr" onclick="switchDashSup('warr', true)">지원 계약 <span id="dash-warranty-cnt"></span></button>
+                <button class="svh-tab" data-dsup="eos" onclick="switchDashSup('eos', true)">OS 지원 종료 <span id="dash-eos-cnt"></span></button>
+              </div>
+              <span id="dash-sup-sum" class="dcl-summary"></span>
             </div>
-            <div class="dash-card-body">
-              <div id="dash-projects" class="dash-scroll" style="max-height:340px"></div>
+            <div class="dsup-pane" data-dsup-pane="warr">
+              <div id="dash-warranty" class="dash-list dash-scroll"></div>
+            </div>
+            <div class="dsup-pane" data-dsup-pane="eos" style="display:none">
+              <div id="dash-eos" class="dash-list dash-scroll"></div>
             </div>
           </div>
-
-          <!-- 워런티 만료: 한 줄로 접어 두고 누르면 목록이 펼쳐진다 -->
-          <details class="card dash-card dc-warr dash-warr">
-            <summary class="dash-card-title">
-              <span>지원 만료 <span id="dash-warranty-cnt" class="dcl-summary"></span></span>
-              <span class="dash-warr-hint"></span>
-            </summary>
-            <div class="dash-card-body">
-              <div id="dash-warranty" class="dash-scroll" style="max-height:300px"></div>
-            </div>
-          </details>
-
-          <!-- OS 지원 종료·임박 장비 (장비 OS 칸 ↔ OS별 EOS 현황) -->
-          <details class="card dash-card dc-issue dash-warr" id="dash-eos-card">
-            <summary class="dash-card-title">
-              <span>OS 지원 종료 <span id="dash-eos-cnt" class="dcl-summary"></span></span>
-              <span class="dash-warr-hint"></span>
-            </summary>
-            <div class="dash-card-body">
-              <div id="dash-eos" class="dash-scroll" style="max-height:440px"></div>
-            </div>
-          </details>
         </div>
       </div>
     </div>
@@ -1768,30 +1766,30 @@
 <div class="toast" id="toast"></div>
 
 <!-- 화면 스크립트: static/js/app/ 를 번호 순서대로 (일반 script — 전역 함수 공유, 99-boot 가 마지막). 바꾸면 v 를 함께 올린다 -->
-<script src="/static/js/app/01-core.js?v=185"></script>
-<script src="/static/js/app/02-dashboard.js?v=185"></script>
-<script src="/static/js/app/03-checklist.js?v=185"></script>
-<script src="/static/js/app/04-sites.js?v=185"></script>
-<script src="/static/js/app/05-svc-common.js?v=185"></script>
-<script src="/static/js/app/06-entry.js?v=185"></script>
-<script src="/static/js/app/07-incidents.js?v=185"></script>
-<script src="/static/js/app/08-svc-history.js?v=185"></script>
-<script src="/static/js/app/09-weekly.js?v=185"></script>
-<script src="/static/js/app/10-schedules.js?v=185"></script>
-<script src="/static/js/app/11-projects.js?v=185"></script>
-<script src="/static/js/app/12-technotes.js?v=185"></script>
-<script src="/static/js/app/13-gcal.js?v=185"></script>
-<script src="/static/js/app/14-admin.js?v=185"></script>
-<script src="/static/js/app/15-lab.js?v=185"></script>
-<script src="/static/js/app/16-docs.js?v=185"></script>
-<script src="/static/js/app/17-eos.js?v=185"></script>
-<script src="/static/js/app/18-licenses.js?v=185"></script>
-<script src="/static/js/app/19-project-detail.js?v=185"></script>
-<script src="/static/js/app/20-san.js?v=185"></script>
-<script src="/static/js/app/21-team-report.js?v=185"></script>
-<script src="/static/js/app/22-racks.js?v=185"></script>
-<script src="/static/js/app/23-contracts.js?v=185"></script>
-<script src="/static/js/app/24-rack-print.js?v=185"></script>
-<script src="/static/js/app/99-boot.js?v=185"></script>
+<script src="/static/js/app/01-core.js?v=188"></script>
+<script src="/static/js/app/02-dashboard.js?v=188"></script>
+<script src="/static/js/app/03-checklist.js?v=188"></script>
+<script src="/static/js/app/04-sites.js?v=188"></script>
+<script src="/static/js/app/05-svc-common.js?v=188"></script>
+<script src="/static/js/app/06-entry.js?v=188"></script>
+<script src="/static/js/app/07-incidents.js?v=188"></script>
+<script src="/static/js/app/08-svc-history.js?v=188"></script>
+<script src="/static/js/app/09-weekly.js?v=188"></script>
+<script src="/static/js/app/10-schedules.js?v=188"></script>
+<script src="/static/js/app/11-projects.js?v=188"></script>
+<script src="/static/js/app/12-technotes.js?v=188"></script>
+<script src="/static/js/app/13-gcal.js?v=188"></script>
+<script src="/static/js/app/14-admin.js?v=188"></script>
+<script src="/static/js/app/15-lab.js?v=188"></script>
+<script src="/static/js/app/16-docs.js?v=188"></script>
+<script src="/static/js/app/17-eos.js?v=188"></script>
+<script src="/static/js/app/18-licenses.js?v=188"></script>
+<script src="/static/js/app/19-project-detail.js?v=188"></script>
+<script src="/static/js/app/20-san.js?v=188"></script>
+<script src="/static/js/app/21-team-report.js?v=188"></script>
+<script src="/static/js/app/22-racks.js?v=188"></script>
+<script src="/static/js/app/23-contracts.js?v=188"></script>
+<script src="/static/js/app/24-rack-print.js?v=188"></script>
+<script src="/static/js/app/99-boot.js?v=188"></script>
 </body>
 </html>

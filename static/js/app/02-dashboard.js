@@ -84,11 +84,10 @@ function switchDashTask(tab, picked){
 }
 function dashTaskAdd(){ _dashTask === 'issue' ? $('btn-add-issue').click() : openAddCLItem(); }
 function dashTaskShow(tab){ switchDashTask(tab, true); $('dash-task-card').scrollIntoView({behavior:'smooth', block:'center'}); }
-function _dashTaskCounts(){   // 탭 옆 건수 + 제목 옆 합계, 기본 탭 고르기
+function _dashTaskCounts(){   // 탭 옆 건수, 기본 탭 고르기
   const n = {todo: (_dashData?.todo || []).length, issue: (_allIssues || []).length, cl: (_allCLItems || []).filter(i => !i.done).length};
   const tag = (id, v) => { $(id).textContent = v || ''; };   // 체크리스트 '할 일 n' 탭과 같은 모양
   tag('dash-todo-cnt', n.todo); tag('dash-issue-cnt', n.issue); tag('dash-cl-cnt', n.cl);
-  $('dash-task-cnt').textContent = [n.todo && `확인 ${n.todo}가지`, n.issue && `이슈 ${n.issue}건`, n.cl && `체크 ${n.cl}건`].filter(Boolean).join(' · ');
   if(!_dashTaskPicked) switchDashTask(['todo', 'issue', 'cl'].find(k => n[k]) || 'todo');
   else switchDashTask(_dashTask);
 }
@@ -313,14 +312,28 @@ function showIssuePopup(i){
   openModal('modal-issue-popup');
 }
 
-// ── 워런티 ────────────────────────────────
+// ── 장비 지원 만료 카드: 지원 계약 / OS 지원 종료 탭 (고르기 전에는 건수 있는 첫 탭) ──
+let _dashSup = 'warr', _dashSupPicked = false;
+function switchDashSup(tab, picked){
+  _dashSup = tab; if(picked) _dashSupPicked = true;
+  document.querySelectorAll('[data-dsup]').forEach(b => b.classList.toggle('active', b.dataset.dsup === tab));
+  document.querySelectorAll('[data-dsup-pane]').forEach(p => p.style.display = p.dataset.dsupPane === tab ? '' : 'none');
+  $('dash-sup-sum').innerHTML = (tab === 'warr' ? _dashSupSum.warr : _dashSupSum.eos) || '';
+  $('dash-sup-sum').title = $('dash-sup-sum').textContent;
+}
+const _dashSupSum = {warr: '', eos: ''};   // 탭 오른쪽 구분별 건수(탭 숫자와 다른 내용만)
+function _dashSupPick(){
+  const nw = (_dashData?.expiring_warranties || []).filter(w => w.warranty_days > 0).length;
+  const ne = (_dashData?.eos_devices || []).length;
+  if(!_dashSupPicked) switchDashSup(nw || !ne ? 'warr' : 'eos'); else switchDashSup(_dashSup);
+}
 // ── 대시보드: 프로젝트 현황 (완료 전 프로젝트의 진행률, 없으면 최근 완료 건) ──
 function renderDashProjects(){
   const pj = _dashData?.projects || { active: [], recent_done: [] };
   const today = _ymd(new Date());
   const cnt = st => pj.active.filter(p => p.status === st).length;
   $('dash-proj-cnt').innerHTML = pj.active.length
-    ? [['진행 중', '#2563eb'], ['진행 대기', '#64748b'], ['보류', '#d97706']].filter(([st]) => cnt(st))
+    ? [['진행 중', 'var(--accent)'], ['진행 대기', 'var(--slate-500)'], ['보류', 'var(--amber-600)']].filter(([st]) => cnt(st))
         .map(([st, c]) => `<span style="color:${c}">${st} ${cnt(st)}</span>`).join('<span class="sep">·</span>') : '';
   const stCls = {'진행 대기':'b-gray', '진행 중':'b-blue', '보류':'b-amber', '완료':'b-green'};
   const row = (p, dim) => {
@@ -336,7 +349,7 @@ function renderDashProjects(){
     </div>`;
   };
   $('dash-projects').innerHTML = pj.active.length ? pj.active.map(p => row(p, false)).join('')
-    : `<div class="empty" style="padding:10px 4px 12px">진행 중인 프로젝트가 없습니다</div>`
+    : `<div class="empty">진행 중인 프로젝트가 없습니다</div>`
       + (pj.recent_done.length ? `<div class="dp-sub">최근 완료</div>${pj.recent_done.map(p => row(p, true)).join('')}` : '');
 }
 
@@ -356,9 +369,9 @@ function _eosName(m){
 function renderDashEos(){
   const all = _dashData?.eos_devices || [];
   const n = k => all.filter(x => x.state === k).length;
-  $('dash-eos-card').style.display = all.length ? '' : 'none';
-  $('dash-eos-cnt').innerHTML = all.length
-    ? [`<span style="color:var(--slate-600)">${new Set(all.map(x=>x.site_id)).size}곳</span>`, n('end') + n('ext') ? `<span style="color:var(--red-600)">종료 ${n('end') + n('ext')}</span>` : '', n('soon') ? `<span style="color:var(--amber-600)">1년 이내 ${n('soon')}</span>` : '']
+  $('dash-eos-cnt').textContent = all.length || '';
+  _dashSupSum.eos = all.length
+    ? [`${new Set(all.map(x=>x.site_id)).size}곳`, n('end') + n('ext') ? `<span class="hot">종료 ${n('end') + n('ext')}</span>` : '', n('soon') ? `<span class="warn">1년 이내 ${n('soon')}</span>` : '']
         .filter(Boolean).join('<span class="sep">·</span>') : '';
   // 사이트별로 묶고, 사이트 안에서는 같은 OS·버전끼리 한 줄(장비 이름을 이어서)
   const rank = st => st === 'end' ? 0 : st === 'ext' ? 1 : 2;
@@ -370,6 +383,8 @@ function renderDashEos(){
     g.n++; if(x.state !== 'soon') g.ended++; g.worst = Math.min(g.worst, rank(x.state));
   });
   const list = Object.values(sites).sort((a,b) => a.worst - b.worst || b.n - a.n || a.name.localeCompare(b.name));
+  _dashSupPick();
+  if(!list.length){ $('dash-eos').innerHTML = '<div class="empty">지원이 끝났거나 1년 안에 끝나는 OS 가 없습니다</div>'; return; }
   $('dash-eos').innerHTML = list.map(g => {
     const rows = Object.values(g.rows).sort((a,b) => rank(a.m.state) - rank(b.m.state) || (a.m.eol||'').localeCompare(b.m.eol||''));
     const tip = rows.map(r => `${_eosName(r.m)} (${_eosTip(r.m)}): ${r.devs.join(', ')}`).join('\n');
@@ -384,19 +399,20 @@ function renderDashWarranty(){
   const all = _dashData?.expiring_warranties || [];
   const soon = all.filter(w => w.warranty_days > 0).sort((a,b) => a.warranty_days - b.warranty_days);
   const expired = all.filter(w => w.warranty_days <= 0).sort((a,b) => b.warranty_days - a.warranty_days);
-  $('dash-warranty-cnt').innerHTML = all.length
-    ? `<span style="color:#d97706">90일 이내 ${soon.length}</span><span class="sep">·</span><span style="color:#dc2626">만료 ${expired.length}</span>` : '';
+  $('dash-warranty-cnt').textContent = soon.length || '';
+  _dashSupSum.warr = expired.length ? `<span class="hot">이미 만료 ${expired.length}</span>` : '';
+  _dashSupPick();
   const row = w => {
     const dd = w.warranty_days;
     const bc = dd <= 30 ? 'b-red' : 'b-amber';
-    return `<div class="w-alert ${dd<=0?'expired':''}" style="cursor:pointer" title="사이트 장비 보기" onclick="openSiteDetail('${w.site_id}','devices')">
-      <div style="flex:1;min-width:0"><div style="font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(w.name)}</div>
-      <div style="font-size:11px;opacity:.8">${esc(w.site_name)} · ${esc(w.kind || '워런티')} ${esc(w.warranty)}</div></div>
+    return `<div class="w-alert ${dd<=0?'expired':''}" title="사이트 장비 보기" onclick="openSiteDetail('${w.site_id}','devices')">
+      <div class="w-main"><div class="w-name">${esc(w.name)}</div>
+      <div class="w-meta">${esc(w.site_name)} · ${esc(w.kind || '워런티')} ${esc(w.warranty)}</div></div>
       <span class="badge ${dd<=0?'b-red':bc}">${dd<=0 ? `만료 ${-dd}일` : 'D-'+dd}</span></div>`;
   };
   const el = $('dash-warranty');
-  if(!all.length){ el.innerHTML = '<div class="empty" style="padding:14px">지원 만료 임박 장비 없음</div>'; return; }
-  el.innerHTML = (soon.length ? soon.map(row).join('') : '<div class="empty" style="padding:8px">90일 이내 만료 예정 장비 없음</div>')
+  if(!all.length){ el.innerHTML = '<div class="empty">90일 안에 지원이 끝나는 장비가 없습니다</div>'; return; }
+  el.innerHTML = (soon.length ? soon.map(row).join('') : '<div class="w-none">90일 안에 지원이 끝나는 장비가 없습니다</div>')
     + (expired.length ? `<details class="dash-fold"><summary>이미 만료된 장비 ${expired.length}대</summary>${expired.map(row).join('')}</details>` : '');
 }
 
@@ -411,21 +427,23 @@ function renderDashMetrics(){
   const byCat = c => todo.filter(i => i.category === c).length;
   const issues = _allIssues || [];
   const hot = issues.filter(i => i.severity === '긴급' || i.severity === '높음').length;
-  // 한 줄 높이의 낮은 카드: 왼쪽에 이름·보조 설명, 오른쪽에 숫자
+  // 머리 줄 오른쪽 요약 칸: 위 = 이름, 아래 = 숫자 + 보조 설명. 색(위 테두리·숫자)은 챙길 것이 있을 때만, 없으면 회색
   const pct = ss.total ? Math.round(ss.done / ss.total * 100) : 0;
+  const clCls = todo.length ? 'm-amber' : 'm-gray';
+  const issCls = hot ? 'm-red' : issues.length ? 'm-amber' : 'm-gray';
   $('dash-metrics').innerHTML = `
-    <div class="metric m-blue" style="cursor:pointer" title="점검 일정 메뉴로 이동" onclick="document.querySelector('.nav-item[data-page=\\'schedule-mgmt\\']').click()">
-      <div class="dm-text"><div class="metric-label">이번 달 점검</div>
-        <div class="dm-sub"><span class="prog-wrap"><span class="prog-bar" style="width:${pct}%"></span></span>${pct}%</div></div>
-      <div class="metric-value">${ss.done}<small>/${ss.total}</small></div></div>
-    <div class="metric m-amber" style="cursor:pointer" title="체크리스트 할 일 보기" onclick="switchDashCL('todo');dashTaskShow('cl')">
-      <div class="dm-text"><div class="metric-label">체크리스트 남은 항목</div>
-        <div class="dm-sub">월간 ${byCat('월간')} · 분기 ${byCat('분기')} · 일반 ${byCat('일반')}</div></div>
-      <div class="metric-value" style="${todo.length?'color:#d97706':''}">${todo.length}<small>건</small></div></div>
-    <div class="metric m-red" style="cursor:pointer" title="사이트 이슈 보기" onclick="dashTaskShow('issue')">
-      <div class="dm-text"><div class="metric-label">미해결 이슈</div>
-        <div class="dm-sub">긴급·높음 ${hot}건</div></div>
-      <div class="metric-value" style="${hot?'color:#dc2626':''}">${issues.length}<small>건</small></div></div>
+    <div class="metric m-blue" title="점검 화면으로 이동" onclick="document.querySelector('.nav-item[data-page=\\'schedule-mgmt\\']').click()">
+      <div class="metric-label">이번 달 점검</div>
+      <div class="dm-row"><div class="metric-value">${ss.done}<small>/${ss.total}</small></div>
+        <div class="dm-sub"><span class="prog-wrap"><span class="prog-bar" style="width:${pct}%"></span></span>${pct}%</div></div></div>
+    <div class="metric ${clCls}" title="체크리스트 할 일 보기 — 월간 ${byCat('월간')} · 분기 ${byCat('분기')} · 일반 ${byCat('일반')}" onclick="switchDashCL('todo');dashTaskShow('cl')">
+      <div class="metric-label">체크리스트</div>
+      <div class="dm-row"><div class="metric-value">${todo.length}<small>건</small></div>
+        <div class="dm-sub">월간 ${byCat('월간')} · 분기 ${byCat('분기')}</div></div></div>
+    <div class="metric ${issCls}" title="사이트 이슈 보기" onclick="dashTaskShow('issue')">
+      <div class="metric-label">미해결 이슈</div>
+      <div class="dm-row"><div class="metric-value">${issues.length}<small>건</small></div>
+        <div class="dm-sub">긴급·높음 ${hot}</div></div></div>
     ${_svcMetric(d)}`;
 }
 
@@ -469,7 +487,7 @@ function drawDashCL(){
   const items = _allCLItems.filter(i => !site || i.site_id === site);
   const todo = items.filter(i => !i.done), done = items.filter(i => i.done);
   $('dcl-todo-cnt').textContent = todo.length;
-  if($('dash-task-cnt')) _dashTaskCounts();
+  if(_dashData) _dashTaskCounts();
   $('dcl-done-cnt').textContent = done.length;
 
   // 제목 옆 주기별 진행률 (예: 11월 0/3 · 4분기 2/2)

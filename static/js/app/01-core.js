@@ -268,18 +268,15 @@ async function saveChangePw(){
   closeModal('modal-change-pw');
   toast('비밀번호를 변경했습니다');
 }
-// 대시보드 머리말: 제목 + "이름 님 · 오늘 날짜", 오른쪽에 사이트·장비 수
+// 대시보드 머리말: 제목 + "이름 님 · 오늘 날짜 · 사이트 n곳 · 장비 n대"
 function _dashHead(d){
   const now = new Date();
   const today = `${now.getFullYear()}년 ${now.getMonth()+1}월 ${now.getDate()}일 (${'일월화수목금토'[now.getDay()]})`;
+  const dot = '<span class="dash-h-dot"></span>';
   $('dash-title').innerHTML = `
     <div class="dash-h-main">
       <div class="dash-h-title">대시보드</div>
-      <div class="dash-h-sub"><b>${esc(ENG_NAME)}</b> 님<span class="dash-h-dot"></span>${today}</div>
-    </div>
-    <div class="dash-h-stats">
-      <span class="dash-stat"><em>사이트</em><b>${d ? d.site_count : '-'}</b></span>
-      <span class="dash-stat"><em>장비</em><b>${d ? d.device_count : '-'}</b></span>
+      <div class="dash-h-sub"><b>${esc(ENG_NAME)}</b> 님${dot}${today}${d ? `${dot}사이트 ${d.site_count}곳${dot}장비 ${d.device_count}대` : ''}</div>
     </div>`;
 }
 function initApp(){

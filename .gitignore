@@ -42,3 +42,4 @@ data/report_templates/
 
 # 테스트
 .pytest_cache/
+.playwright-mcp/
