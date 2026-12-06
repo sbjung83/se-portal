@@ -58,13 +58,17 @@ def _inner_nets() -> list:
     """이 서버의 컨테이너·가상 내부망 대역 (podman0 10.88.0.0/16 등, 처음 한 번만 읽는다)."""
     global _INNER_NETS
     if _INNER_NETS is None:
-        nets = []
+        # podman 기본 대역은 늘 막는다 — 포털이 podman 네트워크보다 먼저 시작되면(재부팅 직후 등) 아래에서 못 읽어
+        # 컨테이너(guacd) 쪽으로 접속이 열릴 수 있었음. 그 밖의 대역은 지금 있는 인터페이스에서 읽는다.
+        nets = [ipaddress.ip_network("10.88.0.0/16")]
         try:
             out = subprocess.run(["ip", "-o", "addr"], capture_output=True, text=True, timeout=5).stdout
             for line in out.splitlines():
                 parts = line.split()
                 if len(parts) > 3 and parts[2] in ("inet", "inet6") and parts[1].startswith(_INNER_IFACES):
-                    nets.append(ipaddress.ip_network(parts[3], strict=False))
+                    n = ipaddress.ip_network(parts[3], strict=False)
+                    if n not in nets:
+                        nets.append(n)
         except Exception:
             pass
         _INNER_NETS = nets
