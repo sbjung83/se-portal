@@ -1,0 +1,22 @@
+#!/bin/bash
+# 커밋 전 자동 테스트 (git config core.hooksPath tools/git-hooks 로 켬)
+# - 파이썬 코드·마이그레이션·패키지 목록·테스트 설정이 바뀐 커밋만 pytest 를 돌린다 (문서·화면만 바꾼 커밋은 건너뜀)
+# - 실패하면 커밋하지 않는다. 급할 때만 git commit --no-verify 로 건너뛴다
+top=$(git rev-parse --show-toplevel)
+changed=$(git diff --cached --name-only --diff-filter=ACMRD | grep -E '\.py$|^requirements.*\.txt$|^pytest\.ini$' || true)
+if [ -z "$changed" ]; then
+    exit 0
+fi
+py="$top/venv/bin/python"
+if [ ! -x "$py" ]; then
+    echo "[pre-commit] venv 가 없어 테스트를 건너뜁니다 ($py)"
+    exit 0
+fi
+echo "[pre-commit] 테스트 실행 중..."
+if ! out=$(cd "$top" && "$py" -m pytest -q -p no:cacheprovider 2>&1); then
+    echo "$out" | tail -40
+    echo
+    echo "[pre-commit] 테스트가 실패해 커밋하지 않았습니다. 고친 뒤 다시 커밋하세요 (건너뛰기: git commit --no-verify)"
+    exit 1
+fi
+echo "[pre-commit] $(echo "$out" | tail -1)"

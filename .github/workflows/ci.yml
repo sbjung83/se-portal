@@ -1,0 +1,40 @@
+# 자동 검사 (GitHub Actions — Claude 를 쓰지 않음, 공개 저장소라 무료)
+#  - 올릴 때(push)마다: 테스트(pytest) + 패키지 취약점 검사(pip-audit)
+#  - 매주 월요일 오전 9시(KST): 같은 검사 — 코드가 그대로여도 새로 알려진 패키지 취약점을 잡기 위해
+# 실패하면 GitHub 가 메일로 알린다. 테스트는 메모리 DB 만 써서 운영 데이터·비밀 키가 필요 없다.
+name: CI
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+  schedule:
+    - cron: "0 0 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: 테스트 · 취약점 검사
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: 패키지 설치
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-dev.txt openpyxl
+
+      - name: 테스트 (pytest)
+        run: python -m pytest -q
+
+      - name: 패키지 취약점 검사 (pip-audit)
+        run: pip-audit --skip-editable
