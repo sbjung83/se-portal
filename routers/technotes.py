@@ -122,7 +122,7 @@ class WorkPlanUpdate(BaseModel):
     support_type: Optional[str] = None
 
 WP_STATUSES = ("예정", "완료")
-SUPPORT_TYPES = ("기술지원", "납품", "유선원격", "이전", "기타")
+SUPPORT_TYPES = ("기술지원", "납품", "유선원격", "이전", "실사", "기타")
 
 # 기술지원 화면에서 등록한 건은 id가 "wp-" 로 시작한다.
 # 그 외(id = Schedule.id)는 점검일정 모달에서 작업자/결재자/MOP 보관용으로 만든 레코드 → 기술지원 실적에서 제외.
@@ -152,10 +152,10 @@ def _sched_as_plans(db: Session, eng_id: str):
         lp = linked.get(s.id)
         g = lambda f: (getattr(lp, f) if lp else "") or ""
         out.append({"id": s.id, "title": s.title, "work_date": (lp.work_date if lp and (lp.work_date or "")[:10] == s.sched_date[:10] else s.sched_date),
-                    "site": names.get(s.site_id, ""), "worker": g("worker"), "reviewer": g("reviewer"), "status": s.status,
+                    "site": s.place, "worker": g("worker"), "reviewer": g("reviewer"), "status": s.status,
                     "purpose": s.memo or "", "impact": g("impact"), "prerequisites": g("prerequisites"),
                     "mop_content": g("mop_content"), "verification": g("verification"), "rollback_plan": g("rollback_plan"),
-                    "support_type": _support_types(s.extra_types), "from_schedule": True, "has_plan": bool(lp)})
+                    "support_type": _support_types(s.extra_types), "percall": bool(s.percall), "from_schedule": True, "has_plan": bool(lp)})
     return out
 
 
@@ -165,6 +165,7 @@ def _wp_dict(p):
         "title": p.title,
         "work_date": p.work_date,
         "site": p.site,
+        "percall": bool(p.percall),
         "worker": p.worker,
         "reviewer": p.reviewer,
         "status": p.status,

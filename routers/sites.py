@@ -2,6 +2,8 @@ from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
 from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy.orm import Session
 from database import get_db, Site, Device, Access, Report, Note, Schedule, Issue, SiteChecklist, WorkPlan, Incident, remove
+from database import Engineer, Entry, covered_checks, lead_kind
+from sqlalchemy.orm import object_session
 import secure_store
 from routers.auth import get_current_user
 from routers.site_checklist import _is_done as _cl_is_done, _cl_dict
@@ -37,6 +39,20 @@ def contract_active(s, today: str) -> bool:
     return not s.archived and (not s.contract_start or s.contract_start <= today) \
         and (not s.contract_end or s.contract_end >= today)
 
+def _covered(s) -> list:
+    """다른 엔지니어가 이 사이트를 대신(담당자 없이) 간 점검 — [{day, status, by}]. 동행은 담당자 본인 점검이 따로 있으므로 뺀다."""
+    try:
+        db = object_session(s)
+    except Exception:                 # ORM 객체가 아님 (시험용 가짜 사이트 등)
+        return []
+    if db is None:
+        return []
+    owner = db.get(Engineer, s.engineer_id)
+    rows = [e for e in covered_checks(db, s, owner.name if owner else "") if lead_kind(e) == "대신"]
+    names = {e.id: e.name for e in db.query(Engineer).filter(Engineer.id.in_({r.engineer_id for r in rows}))} if rows else {}
+    return [{"day": e.day or "", "status": e.status, "by": names.get(e.engineer_id, "")} for e in rows]
+
+
 def check_missing(s, today: str) -> str:
     """점검 주기(월간/분기)를 정한 계약 중인 사이트에 이번 달·이번 분기 점검 일정이 하나도 없으면 그 기간 이름("11월"/"4분기"), 아니면 ""."""
     if s.check_cycle not in ("월간", "분기") or not contract_active(s, today):
@@ -47,7 +63,9 @@ def check_missing(s, today: str) -> str:
     else:
         q = (m - 1) // 3
         months, label = [f"{y}-{q * 3 + i:02d}" for i in (1, 2, 3)], f"{q + 1}분기"
-    return "" if any((x.sched_date or "")[:7] in months for x in s.schedules) else label
+    if any((x.sched_date or "")[:7] in months for x in s.schedules):
+        return ""
+    return "" if any(c["day"][:7] in months for c in _covered(s)) else label     # 다른 엔지니어가 대신 간 점검도 점검함
 
 def contract_days(s):
     """계약 종료일까지 남은 날 (없으면 None)."""
@@ -60,6 +78,7 @@ def _site_status(s, today, ym):
     """사이트 상태 요약 (미해결 이슈, 지연 점검, 이번 달 점검, 남은 체크리스트, 점검 누락, 계약 만료)"""
     pending = [x for x in s.schedules if x.status != "완료"]
     month = [x for x in s.schedules if (x.sched_date or "").startswith(ym)]
+    others = [c for c in _covered(s) if c["day"].startswith(ym)]
     miss = check_missing(s, today)
     cd = contract_days(s)
     return {
@@ -67,7 +86,9 @@ def _site_status(s, today, ym):
         "contract_due": 1 if (cd is not None and cd <= CONTRACT_WARN and not s.archived) else 0,
         "open_issues": sum(1 for i in s.issues if i.status != "완료"),
         "late_sched": sum(1 for x in pending if x.sched_date < today),
-        "month_sched": {"done": sum(1 for x in month if x.status == "완료"), "total": len(month)},
+        "month_sched": {"done": sum(1 for x in month if x.status == "완료") + sum(1 for c in others if c["status"] == "완료"),
+                        "total": len(month) + len(others),
+                        "others": [f"{c['by']} 대신 {int(c['day'][5:7])}/{int(c['day'][8:10])}" for c in others]},
         "checklist_todo": sum(1 for c in s.checklists if not _cl_is_done(c)),
     }
 

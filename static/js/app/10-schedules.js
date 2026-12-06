@@ -73,14 +73,15 @@ function drawSchedMgmt(){
   $('sm-types').innerHTML = ['', '월간', '분기', '특별'].map(t =>
     `<button class="svh-tab ${_smType === t ? 'active' : ''}" onclick="smSetType('${t}')">${t || '전체'} ${month.filter(s => !t || s.sched_type === t).length}</button>`).join('');
   const sel = $('sm-site'), prev = sel.value;
-  const sites = [...new Map(month.map(s => [s.site_id, s.site_name])).entries()].sort((a, b) => a[1].localeCompare(b[1], 'ko'));
+  const skey = s => s.site_id || ('c:' + s.site_name);          // 동행 점검은 사이트 id 가 없어 고객사 이름으로
+  const sites = [...new Map(month.map(s => [skey(s), s.site_name])).entries()].sort((a, b) => a[1].localeCompare(b[1], 'ko'));
   sel.innerHTML = '<option value="">전체 사이트</option>' + sites.map(([id, name]) => `<option value="${id}">${esc(name)}</option>`).join('');
   if(sites.some(([id]) => id === prev)) sel.value = prev;
 
   const plans = {}; _schedWorkPlans.forEach(p => { plans[p.id] = p; });     // 일정 id → 작업자·작업계획 보관 레코드
   const q = $('sm-search').value.toLowerCase().trim();
-  const list = month.filter(s => (!_smType || s.sched_type === _smType) && (!sel.value || s.site_id === sel.value)
-      && (!q || [s.title, s.site_name, s.memo, (plans[s.id] || {}).worker, ...(s.extra_types || []), _incByEntry[s.id] ? '장애처리' : ''].some(v => (v || '').toLowerCase().includes(q)))
+  const list = month.filter(s => (!_smType || s.sched_type === _smType) && (!sel.value || skey(s) === sel.value)
+      && (!q || [s.title, s.site_name, s.memo, s.lead ? (s.lead_kind || '동행') + ' ' + s.lead : '', s.percall ? '퍼콜' : '', (plans[s.id] || {}).worker, ...(s.extra_types || []), _incByEntry[s.id] ? '장애처리' : ''].some(v => (v || '').toLowerCase().includes(q)))
       && (!_smOnly || (_smOnly === 'done' ? s.status === '완료' : _smOnly === 'late' ? isLate(s) : s.status !== '완료')))
     .sort((a, b) => a.sched_date.localeCompare(b.sched_date) || a.site_name.localeCompare(b.site_name, 'ko'));
 
@@ -89,9 +90,9 @@ function drawSchedMgmt(){
     const plan = plans[s.id], worker = plan ? plan.worker : '';
     return `<tr class="${isDone ? 'done' : ''} ${day === today ? 'today' : ''}" onclick="openEditSched('${s.id}')" style="cursor:pointer">
       ${_svcDate(day, time, isDone, today)}
-      <td class="sm-s" title="${esc(s.site_name)}">${esc(s.site_name)}</td>
+      <td class="sm-s" title="${esc(s.site_name)}${s.lead ? ` — ${s.lead_kind || '동행'}, 담당 ` + esc(s.lead) : ''}">${esc(s.site_name)}</td>
       <td class="sm-t">${esc(s.title)}${_svcReview(s.id)}${s.memo ? `<div class="wp-purpose" title="${esc(s.memo)}">${esc(s.memo)}</div>` : ''}</td>
-      <td class="c"><div class="svc-kind"><span class="badge ${SCHED_TYPE_CLS[s.sched_type] || 'b-gray'}" title="점검 유형">${esc(s.sched_type || '-')}</span>${(s.extra_types || []).map(t => _svcKind(t)).join('')}${_svcIncLink(s.id)}</div></td>
+      <td class="c"><div class="svc-kind"><span class="badge ${SCHED_TYPE_CLS[s.sched_type] || 'b-gray'}" title="점검 유형">${esc(s.sched_type || '-')}</span>${(s.extra_types || []).map(t => _svcKind(t)).join('')}${_svcIncLink(s.id)}${_leadBadge(s)}${_pcBadge(s)}</div></td>
       <td class="wp-worker" title="${esc(worker)}">${esc(worker || '-')}</td>
       ${_svcCheck(isDone, `toggleSchedStatusMgmt('${s.id}')`)}
       ${_svcActs(plan && plan.has_plan ? {title: '작업계획서 엑셀 내려받기', fn: `downloadWorkPlanExcel('${s.id}')`} : null, `openEditSched('${s.id}')`, `deleteSchedAndRefresh('${s.id}')`)}

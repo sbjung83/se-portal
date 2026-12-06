@@ -265,7 +265,7 @@ function _wpImpactBadge(impact){
 let _wpYM = _ymd(new Date()).slice(0, 7);   // 보고 있는 달 "YYYY-MM"
 let _wpType = '';                            // 구분 탭 ('' = 전체)
 let _wpOnly = '';                            // 요약 카드로 고른 조건 ('' | done | todo | late)
-const WP_TYPES = ['기술지원', '납품', '유선원격', '이전', '기타'];
+const WP_TYPES = ['기술지원', '납품', '유선원격', '이전', '실사', '기타'];
 const _wpTypes = p => { const t = (p.support_type || '').split(',').filter(Boolean); return t.length ? t : ['기술지원']; };
 function wpMove(delta){ const [y, m] = _wpYM.split('-').map(Number); wpGo(_ymd(new Date(y, m - 1 + delta, 1)).slice(0, 7)); }
 function wpGo(ym){ _wpYM = ym; _wpOnly = ''; drawWorkPlans(); }
@@ -337,7 +337,7 @@ function drawWorkPlans() {
       <td class="sm-s" title="${esc(p.site)}">${esc(p.site || '-')}</td>
       <td class="sm-t">${esc(p.title)}${_svcReview(p.id)}${_wpImpactBadge(p.impact) ? ' ' + _wpImpactBadge(p.impact) : ''}
         ${p.purpose ? `<div class="wp-purpose" title="${esc(p.purpose)}">${esc(p.purpose)}</div>` : ''}</td>
-      <td class="c"><div class="svc-kind">${p.from_schedule ? _svcKind('점검', '점검 일정에 함께 등록된 건 — 삭제는 점검 일정에서') : ''}${_wpTypes(p).map(t => _svcKind(t)).join('')}${_svcIncLink(p.id)}</div></td>
+      <td class="c"><div class="svc-kind">${p.from_schedule ? _svcKind('점검', '점검 일정에 함께 등록된 건 — 삭제는 점검 일정에서') : ''}${_wpTypes(p).map(t => _svcKind(t)).join('')}${_svcIncLink(p.id)}${_pcBadge(p)}</div></td>
       <td class="wp-worker" title="${esc(p.worker)}">${esc(p.worker || '-')}</td>
       ${_svcCheck(isDone, `changeWorkPlanStatus('${p.id}', '${isDone ? '예정' : '완료'}')`)}
       ${_svcActs(p.has_plan ? {title: '작업계획서 엑셀 내려받기', fn: `downloadWorkPlanExcel('${p.id}')`} : null, `openEditWorkPlan('${p.id}')`, p.from_schedule ? '' : `deleteWorkPlan('${p.id}')`)}
@@ -370,3 +370,15 @@ async function changeWorkPlanStatus(id, status){
 }
 $('wp-search').addEventListener('input', () => { clearTimeout(window._wpT); window._wpT = setTimeout(drawWorkPlans, 200); });
 
+
+// 퍼콜(건당 유상, 서버 Entry.percall) — 구분 칸 배지
+const _pcBadge = x => x && x.percall ? '<span class="badge b-amber" title="퍼콜 (건당 유상 지원)">퍼콜</span>' : '';
+// 동행·대신 점검(다른 엔지니어 사이트 점검, 서버 Entry.lead = 그 사이트 담당) — 구분 칸 배지
+// lead_kind: 담당자가 작업자에 있으면 '동행'(함께 감), 없으면 '대신'(못 가서 대신 감 — 담당자 쪽 점검 현황에도 잡힘)
+function _leadBadge(x){
+  if(!x || !x.lead) return '';
+  const k = x.lead_kind || '동행';
+  const tip = k === '대신' ? `${x.lead} 담당 사이트를 대신 점검 (담당자 쪽 점검 현황·누락에도 점검함으로 잡힘)`
+                           : `동행 점검 · 주 담당 ${x.lead} (사이트 점검 현황은 주 담당 쪽에 잡힘)`;
+  return `<span class="badge b-gray" title="${esc(tip)}">${k}</span>`;
+}

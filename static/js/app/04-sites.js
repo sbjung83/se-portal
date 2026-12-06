@@ -71,9 +71,11 @@ function drawSites(){
 // 사이트 목록의 '이번 달 점검' 칸: 없음 / 남은 건수(완료/전체) / 모두 완료
 function _stMonth(ms){
   if(!ms || !ms.total) return '<span class="lab-none" title="이번 달 점검 일정 없음">-</span>';
-  return ms.done === ms.total
-    ? `<span class="st-ms ok" title="이번 달 점검 ${ms.total}건 모두 완료">✓ 완료</span>`
-    : `<span class="st-ms" title="이번 달 점검 ${ms.total}건 중 ${ms.done}건 완료">${ms.done} / ${ms.total}</span>`;
+  const by = (ms.others || []).length ? `\n다른 엔지니어가 대신 점검: ${ms.others.join(', ')}` : '';   // 서버 sites._covered
+  const sub = (ms.others || []).length ? `<div class="smc-note">${esc(ms.others.join(', '))}</div>` : '';
+  return (ms.done === ms.total
+    ? `<span class="st-ms ok" title="이번 달 점검 ${ms.total}건 모두 완료${esc(by)}">✓ 완료</span>`
+    : `<span class="st-ms" title="이번 달 점검 ${ms.total}건 중 ${ms.done}건 완료${esc(by)}">${ms.done} / ${ms.total}</span>`) + sub;
 }
 $('site-search').addEventListener('input', () => { clearTimeout(window._siteT); window._siteT = setTimeout(drawSites, 150); });
 

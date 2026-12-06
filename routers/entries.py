@@ -1,6 +1,6 @@
 """점검·기술지원·장애처리 공통 입력 창의 저장 API. 입력 1건 = entries 1줄 (database.Entry).
 
-구분(types)은 여러 개 고를 수 있다: 점검 / 기술지원 / 장애처리 / 납품 / 유선원격 / 이전 / 기타
+구분(types)은 여러 개 고를 수 있다: 점검 / 기술지원 / 장애처리 / 납품 / 유선원격 / 이전 / 실사 / 기타. 퍼콜(percall)은 구분과 따로 붙는 표시
  - '점검'이 들어 있으면 is_check, 함께 고른 지원 구분은 support. 작업자·세부 작업계획이 있으면 has_plan.
  - '점검'이 없으면 기술지원 입력(id 'wp-…', 구분은 support 에 쉼표로).
  - '장애처리'가 들어 있으면 장애 보고서 칸(inc_*)을 채운다. 장애처리만 고르면 id = 장애 id.
@@ -22,7 +22,7 @@ import uuid
 router = APIRouter(prefix="/api/engineers/{eng_id}/entries", tags=["entries"])
 
 CHECK = "점검"
-SUPPORT_TYPES = ("기술지원", "납품", "유선원격", "이전", "기타")
+SUPPORT_TYPES = ("기술지원", "납품", "유선원격", "이전", "실사", "기타")
 INCIDENT = "장애처리"
 ALL_TYPES = (CHECK,) + SUPPORT_TYPES + (INCIDENT,)
 INC_SEVERITIES = ("긴급", "높음", "보통", "낮음")
@@ -46,7 +46,9 @@ class EntryIn(BaseModel):
     end_date: Optional[str] = None        # 여러 날 일정의 마지막 날 "YYYY-MM-DD" (""=하루, None=기존 값 유지)
     time: Optional[str] = ""              # "HH:MM" (선택)
     site_id: Optional[str] = ""
-    site_name: Optional[str] = ""         # 사이트로 등록되지 않은 고객사 이름(기술지원만)
+    site_name: Optional[str] = ""         # 사이트로 등록되지 않은 고객사 이름 (기술지원, 또는 동행 점검)
+    lead: Optional[str] = ""              # 동행·대신 점검: 주 담당 엔지니어 이름 (점검인데 내 사이트가 아니고 퍼콜도 아닐 때 필수)
+    percall: Optional[bool] = None        # 퍼콜(건당 유상). None = 기존 값 유지
     sched_type: Optional[str] = "월간"
     status: Optional[str] = "예정"
     memo: Optional[str] = ""              # 점검: 메모 / 기술지원: 작업 목적
@@ -105,7 +107,7 @@ def _from_schedule(s: Schedule, plan, site_names: dict):
     d = {"id": s.id, "kind": "schedule", "types": [CHECK] + split_types(s.extra_types),
          "title": s.title, "day": (s.sched_date or "")[:10], "time": wd[11:16] if wd[:10] == (s.sched_date or "")[:10] else "",
          "end_date": s.end_date or "",
-         "site_id": s.site_id, "site_name": site_names.get(s.site_id, ""), "sched_type": s.sched_type or "월간",
+         "site_id": s.site_id or "", "site_name": s.place, "lead": s.lead or "", "lead_kind": s.lead_kind, "sched_type": s.sched_type or "월간",
          "status": s.status or "예정", "memo": s.memo or "", "has_plan": bool(plan)}
     for f in PLAN_FIELDS:
         d[f] = (getattr(plan, f) if plan else "") or ""
@@ -143,6 +145,7 @@ def get_entry(eng_id: str, entry_id: str, db: Session = Depends(get_db)):
     elif inc:
         d = _from_incident(inc, sites)
         d["device_ids"] = get_device_ids(db, inc)
+        d["percall"] = bool(inc.e.percall)
         d["need_review"] = _need_review(db, eng_id, [inc.id])
         return d
     else:
@@ -150,6 +153,7 @@ def get_entry(eng_id: str, entry_id: str, db: Session = Depends(get_db)):
     d.update(_inc_fields(inc))
     if inc:
         d["types"].append(INCIDENT)
+    d["percall"] = bool((sch or plan).e.percall)
     d["device_ids"] = get_device_ids(db, sch or plan) or get_device_ids(db, inc)
     d["need_review"] = _need_review(db, eng_id, [(sch or plan).id] + ([inc.id] if inc else []))
     return d
@@ -164,7 +168,7 @@ def _need_review(db, eng_id, ids) -> bool:
 def _save(db, eng_id: str, data: EntryIn, entry_id: Optional[str]):
     types = [t for t in ALL_TYPES if t in set(data.types or [])]
     if not types:
-        raise HTTPException(400, detail="구분을 하나 이상 골라주세요 (점검 / 기술지원 / 장애처리 / 납품 / 유선원격 / 이전 / 기타)")
+        raise HTTPException(400, detail="구분을 하나 이상 골라주세요 (점검 / 기술지원 / 장애처리 / 납품 / 유선원격 / 이전 / 실사 / 기타)")
     title = (data.title or "").strip()
     if not title:
         raise HTTPException(400, detail="제목을 입력해주세요")
@@ -219,9 +223,10 @@ def _save(db, eng_id: str, data: EntryIn, entry_id: Optional[str]):
             raise HTTPException(400, detail="장애 발생/복구 일시 형식이 올바르지 않습니다")
         if recovered and recovered < occurred:
             raise HTTPException(400, detail="복구 일시가 발생 일시보다 빠릅니다")
-    if is_check and not site:
-        raise HTTPException(400, detail="점검은 사이트를 골라야 합니다")
     site_name = site.name if site else (data.site_name or "").strip()
+    lead = "" if site else (data.lead or "").strip()[:40]
+    if is_check and not site and not site_name:
+        raise HTTPException(400, detail="점검은 사이트를 고르거나 고객사 이름을 적어야 합니다")
     plan_vals = {f: getattr(data, f) or "" for f in PLAN_FIELDS}
     # 작업자를 비워 두면 본인 이름 (점검은 작업자를 연동 레코드에 두므로 이것으로 레코드도 늘 생긴다)
     if not plan_vals["worker"].strip():
@@ -265,6 +270,11 @@ def _save(db, eng_id: str, data: EntryIn, entry_id: Optional[str]):
         e.site_id, e.customer = site.id, ""
     else:
         set_site_name(e, site_name)
+    e.lead = lead if (is_check and not e.site_id) else ""     # 고객사 이름이 내 사이트와 같으면 내 점검
+    if data.percall is not None:
+        e.percall = bool(data.percall)
+    if is_check and not e.site_id and not e.lead and not e.percall:
+        raise HTTPException(400, detail="내 사이트가 아닌 점검은 주 담당(동행·대신)을 적거나 '퍼콜'을 체크해야 합니다")
     if inc_only:                                         # 장애처리만: 날짜·시간 = 발생 일시, 일정 쪽 칸은 비움
         _split_when(e, occurred)
         e.sched_type, e.support, e.memo, e.end_date, e.has_plan = "월간", "", "", "", False

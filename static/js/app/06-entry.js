@@ -4,11 +4,20 @@
 // 구분 체크박스에 '점검'이 있으면 점검 일정으로, 없으면 기술지원으로 저장된다 (routers/entries.py)
 // '장애처리'를 체크하면 "장애처리 보고서" 탭이 생기고 장애 기록(Incident)이 함께 저장된다. 장애처리만 체크하면 장애 기록만 만든다.
 const ENTRY_PLAN_IDS = ['wp-prerequisites', 'wp-verification', 'wp-rollback'];
-const ENTRY_SITE_MANUAL = '__manual__';   // 사이트 칸의 "직접 입력" — 등록되지 않은 고객사·다른 엔지니어의 사이트 (점검은 불가)
+const ENTRY_SITE_MANUAL = '__manual__';   // 사이트 칸의 "직접 입력" — 등록되지 않은 고객사·다른 엔지니어의 사이트 (점검이면 동행 점검: 주 담당 필수)
+// 동행 점검: 점검 + 직접 입력이면 주 담당 칸(#wp-lead)을 보인다 (서버 Entry.lead)
+function _entryLeadShow(){
+  const on = $('wp-site').value === ENTRY_SITE_MANUAL && _entryTypes().includes('점검');
+  const pc = $('wp-percall').checked;           // 퍼콜이면 주 담당 없이도 저장 (사이트 없는 단발 점검)
+  $('wp-lead-row').style.display = on ? '' : 'none';
+  $('wp-lead-req').style.display = pc ? 'none' : '';
+  $('wp-lead-hint').textContent = pc ? ' · 퍼콜은 비워 두면 됩니다 (다른 엔지니어 사이트면 적기)' : ' · 다른 엔지니어 사이트 — 작업자에 담당자가 있으면 동행, 없으면 대신';
+}
 function entrySiteChanged(){
   const manual = $('wp-site').value === ENTRY_SITE_MANUAL;
   $('wp-site-manual').style.display = manual ? '' : 'none';
   if(manual && !$('wp-site-manual').value) $('wp-site-manual').focus();
+  _entryLeadShow();
   _entryLoadDevs(manual ? '' : $('wp-site').value);
 }
 // 대상 장비: 고른 사이트의 장비를 눌러서 고른다 (장비별 이력 — routers/sites.py device_history)
@@ -64,7 +73,7 @@ document.addEventListener('mousedown', e => {      // 목록 밖을 누르면 �
   if(pop && pop.style.display !== 'none' && !$('wp-devbox').contains(e.target)) pop.style.display = 'none';
 });
 function entryDevToggle(id){ _entryDevSel.has(id) ? _entryDevSel.delete(id) : _entryDevSel.add(id); _entryDrawDevs(); }
-function _entryTypes(){ return [...document.querySelectorAll('#wp-types input:checked')].map(c => c.value); }
+function _entryTypes(){ return [...document.querySelectorAll('#wp-types input:checked')].filter(c => c.value && c.id !== 'wp-percall').map(c => c.value); }
 let _entryTab = '';          // 펼쳐 놓은 탭 ('' = 접힘 | plan | report)
 let _entryHadInc = false;    // 직전에 '장애처리'가 체크되어 있었는지
 let _entryIncId = '';        // 열 때 이미 저장되어 있던 장애처리 보고서 id
@@ -78,6 +87,7 @@ function entryTypesChanged(){
   $('wp-modal-title').textContent = `${kind} ${$('wp-id').value ? '수정' : '등록'}`;
   $('wp-title').placeholder = incOnly ? '예: DB 서버 디스크 장애로 서비스 지연' : isCheck ? '예: 11월 정기점검 (PM)' : '예: vCenter 통합 작업';
   $('wp-site-req').style.display = isCheck ? '' : 'none';
+  _entryLeadShow();
   // 숨기는 칸은 display:none — 남은 칸이 줄을 채운다(grid-auto)
   $('wp-sched-type-row').style.display = isCheck ? '' : 'none';
   // 장애처리만 하는 건은 장애 기록 1건만 남으므로 일정 쪽 칸(결재자·메모·세부 작업계획)과 따로 받던 발생 일시는 감춘다
@@ -189,6 +199,8 @@ async function openEntry(id, types = ['기술지원'], tab){
     + `<option value="${ENTRY_SITE_MANUAL}" ${manualName ? 'selected' : ''}>✎ 직접 입력 (목록에 없는 사이트)</option>`;
   $('wp-site-manual').value = manualName;
   $('wp-site-manual').style.display = manualName ? '' : 'none';
+  $('wp-lead').value = e.lead || '';
+  $('wp-percall').checked = !!e.percall;
   _entryDevSel = new Set(e.device_ids || []);
   _entryLoadDevs(e.site_id || '', true);
   $('wp-title').value = e.title;
@@ -233,6 +245,8 @@ function _entryPayload(){
     types: _entryTypes(), title: $('wp-title').value.trim(), day: $('wp-day').value, time: $('wp-time').value,
     end_date: $('wp-end').value > $('wp-day').value ? $('wp-end').value : '',
     site_id: manual ? '' : $('wp-site').value, site_name: manual ? $('wp-site-manual').value.trim() : '',
+    lead: manual && types.includes('점검') ? $('wp-lead').value.trim() : '',
+    percall: $('wp-percall').checked,
     sched_type: $('wp-sched-type').value, status: hasInc ? (st === '완료' ? '완료' : '예정') : st, memo: $('wp-purpose').value,
     worker: $('wp-worker').value.trim(), reviewer: $('wp-reviewer').value.trim(),
     impact: $('wp-impact').value, prerequisites: $('wp-prerequisites').value, mop_content: mopGet('wp-mop'),
@@ -252,7 +266,11 @@ async function _entrySave(){
   if(!body.types.length){ toast('구분을 하나 이상 골라주세요'); return null; }
   if(!body.title){ toast('제목을 입력해주세요'); return null; }
   if(!body.day){ toast('날짜를 입력해주세요'); return null; }
-  if(body.types.includes('점검') && !body.site_id){ toast('점검은 목록에 등록된 사이트를 골라주세요'); return null; }
+  if(body.types.includes('점검') && !body.site_id && !(body.site_name && (body.lead || body.percall))){
+    toast(body.site_name ? '다른 엔지니어 사이트면 주 담당 이름을, 퍼콜이면 \'퍼콜\'을 체크해주세요' : '점검은 사이트를 골라주세요 (목록에 없으면 ✎ 직접 입력)');
+    if(body.site_name) $('wp-lead').focus();
+    return null;
+  }
   if(body.types.includes('장애처리')){
     const occ = body.inc_occurred_at || (body.day + (body.time ? 'T' + body.time : ''));
     if(body.inc_recovered_at && body.inc_recovered_at < occ){ entryTab('report', true); toast('복구 일시가 발생 일시보다 빠릅니다'); return null; }

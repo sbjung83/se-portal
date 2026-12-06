@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
 <title>SE Portal</title>
-<link rel="stylesheet" href="/static/css/style.css?v=128">
+<link rel="stylesheet" href="/static/css/style.css?v=129">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/9.1.2/marked.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/highlight.min.js"></script>
@@ -432,6 +432,7 @@
           <button class="svh-tab" data-svh="check">점검</button>
           <button class="svh-tab" data-svh="support">기술지원</button>
           <button class="svh-tab" data-svh="incident">장애처리</button>
+          <button class="svh-tab" data-svh="percall">퍼콜</button>
         </div>
       </div>
       <div class="wr-sum" id="svh-summary"></div>
@@ -1409,12 +1410,16 @@
           <label class="en-type"><input type="checkbox" value="납품" onchange="entryTypesChanged()"><span>납품</span></label>
           <label class="en-type"><input type="checkbox" value="유선원격" onchange="entryTypesChanged()"><span>유선원격</span></label>
           <label class="en-type"><input type="checkbox" value="이전" onchange="entryTypesChanged()"><span>이전</span></label>
+          <label class="en-type"><input type="checkbox" value="실사" onchange="entryTypesChanged()"><span>실사</span></label>
           <label class="en-type"><input type="checkbox" value="기타" onchange="entryTypesChanged()"><span>기타</span></label>
+          <label class="en-type en-type-pc" title="건당 유상 지원(퍼콜) — 구분과 함께 붙는 표시. 점검도 사이트 없이 고객사 이름만으로 저장됩니다"><input type="checkbox" id="wp-percall" onchange="entryTypesChanged()"><span>퍼콜</span></label>
         </div>
       </div>
       <div class="grid2">
         <div class="form-row"><label>사이트 <span id="wp-site-req">*</span></label><select id="wp-site" onchange="entrySiteChanged()"></select>
-          <input type="text" id="wp-site-manual" style="display:none;margin-top:6px" placeholder="고객사 / 사이트 이름을 직접 입력 (예: 다른 엔지니어 담당 사이트)"></div>
+          <input type="text" id="wp-site-manual" style="display:none;margin-top:6px" placeholder="고객사 / 사이트 이름을 직접 입력 (예: 다른 엔지니어 담당 사이트)">
+          <div id="wp-lead-row" style="display:none;margin-top:8px"><label style="margin-bottom:4px">주 담당 <span id="wp-lead-req">*</span><span class="en-hint" id="wp-lead-hint"> · 다른 엔지니어 사이트 — 작업자에 담당자가 있으면 동행, 없으면 대신</span></label>
+            <input type="text" id="wp-lead" placeholder="주 담당 엔지니어 이름 (예: 홍길동)"></div></div>
         <div class="form-row"><label>제목 *</label><input type="text" id="wp-title" placeholder="예: PM, vCenter 통합 작업"></div>
       </div>
       <div class="form-row" id="wp-dev-row" style="display:none">
@@ -1814,31 +1819,31 @@
 <div class="toast" id="toast"></div>
 
 <!-- 화면 스크립트: static/js/app/ 를 번호 순서대로 (일반 script — 전역 함수 공유, 99-boot 가 마지막). 바꾸면 v 를 함께 올린다 -->
-<script src="/static/js/app/01-core.js?v=195"></script>
-<script src="/static/js/app/02-dashboard.js?v=195"></script>
-<script src="/static/js/app/03-checklist.js?v=195"></script>
-<script src="/static/js/app/04-sites.js?v=195"></script>
-<script src="/static/js/app/05-svc-common.js?v=195"></script>
-<script src="/static/js/app/06-entry.js?v=195"></script>
-<script src="/static/js/app/07-incidents.js?v=195"></script>
-<script src="/static/js/app/08-svc-history.js?v=195"></script>
-<script src="/static/js/app/09-weekly.js?v=195"></script>
-<script src="/static/js/app/10-schedules.js?v=195"></script>
-<script src="/static/js/app/11-projects.js?v=195"></script>
-<script src="/static/js/app/12-technotes.js?v=195"></script>
-<script src="/static/js/app/13-gcal.js?v=195"></script>
-<script src="/static/js/app/14-admin.js?v=195"></script>
-<script src="/static/js/app/15-lab.js?v=195"></script>
-<script src="/static/js/app/16-docs.js?v=195"></script>
-<script src="/static/js/app/17-eos.js?v=195"></script>
-<script src="/static/js/app/18-licenses.js?v=195"></script>
-<script src="/static/js/app/19-project-detail.js?v=195"></script>
-<script src="/static/js/app/20-san.js?v=195"></script>
-<script src="/static/js/app/21-team-report.js?v=195"></script>
-<script src="/static/js/app/22-racks.js?v=195"></script>
-<script src="/static/js/app/23-contracts.js?v=195"></script>
-<script src="/static/js/app/24-rack-print.js?v=195"></script>
-<script src="/static/js/app/25-vulns.js?v=195"></script>
-<script src="/static/js/app/99-boot.js?v=195"></script>
+<script src="/static/js/app/01-core.js?v=198"></script>
+<script src="/static/js/app/02-dashboard.js?v=198"></script>
+<script src="/static/js/app/03-checklist.js?v=198"></script>
+<script src="/static/js/app/04-sites.js?v=198"></script>
+<script src="/static/js/app/05-svc-common.js?v=198"></script>
+<script src="/static/js/app/06-entry.js?v=198"></script>
+<script src="/static/js/app/07-incidents.js?v=198"></script>
+<script src="/static/js/app/08-svc-history.js?v=198"></script>
+<script src="/static/js/app/09-weekly.js?v=198"></script>
+<script src="/static/js/app/10-schedules.js?v=198"></script>
+<script src="/static/js/app/11-projects.js?v=198"></script>
+<script src="/static/js/app/12-technotes.js?v=198"></script>
+<script src="/static/js/app/13-gcal.js?v=198"></script>
+<script src="/static/js/app/14-admin.js?v=198"></script>
+<script src="/static/js/app/15-lab.js?v=198"></script>
+<script src="/static/js/app/16-docs.js?v=198"></script>
+<script src="/static/js/app/17-eos.js?v=198"></script>
+<script src="/static/js/app/18-licenses.js?v=198"></script>
+<script src="/static/js/app/19-project-detail.js?v=198"></script>
+<script src="/static/js/app/20-san.js?v=198"></script>
+<script src="/static/js/app/21-team-report.js?v=198"></script>
+<script src="/static/js/app/22-racks.js?v=198"></script>
+<script src="/static/js/app/23-contracts.js?v=198"></script>
+<script src="/static/js/app/24-rack-print.js?v=198"></script>
+<script src="/static/js/app/25-vulns.js?v=198"></script>
+<script src="/static/js/app/99-boot.js?v=198"></script>
 </body>
 </html>

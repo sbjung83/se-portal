@@ -122,7 +122,7 @@ def _import(eng_id: str, ym: str, db: Session) -> int:
     seen_day = {(t.trip_date, (t.purpose or "").strip()) for t in have}
     found = []
     for s in Schedule.query(db).filter(Schedule.engineer_id == eng_id, Schedule.sched_date.startswith(ym)).all():
-        found.append((s.sched_date[:10], (s.site.name if s.site else "").strip(), f"sched:{s.id}"))
+        found.append((s.sched_date[:10], (s.place or "").strip(), f"sched:{s.id}"))
     for w in WorkPlan.query(db).filter(WorkPlan.engineer_id == eng_id, WorkPlan.id.startswith("wp-"),
                                        WorkPlan.work_date.startswith(ym)).all():
         types = {x.strip() for x in (w.support_type or "").split(",") if x.strip()}

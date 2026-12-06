@@ -272,11 +272,13 @@ class Entry(Base):
     end_date      = Column(String, default="")               # 여러 날 일정의 마지막 날 (하루면 빈 값)
     site_id       = Column(String, ForeignKey("sites.id"), nullable=True, index=True)
     customer      = Column(String, default="")               # 사이트로 등록되지 않은 고객사 이름 (site_id 가 없을 때)
+    percall       = Column(Boolean, default=False)            # 퍼콜(건당 유상 지원) — 구분과 상관없이, 점검도 사이트 없이 고객사 이름으로 저장 가능
+    lead          = Column(String, default="")               # 동행 점검: 주 담당 엔지니어 이름 (사이트는 그 사람 것이라 site_id 없이 customer 로)
     title         = Column(String, nullable=False, default="")
     status        = Column(String, default="예정")            # 예정 / 완료
     is_check      = Column(Boolean, default=False)            # 구분 '점검'
     sched_type    = Column(String, default="월간")            # 월간 / 분기 / 특별 (점검)
-    support       = Column(String, default="")               # 기술지원/납품/유선원격/이전/기타 (쉼표)
+    support       = Column(String, default="")               # 기술지원/납품/유선원격/이전/실사/기타 (쉼표)
     has_plan      = Column(Boolean, default=False)            # 작업자·세부 작업계획(예전 WorkPlan 레코드)이 있음
     memo          = Column(Text, default="")                 # 점검 메모 / 기술지원 작업 목적
     worker        = Column(String, default="")
@@ -916,6 +918,29 @@ def site_label(e) -> str:
     return e.customer or ""
 
 
+def _nm(x) -> str:
+    import re as _re
+    return _re.sub(r"\s+", "", x or "").lower()
+
+
+def lead_kind(e) -> str:
+    """동행/대신 점검: 주 담당(lead)이 작업자에 있으면 '동행'(함께 감), 없으면 '대신'(못 가서 대신 감). lead 가 없으면 ''."""
+    if not e.lead:
+        return ""
+    import re as _re
+    return "동행" if _nm(e.lead) in {_nm(w) for w in _re.split(r"[,/·、&]", e.worker or "")} else "대신"
+
+
+def covered_checks(db, site, owner_name: str) -> list:
+    """다른 엔지니어가 이 사이트를 동행·대신 점검한 입력(Entry, 그 사람 것): 사이트 없음 + 고객사 = 사이트 이름 + 주 담당 = 담당자.
+    사이트 점검 현황·누락 판단에만 쓴다 (내용은 담당자 화면에 보여 주지 않음)."""
+    if not owner_name:
+        return []
+    rows = db.query(Entry).filter(Entry.is_check == True, Entry.engineer_id != site.engineer_id,  # noqa: E712
+                                  Entry.site_id.is_(None), Entry.lead != "").all()
+    return [e for e in rows if _nm(e.lead) == _nm(owner_name) and _nm(e.customer) == _nm(site.name)]
+
+
 def set_site_name(e, name):
     """이름으로 사이트를 찾아 연결하고, 없으면 고객사 이름으로 둔다 (예전 기술지원·장애의 사이트 칸)."""
     name = name or ""
@@ -1005,7 +1030,12 @@ class Schedule(_View):
     memo        = _F("memo")
     extra_types = _F("support")
     end_date    = _F("end_date")
+    lead        = _F("lead")             # 동행·대신 점검이면 주 담당(그 사이트 담당) 엔지니어 이름 (site_id 없음, 고객사 = customer)
+    lead_kind   = property(lambda self: lead_kind(self.e))           # '동행' / '대신' / ''
+    percall     = _F("percall")          # 퍼콜(건당 유상) — 사이트 없이 고객사 이름만으로도 저장
+    customer    = _F("customer")
     site        = property(lambda self: self.e.site)
+    place       = property(lambda self: site_label(self.e))   # 사이트 이름, 동행 점검은 고객사 이름
 
     @staticmethod
     def _scope():
@@ -1032,6 +1062,7 @@ class WorkPlan(_View):
     prerequisites = _F("prerequisites")
     mop_content   = _F("mop_content")
     verification  = _F("verification")
+    percall       = _F("percall")
     rollback_plan = _F("rollback_plan")
 
     @staticmethod
@@ -1058,6 +1089,7 @@ class Incident(_View):
     occurred_at  = _F("occurred_at", put=_set_occurred)
     recovered_at = _F("recovered_at")
     worker       = _F("inc_worker")
+    percall      = _F("percall")
     symptom      = _F("symptom")
     cause        = _F("cause")
     action       = _F("action")

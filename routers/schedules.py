@@ -172,9 +172,10 @@ def _sch_dict(s, db, names: dict = None):
         name = site.name if site else ""
     else:
         name = names.get(s.site_id, "")
+    name = name or (s.customer or "")          # 동행 점검 = 사이트 없이 고객사 이름
     return {
         "id": s.id, "site_id": s.site_id,
-        "site_name": name,
+        "site_name": name, "lead": s.lead or "", "lead_kind": s.lead_kind, "percall": bool(s.percall),
         "title": s.title, "sched_date": s.sched_date,
         "sched_type": s.sched_type, "status": s.status,
         "memo": s.memo or "",

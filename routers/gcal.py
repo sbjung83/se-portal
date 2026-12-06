@@ -7,6 +7,10 @@
  - [장애처리] → 장애처리(Incident) 1건 (상태 접수·등급 보통, 발생일 = 일정 날짜, 캘린더 설명 → 장애 증상)
    [점검/장애처리] [기술지원 및 장애처리] 처럼 함께 적으면 그 일정에 연결된 장애(Incident.entry_id)를 함께 만든다
    구글에서 지워져도 보고서 내용(원인·조치·파트 등)을 적었거나 처리를 시작한 장애는 지우지 않고 남긴다.
+ - [점검] 고객사가 내 사이트에 없으면 제목에 함께 적힌 다른 엔지니어(앞에 쓴 사람부터)의 사이트에서 찾아
+   '동행 점검'으로 등록한다 (site_id 없이 고객사 = 그 사이트 이름, lead = 주 담당). 사이트 점검 현황·누락은 주 담당 쪽만 본다.
+   제목에 다른 엔지니어가 없으면(못 가는 사람 대신 혼자 감) 다른 엔지니어 전체 사이트에서 한 곳만 맞을 때 '대신 점검'으로
+   (같은 저장 구조, 주 담당이 작업자에 없으면 대신 — database.lead_kind). 대신 점검은 담당자 쪽 점검 현황·누락에도 잡힌다.
  - 사이트를 못 찾거나 종류를 알 수 없으면 '확인 대기' 로 두고 사용자가 직접 등록한다.
  - 구글에서 날짜·제목이 바뀌거나 일정이 지워지면 반영하되, 포털에서 완료 처리한 건은 건드리지 않는다.
  - 기술지원·장애처리의 포털 제목 = 캘린더 설명의 첫 줄(없으면 "고객사 기술지원/장애처리").
@@ -37,8 +41,9 @@ SYNC_MINUTES = 10                      # 자동으로 읽어 오는 간격
 KIND_SCHEDULE, KIND_SUPPORT, KIND_INCIDENT = "점검", "기술지원", "장애처리"
 ST_DONE, ST_WAIT, ST_IGNORE, ST_GONE = "등록", "확인 대기", "무시", "포털에서 삭제"
 SUPPORT_TAGS = {"기술지원": "기술지원", "지원": "기술지원", "납품": "납품", "원격": "유선원격", "유선": "유선원격",
-                "유선원격": "유선원격", "원격지원": "유선원격", "이전": "이전", "기타": "기타"}
-SUPPORT_TYPES = ("기술지원", "납품", "유선원격", "이전", "기타")
+                "유선원격": "유선원격", "원격지원": "유선원격", "이전": "이전", "실사": "실사", "현장실사": "실사", "기타": "기타"}
+PERCALL_WORDS = ("퍼콜", "percall", "per-call")   # 태그에 함께 적으면 퍼콜(건당 유상) 표시 — [퍼콜 점검], [퍼콜/장애처리]
+SUPPORT_TYPES = ("기술지원", "납품", "유선원격", "이전", "실사", "기타")
 SCHED_TYPES = ("월간", "분기", "특별")
 SCHED_TITLES = {"월간": "정기점검", "분기": "분기 점검", "특별": "특별 점검"}
 
@@ -72,6 +77,10 @@ def classify(tag: str):
     check, sched, supports, inc = False, "월간", [], False
     for tok in tokens:
         t = _norm(tok)
+        for w in PERCALL_WORDS:                        # 퍼콜은 구분이 아니라 표시 (is_percall) — 떼고 본다
+            t = t.replace(w, "")
+        if not t:
+            continue
         if t == KIND_INCIDENT:
             inc = True
         elif "점검" in t or t == "pm":
@@ -100,6 +109,42 @@ def match_site(customer: str, sites):
         return exact[0]
     part = [s for s in sites if c and (c in _norm(s.name) or _norm(s.name) in c)]
     return part[0] if len(exact) == 0 and len(part) == 1 else None
+
+
+def companion_site(db, eng, customer: str, workers: str):
+    """동행·대신 점검: 내 사이트에 없는 고객사를 제목에 함께 적힌 다른 엔지니어(앞에 쓴 사람부터)의 사이트에서 찾고,
+    없으면 다른 엔지니어 전체 사이트에서 한 곳만 맞을 때 그 사이트(대신 점검). → (사이트, 주 담당 Engineer) 또는 None."""
+    me = _norm(eng.name)
+    others = db.query(Engineer).filter(Engineer.id != eng.id).all()
+    for name in [w.strip() for w in (workers or "").split(",") if w.strip()]:
+        if _norm(name) == me:
+            continue
+        for o in others:
+            if _norm(o.name) == _norm(name):
+                site = match_site(customer, db.query(Site).filter(Site.engineer_id == o.id).all())
+                if site:
+                    return site, o
+    site = match_site(customer, db.query(Site).filter(Site.engineer_id != eng.id).all())   # 여러 사이트가 맞으면 None
+    if site:
+        owner = next((o for o in others if o.id == site.engineer_id), None)
+        if owner:
+            return site, owner
+    return None
+
+
+def _set_companion(obj, comp):
+    """점검 일정을 동행 점검으로 (사이트 없이 고객사 이름 + 주 담당)."""
+    obj.e.site_id, obj.e.customer, obj.e.lead = None, comp[0].name, comp[1].name
+
+
+def is_percall(tag: str) -> bool:
+    t = _norm(tag)
+    return any(w in t for w in PERCALL_WORDS)
+
+
+def _row_percall(row) -> bool:
+    p = parse_title(row.summary or "")
+    return bool(p) and is_percall(p[0])
 
 
 # ── 캘린더 읽기 ───────────────────────────
@@ -308,12 +353,16 @@ def _move_incident(inc: Incident, old_date: str, new_date: str, site_name: str):
         inc.site = site_name
 
 
-def _find_existing(db, eng, row: CalendarEvent, site):
+def _find_existing(db, eng, row: CalendarEvent, site, comp=None):
     """포털에 이미 같은 날·같은 사이트로 등록된 건(다른 캘린더 일정과 연결되지 않은 것)을 찾는다."""
     if row.kind == KIND_INCIDENT:
         return _find_incident(db, eng, row, site)
     used = _used_ids(db, eng)
-    if row.kind == KIND_SCHEDULE:
+    if row.kind == KIND_SCHEDULE and not site:          # 동행·대신·퍼콜 점검: 같은 날·같은 고객사 이름
+        names = {_norm(row.customer)} | ({_norm(comp[0].name)} if comp else set())
+        cands = [s for s in Schedule.query(db).filter(Schedule.engineer_id == eng.id, Schedule.site_id.is_(None),
+                                                       Schedule.sched_date == row.event_date).all() if _norm(s.customer) in names]
+    elif row.kind == KIND_SCHEDULE:
         cands = Schedule.query(db).filter(Schedule.engineer_id == eng.id, Schedule.site_id == site.id,
                                           Schedule.sched_date == row.event_date).all()
     else:
@@ -326,10 +375,10 @@ def _find_existing(db, eng, row: CalendarEvent, site):
 TARGET_TYPES = {KIND_SCHEDULE: "schedule", KIND_SUPPORT: "workplan", KIND_INCIDENT: "incident"}
 
 
-def _make_target(db, eng, row: CalendarEvent, site, sub: str, extra=(), inc: bool = False):
+def _make_target(db, eng, row: CalendarEvent, site, sub: str, extra=(), inc: bool = False, comp=None):
     """row 내용으로 점검 일정 / 기술지원 / 장애처리를 만든다. 이미 같은 건이 있으면 새로 만들지 않고 그 건에 연결한다.
-    inc=True 면 (점검·기술지원에) 연결된 장애처리도 함께 만든다."""
-    old = _find_existing(db, eng, row, site)
+    inc=True 면 (점검·기술지원에) 연결된 장애처리도 함께 만든다. comp = 동행 점검 (사이트, 주 담당)."""
+    old = _find_existing(db, eng, row, site, comp)
     if old is not None:
         row.target_type = TARGET_TYPES[row.kind]
         row.target_id, row.site_id, row.adopted = old.id, (site.id if site else ""), True
@@ -348,14 +397,20 @@ def _make_target(db, eng, row: CalendarEvent, site, sub: str, extra=(), inc: boo
     row.adopted = False
     if row.kind == KIND_INCIDENT:
         obj, _ = _new_incident(db, eng, row, site)
+        if _row_percall(row):
+            obj.e.percall = True
         row.need_review = True
         row.target_type, row.target_id, row.site_id, row.sub_type = "incident", obj.id, (site.id if site else ""), ""
         row.state, row.reason = ST_DONE, ""
         return
     if row.kind == KIND_SCHEDULE:
         sub = sub if sub in SCHED_TYPES else "월간"
-        obj = new_schedule(db, eng.id, site.id, SCHED_TITLES[sub], row.event_date, sub, "예정",
+        obj = new_schedule(db, eng.id, site.id if site else None, SCHED_TITLES[sub], row.event_date, sub, "예정",
                            row.description or IMPORT_NOTE, ",".join(extra), row.end_date or "")
+        if comp:
+            _set_companion(obj, comp)
+        elif not site:
+            obj.e.customer = row.customer               # 퍼콜 점검: 사이트 없이 고객사 이름
         row.target_type = "schedule"
         # 작업자(예전 연동 레코드) — 혼자 가는 점검도 본인 이름을 넣는다
         add_plan(obj, worker=row.workers or eng.name)
@@ -368,6 +423,8 @@ def _make_target(db, eng, row: CalendarEvent, site, sub: str, extra=(), inc: boo
         row.target_type = "workplan"
     row.target_id, row.site_id, row.sub_type = obj.id, (site.id if site else ""), sub
     row.state, row.reason = ST_DONE, ""
+    if _row_percall(row):
+        obj.e.percall = True
     row.need_review = row.kind == KIND_SUPPORT or inc     # 기술지원·장애처리는 사용자가 내용을 확인한다
     if inc:
         _new_incident(db, eng, row, site, entry=obj)
@@ -395,10 +452,16 @@ def _resolve(db, eng, row: CalendarEvent, tag: str, sites):
         row.state, row.reason = ST_WAIT, f"[{tag}] 가 어떤 종류인지 알 수 없음"
         return
     site = match_site(row.customer, sites)
+    comp = None
     if kind == KIND_SCHEDULE and not site:
-        row.state, row.reason = ST_WAIT, "고객사 이름과 맞는 사이트를 찾지 못함"
-        return
-    _make_target(db, eng, row, site, sub, extra, inc)
+        comp = companion_site(db, eng, row.customer, row.workers)
+        if not comp and is_percall(tag):
+            _make_target(db, eng, row, None, sub, extra, inc)     # 퍼콜 점검: 어느 사이트에도 없어도 고객사 이름으로
+            return
+        if not comp:
+            row.state, row.reason = ST_WAIT, "고객사 이름과 맞는 사이트를 찾지 못함 (함께 적힌 엔지니어의 사이트에도 없음)"
+            return
+    _make_target(db, eng, row, site, sub, extra, inc, comp)
 
 
 def _sync_desc(db, row: CalendarEvent, obj, old_desc: str, new_desc: str) -> bool:
@@ -492,7 +555,10 @@ def sync_engineer(db: Session, eng_id: str, events=None) -> dict:
                     else:
                         if isinstance(obj, Schedule):
                             if obj.sched_date == old_date: obj.sched_date = ev["date"]
-                            if site: obj.site_id, row.site_id = site.id, site.id
+                            if site:
+                                obj.site_id, row.site_id, obj.lead = site.id, site.id, ""
+                            elif obj.lead and (comp := companion_site(db, eng, customer, workers)):
+                                _set_companion(obj, comp)       # 동행 점검의 고객사·주 담당이 바뀜
                         else:
                             if obj.work_date == old_date: obj.work_date = ev["date"]
                             obj.site = site.name if site else customer
@@ -582,14 +648,17 @@ class StartIn(BaseModel):
 
 class RegisterIn(BaseModel):
     kind: str                           # 점검 / 기술지원 / 장애처리
-    sub_type: Optional[str] = None      # 점검: 월간/분기/특별, 기술지원: 기술지원/납품/유선원격/이전/기타
+    sub_type: Optional[str] = None      # 점검: 월간/분기/특별, 기술지원: 기술지원/납품/유선원격/이전/실사/기타
     site_id: Optional[str] = None
+    percall: bool = False               # 퍼콜로 등록 (점검도 사이트 없이 고객사 이름으로)
 
 
 def _ev_dict(r: CalendarEvent, site_names: dict, inc_links=frozenset()):
     return {"id": r.id, "summary": r.summary, "event_date": r.event_date, "customer": r.customer, "workers": r.workers,
             "kind": r.kind, "sub_type": r.sub_type, "state": r.state, "reason": r.reason,
-            "adopted": bool(r.adopted), "site_id": r.site_id, "site_name": site_names.get(r.site_id, ""), "target_type": r.target_type,
+            "adopted": bool(r.adopted), "site_id": r.site_id,
+            "site_name": site_names.get(r.site_id, "") or (r.customer if r.target_type == "schedule" and r.state == ST_DONE and not r.site_id else ""),
+            "target_type": r.target_type,
             "with_incident": r.target_type in ("schedule", "workplan") and r.target_id in inc_links}
 
 
@@ -702,11 +771,17 @@ def register_event(eng_id: str, ev_id: str, data: RegisterIn, db: Session = Depe
         site = db.query(Site).filter(Site.id == data.site_id, Site.engineer_id == eng_id).first()
         if not site:
             raise HTTPException(404, detail="사이트를 찾을 수 없습니다")
-    if data.kind == KIND_SCHEDULE and not site:
-        raise HTTPException(400, detail="점검 일정은 사이트를 골라야 합니다")
+    if data.kind == KIND_SCHEDULE and not site and not data.percall:
+        raise HTTPException(400, detail="점검 일정은 사이트를 고르거나 '퍼콜'로 등록해야 합니다")
     eng = db.query(Engineer).filter(Engineer.id == eng_id).first()
     row.kind = data.kind
     _make_target(db, eng, row, site, data.sub_type or "")
+    if data.percall:                                    # 확인 대기 화면에서 '퍼콜'로 등록 (사이트 없어도 됨)
+        obj = _target(db, row)
+        if obj is not None:
+            obj.e.percall = True
+            if row.kind == KIND_SCHEDULE and not site:
+                obj.e.customer = row.customer
     db.commit()
     return {"ok": True}
 

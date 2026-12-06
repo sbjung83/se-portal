@@ -221,7 +221,7 @@ def _sch(s, sites):
     site = next((x for x in sites if x.id == s.site_id), None)
     return {"id": s.id, "title": s.title, "sched_date": s.sched_date,
             "sched_type": s.sched_type, "status": s.status, "memo": s.memo or "",
-            "site_id": s.site_id, "site_name": site.name if site else ""}
+            "site_id": s.site_id, "site_name": site.name if site else (s.customer or ""), "lead": s.lead or "", "lead_kind": s.lead_kind, "percall": bool(s.percall)}
 
 def _iss(i, sites):
     site = next((x for x in sites if x.id == i.site_id), None)

@@ -89,7 +89,7 @@ function drawIncidents(){
       ${_svcDate(day, time, !isOpen(i), today, '미처리')}
       <td class="sm-s" title="${esc(i.site)}">${esc(i.site || '-')}</td>
       <td class="sm-t">${esc(i.title)}${_svcReview(i.id)}${sub ? `<div class="wp-purpose" title="${esc(sub)}">${esc(sub)}</div>` : ''}</td>
-      <td class="c"><div class="svc-kind"><span class="badge ${INC_SEV_CLS[i.severity] || 'b-gray'}" title="장애 등급">${esc(i.severity)}</span>${link}</div></td>
+      <td class="c"><div class="svc-kind"><span class="badge ${INC_SEV_CLS[i.severity] || 'b-gray'}" title="장애 등급">${esc(i.severity)}</span>${link}${_pcBadge(i)}</div></td>
       <td class="wp-worker" title="${esc(i.worker)}">${esc(i.worker || '-')}</td>
       <td class="inc-down" title="${i.recovered_at ? `복구 ${esc(fmtDT(i.recovered_at))}` : '복구 일시가 아직 없습니다'}">${i.downtime_min !== null && i.downtime_min !== undefined ? fmtDuration(i.downtime_min) : '<span class="inc-nodown">복구 전</span>'}</td>
       <td class="c"><span class="badge ${INC_ST_CLS[i.status] || 'b-gray'}">${esc(i.status)}</span></td>

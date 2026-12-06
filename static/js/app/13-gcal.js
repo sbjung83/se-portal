@@ -2,7 +2,7 @@
 // static/js/app/ 의 파일들은 index.html 이 번호 순서대로 일반 <script> 로 불러온다(전역 함수·변수 공유, onclick 에서 바로 부름).
 // ── GOOGLE CALENDAR ───────────────────────
 let _gcal = null, _gcalSites = [];
-const GC_SCHED = ['월간', '분기', '특별'], GC_SUPPORT = ['기술지원', '납품', '유선원격', '이전', '기타'];
+const GC_SCHED = ['월간', '분기', '특별'], GC_SUPPORT = ['기술지원', '납품', '유선원격', '이전', '실사', '기타'];
 const _gcalUrl = () => `/api/engineers/${ENG_ID}/calendar`;
 
 async function renderGcal(){
@@ -22,7 +22,8 @@ function drawGcal(){
     <optgroup label="장애처리"><option value="장애처리|" ${sel === '장애처리|' ? 'selected' : ''}>장애처리</option></optgroup>`;
   const placeLabel = e => e.kind === '장애처리' ? '장애처리'
     : (e.kind === '점검' ? '점검' : '기술지원') + ' - ' + (e.sub_type || '') + (e.with_incident ? ' + 장애' : '');
-  const siteOpts = `<option value="">사이트 선택</option>` + _liveSites(_gcalSites).map(s => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('');
+  const siteOpts = `<option value="">사이트 선택</option>` + _liveSites(_gcalSites).map(s => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('')
+    + '<option value="__percall__">퍼콜 (사이트 없이 고객사 이름으로)</option>';
   const stCls = { '등록': 'ok', '무시': 'off', '포털에서 삭제': 'off' };
 
   $('gcal-content').innerHTML = `
@@ -115,9 +116,10 @@ async function gcalUnlink(){
 }
 async function gcalRegister(id){
   const [kind, sub_type] = $('gc-kind-' + id).value.split('|');
-  const site_id = $('gc-site-' + id).value || null;
-  if(kind === '점검' && !site_id){ toast('점검 일정은 사이트를 골라주세요'); return; }
-  try { await _apiSend('POST', `${_gcalUrl()}/events/${id}/register`, {kind, sub_type, site_id}); toast('등록했습니다'); }
+  const sv = $('gc-site-' + id).value, percall = sv === '__percall__';      // '퍼콜 (사이트 없이)' = 고객사 이름으로
+  const site_id = percall ? null : (sv || null);
+  if(kind === '점검' && !site_id && !percall){ toast('점검 일정은 사이트를 고르거나 \'퍼콜 (사이트 없이)\'을 골라주세요'); return; }
+  try { await _apiSend('POST', `${_gcalUrl()}/events/${id}/register`, {kind, sub_type, site_id, percall}); toast('등록했습니다'); }
   catch (e) { toast(e.message); }
   await renderGcal();
 }

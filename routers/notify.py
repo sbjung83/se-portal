@@ -127,7 +127,7 @@ def build_digest(db: Session, eng_id: str, now: Optional[datetime] = None):
                                        Schedule.sched_date != "", Schedule.sched_date <= tomorrow + "T99").all()
     plans = support_only(WorkPlan.query(db).filter(WorkPlan.engineer_id == eng_id, WorkPlan.status != "완료",
                                                    WorkPlan.work_date != "", WorkPlan.work_date <= tomorrow + "T99")).all()
-    items = [(s.sched_date, "점검", site_name.get(s.site_id, ""), s.title) for s in scheds] \
+    items = [(s.sched_date, "점검", s.place, s.title) for s in scheds] \
           + [(p.work_date, (p.support_type or "기술지원").split(",")[0], p.site or "", p.title) for p in plans]
     items.sort()
 

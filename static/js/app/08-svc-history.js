@@ -82,22 +82,22 @@ async function renderServiceHistory(reuse){
     + item('장애 시간 합계', downMin ? fmtDuration(downMin) : '-', '', downMin ? 'sm' : 'zero sm')
     + item('합계', `${monthRows.length}건`, '함께 한 구분은 1건', 'total');
 
-  const tabName = {all:'전체', check:'점검', support:'기술지원', incident:'장애처리'}[_svhTab];
+  const tabName = {all:'전체', check:'점검', support:'기술지원', incident:'장애처리', percall:'퍼콜'}[_svhTab];
   $('svh-list-title').textContent = q ? `${ty}년 ${tabName} 검색 결과` : `${Number(tm)}월 ${tabName} 이력`;
 
-  const inTab = r => _svhTab === 'all' || (_svhTab === 'check' ? r.kinds.includes('점검')
+  const inTab = r => _svhTab === 'all' || (_svhTab === 'percall' ? r.percall : _svhTab === 'check' ? r.kinds.includes('점검')
     : _svhTab === 'incident' ? r.kinds.includes('장애처리') : r.kinds.some(k => k !== '점검' && k !== '장애처리'));
   const rows = (q ? entries.filter(r => hit(r.text)) : monthRows).filter(inTab);
   $('svh-list-sub').textContent = rows.length ? `${rows.length}건${q ? ` · ${ty}년 전체에서 찾음` : ''} · 함께 등록한 구분은 한 줄 · 줄을 누르면 입력 창이 열립니다` : '';
 
-  if(!rows.length){ el.innerHTML = `<div class="empty">${q ? `${ty}년에 "${esc($('svh-q').value.trim())}"(으)로 찾은 이력이 없습니다` : `${ty}년 ${Number(tm)}월에 등록된 ${{all:'', check:'점검 ', support:'기술지원 ', incident:'장애처리 '}[_svhTab]}이력이 없습니다`}</div>`; return; }
+  if(!rows.length){ el.innerHTML = `<div class="empty">${q ? `${ty}년에 "${esc($('svh-q').value.trim())}"(으)로 찾은 이력이 없습니다` : `${ty}년 ${Number(tm)}월에 등록된 ${{all:'', check:'점검 ', support:'기술지원 ', incident:'장애처리 ', percall:'퍼콜 '}[_svhTab]}이력이 없습니다`}</div>`; return; }
   const day = v => { const d = String(v || ''); if(d.length < 10) return '-';
     const w = '일월화수목금토'[new Date(Number(d.slice(0,4)), Number(d.slice(5,7)) - 1, Number(d.slice(8,10))).getDay()];
     return `${Number(d.slice(5,7))}/${Number(d.slice(8,10))} (${w})`; };   // 시간은 목록에 넣지 않음 (기술지원·장애처리 목록과 같게)
   el.innerHTML = `<div class="svh-table-wrap"><table class="wr-tbl sv-list">
     <thead><tr><th style="width:250px">구분</th><th style="width:100px">일자</th><th style="width:16%">사이트</th><th>제목</th><th style="width:100px">작업자</th><th style="width:200px">상태</th></tr></thead>
     <tbody>${rows.map(r => `<tr onclick="openEntry('${r.id}')">
-      <td><div class="svc-kind">${r.kinds.map(k => _svcKind(k)).join('')}</div></td>
+      <td><div class="svc-kind">${r.kinds.map(k => _svcKind(k)).join('')}${_leadBadge(r)}${_pcBadge(r)}</div></td>
       <td class="wr-date">${day(r.date)}</td>
       <td class="wr-site">${esc(r.site || '-')}</td>
       <td>${esc(r.title)}${r.sub ? `<div class="wp-purpose" title="${esc(r.sub)}">${esc(r.sub)}</div>` : ''}</td>
@@ -114,15 +114,15 @@ function buildSvcEntries(scheds, plans, incs, schedPlans = []){
   scheds.forEach(c => {
     const extra = (Array.isArray(c.extra_types) ? c.extra_types : String(c.extra_types || '').split(',')).filter(Boolean);
     const lp = planOf[c.id];                          // 점검에 함께 체크한 지원(작업자·작업 내용)
-    add({id: c.id, kinds: ['점검', ...extra], date: c.sched_date, site: c.site_name, title: c.title, sub: '',
+    add({id: c.id, kinds: ['점검', ...extra], date: c.sched_date, site: c.site_name, lead: c.lead || '', lead_kind: c.lead_kind || '', percall: !!c.percall, title: c.title, sub: '',
          worker: lp ? lp.worker : '', status: c.status, stCls: WP_ST_CLS[c.status] || 'b-gray', inc: null,
-         text: [c.site_name, c.title, c.memo, lp && lp.purpose, lp && lp.worker].join(' ')});
+         text: [c.site_name, c.title, c.memo, lp && lp.purpose, lp && lp.worker, c.lead ? (c.lead_kind || '동행') + ' ' + c.lead : '', c.percall ? '퍼콜' : ''].join(' ')});
   });
   plans.forEach(p => {
     if(p.from_schedule || byId[p.id]) return;          // 점검 줄에 이미 합쳐짐
-    add({id: p.id, kinds: _wpTypes(p), date: p.work_date, site: p.site, title: p.title, sub: '',
+    add({id: p.id, kinds: _wpTypes(p), date: p.work_date, site: p.site, title: p.title, sub: '', percall: !!p.percall,
          worker: p.worker, status: p.status, stCls: WP_ST_CLS[p.status] || 'b-gray', inc: null,
-         text: [p.site, p.title, p.purpose, p.worker].join(' ')});
+         text: [p.site, p.title, p.purpose, p.worker, p.percall ? '퍼콜' : ''].join(' ')});
   });
   incs.forEach(i => {
     const itext = [i.site, i.title, i.device, i.symptom, i.cause, i.action, i.worker, ...(i.parts || []).flatMap(x => [x.name, x.part_no, x.old_sn, x.new_sn])].join(' ');
@@ -132,10 +132,11 @@ function buildSvcEntries(scheds, plans, incs, schedPlans = []){
       r.inc = i; r.status = i.status; r.stCls = INC_ST_CLS[i.status] || 'b-gray';
       if(i.title && i.title !== r.title) r.sub = `장애: ${i.title}`;
       if(!r.worker) r.worker = i.worker;
+      r.percall = r.percall || !!i.percall;
       r.text += ' ' + itext;
       return;
     }
-    add({id: i.id, kinds: ['장애처리'], date: i.occurred_at, site: i.site, title: i.title, sub: i.device ? `장비: ${i.device}` : '',
+    add({id: i.id, kinds: ['장애처리'], date: i.occurred_at, site: i.site, title: i.title, sub: i.device ? `장비: ${i.device}` : '', percall: !!i.percall,
          worker: i.worker, status: i.status, stCls: INC_ST_CLS[i.status] || 'b-gray', inc: i, text: itext});
   });
   rows.forEach(r => { r.text = r.text.toLowerCase(); });
@@ -148,7 +149,9 @@ function renderSvhSiteStats(plans, incs, scheds, ym, siteNames){
   const year = ym.slice(0, 4);
   const selM = Number(ym.slice(5, 7));
   const months = Array.from({ length: 12 }, (_, i) => i + 1);
-  const showChk = _svhTab === 'all' || _svhTab === 'check', showSup = _svhTab === 'all' || _svhTab === 'support', showInc = _svhTab === 'all' || _svhTab === 'incident';
+  const pc = _svhTab === 'percall', all = _svhTab === 'all' || pc;          // 퍼콜 탭 = 퍼콜 건만 구분별로
+  if(pc){ plans = plans.filter(x => x.percall); incs = incs.filter(x => x.percall); scheds = scheds.filter(x => x.percall); }
+  const showChk = all || _svhTab === 'check', showSup = all || _svhTab === 'support', showInc = all || _svhTab === 'incident';
   const blank = () => ({ chk: Array(13).fill(0), sup: Array(13).fill(0), inc: Array(13).fill(0) });
 
   // { site: { chk:[연간,1월..12월], sup:[...], inc:[...] } }

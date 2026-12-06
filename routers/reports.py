@@ -29,8 +29,9 @@ DATA_START   = 4       # 데이터 첫 행
 PARTS_FONT   = 12      # 교체파트(E) 글자 크기 (양식 기본 15)
 TPL_ROWS     = 9       # 양식의 데이터 행 수 (4~12)
 COUNT_COLS   = ["F", "G", "H", "I", "J", "K", "L"]
-# 집계 열: 정기점검 F / 장애지원 G / 기술지원 요청건 H / 납품 I / 유선원격지원 J / 이전 K / 기타 L
-SUPPORT_COL  = {"기술지원": "H", "납품": "I", "유선원격": "J", "이전": "K", "기타": "L"}
+# 집계 열: 정기점검 F / 장애지원 G / 기술지원 요청건 H / 납품 I / 유선원격지원 J / 이전 K / 기타 L (실사도 L — 양식에 열이 없어 지원요약 앞에 [실사])
+SUPPORT_COL  = {"기술지원": "H", "납품": "I", "유선원격": "J", "이전": "K", "실사": "L", "기타": "L"}
+PERCALL_MARK = " (퍼콜)"      # 퍼콜 건은 지원요약 끝에
 WD = "월화수목금토일"
 
 
@@ -254,9 +255,12 @@ def build_weekly(eng_id: str, start: Optional[str], db: Session):
         n = _days_in(s.sched_date, s.end_date, mon, sun)          # 여러 날이면 이 주에 든 날 수만큼
         if not n:
             continue
-        r = row(s.sched_date, sites[s.site_id].name if s.site_id in sites else "")
+        r = row(s.sched_date, s.place)
         _span(r, s.end_date)
-        r["summary"] += _summary(s.title, s.memo, s.id in from_cal)
+        lines = _summary(s.title, s.memo, s.id in from_cal)
+        if s.percall and lines:
+            lines = [lines[0] + PERCALL_MARK] + lines[1:]
+        r["summary"] += lines
         check(r, s.id, "점검", s.sched_date, r["site"], s.title)
         r["planned"] = r["planned"] or s.status != "완료"
         r["counts"]["F"] += n
@@ -273,7 +277,8 @@ def build_weekly(eng_id: str, start: Optional[str], db: Session):
             continue
         r = row(p.work_date, p.site)
         _span(r, p.end_date)
-        r["summary"].append(p.title)                     # 포털에 저장된 제목(캘린더에서 가져온 건은 설명 첫 줄 → 사용자가 확인·수정)
+        tps = (p.support_type or "").split(",")
+        r["summary"].append(("[실사] " if "실사" in tps else "") + p.title + (PERCALL_MARK if p.percall else ""))   # 포털에 저장된 제목(캘린더에서 가져온 건은 설명 첫 줄 → 사용자가 확인·수정)
         check(r, p.id, "기술지원", p.work_date, r["site"], p.title)
         r["planned"] = r["planned"] or p.status != "완료"
         cols = [SUPPORT_COL[t] for t in (p.support_type or "").split(",") if t in SUPPORT_COL] or ["H"]
@@ -286,7 +291,7 @@ def build_weekly(eng_id: str, start: Optional[str], db: Session):
         if not _in(i.occurred_at, mon, sun):
             continue
         r = row(i.occurred_at, i.site)
-        r["summary"].append(i.title if "장애" in (i.title or "") else f"{i.title} 장애처리")
+        r["summary"].append((i.title if "장애" in (i.title or "") else f"{i.title} 장애처리") + (PERCALL_MARK if i.percall else ""))
         if not (i.entry_id and i.entry_id in unreviewed):   # 일정과 함께 등록한 장애는 그 일정 한 번만
             check(r, i.id, "장애처리", i.occurred_at, r["site"], i.title)
         r["counts"]["G"] += 1
@@ -299,7 +304,7 @@ def build_weekly(eng_id: str, start: Optional[str], db: Session):
     for s in Schedule.query(db).filter(Schedule.engineer_id == eng_id).all():
         if _in(s.sched_date, mon, sun) and s.status != "완료" and not _weekend(s.sched_date) and s.sched_date[:10] <= today:
             pending.append({"id": s.id, "kind": "점검", "date": s.sched_date[:10], "title": s.title,
-                            "site": sites[s.site_id].name if s.site_id in sites else ""})
+                            "site": s.place})
     for p in support_only(WorkPlan.query(db).filter(WorkPlan.engineer_id == eng_id)).all():
         if _in(p.work_date, mon, sun) and p.status != "완료" and not _weekend(p.work_date) and p.work_date[:10] <= today:
             pending.append({"id": p.id, "kind": "기술지원", "date": p.work_date[:10], "title": p.title, "site": p.site or ""})
@@ -326,7 +331,7 @@ def build_weekly(eng_id: str, start: Optional[str], db: Session):
     nxt = []      # (날짜, 사이트, 제목, 구분 목록, 일정 id)
     for s in Schedule.query(db).filter(Schedule.engineer_id == eng_id).all():
         if _in(s.sched_date, nmon, nsun):
-            nxt.append((s.sched_date[:10], sites[s.site_id].name if s.site_id in sites else "", s.title,
+            nxt.append((s.sched_date[:10], s.place, s.title,
                         ["점검"] + [t for t in (s.extra_types or "").split(",") if t], s.id))
     for p in support_only(WorkPlan.query(db).filter(WorkPlan.engineer_id == eng_id)).all():
         if _in(p.work_date, nmon, nsun):

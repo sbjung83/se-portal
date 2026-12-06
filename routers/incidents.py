@@ -162,7 +162,7 @@ def _downtime_min(start: str, end: str):
 
 def _inc_dict(i):
     return {
-        "id": i.id, "title": i.title, "site": i.site, "device": i.device,
+        "id": i.id, "title": i.title, "site": i.site, "device": i.device, "percall": bool(i.percall),
         "severity": i.severity, "status": i.status,
         "occurred_at": i.occurred_at, "recovered_at": i.recovered_at,
         "downtime_min": _downtime_min(i.occurred_at, i.recovered_at),
