@@ -1,11 +1,10 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
-from database import get_db, Schedule, Site, WorkPlan
+from database import get_db, Schedule, Site, WorkPlan, new_schedule, add_plan, remove
 from routers.incidents import sync_entry_status
 from pydantic import BaseModel
 from typing import Optional, List
 from datetime import datetime
-import uuid
 
 router = APIRouter(prefix="/api/engineers/{eng_id}/schedules", tags=["schedules"])
 
@@ -52,7 +51,7 @@ def list_schedules(
 ):
     now   = datetime.now()
     yr    = year or now.year
-    query = db.query(Schedule).filter(Schedule.engineer_id == eng_id)
+    query = Schedule.query(db).filter(Schedule.engineer_id == eng_id)
 
     if quarter:
         months = _quarter_months(quarter, yr)
@@ -73,7 +72,7 @@ def list_schedules(
 @router.get("/history")
 def list_schedule_history(eng_id: str, db: Session = Depends(get_db)):
     """완료된 점검 이력 반환"""
-    rows = db.query(Schedule).filter(
+    rows = Schedule.query(db).filter(
         Schedule.engineer_id == eng_id,
         Schedule.status == "완료"
     ).order_by(Schedule.sched_date.desc()).all()
@@ -83,7 +82,7 @@ def list_schedule_history(eng_id: str, db: Session = Depends(get_db)):
 def list_all_schedules(eng_id: str, year: Optional[int] = None, db: Session = Depends(get_db)):
     """연도 전체 일정 반환 (점검 일정 관리 페이지용)"""
     yr    = str(year or datetime.now().year)
-    rows  = db.query(Schedule).filter(
+    rows  = Schedule.query(db).filter(
         Schedule.engineer_id == eng_id,
         Schedule.sched_date.startswith(yr)
     ).order_by(Schedule.sched_date).all()
@@ -100,8 +99,8 @@ class ScheduleIn(BaseModel):
 @router.post("")
 def create_schedule(eng_id: str, data: ScheduleIn, db: Session = Depends(get_db)):
     _validate(db, eng_id, data.site_id, data.title, data.sched_date, data.sched_type, data.status)
-    sch = Schedule(id=str(uuid.uuid4()), engineer_id=eng_id, **data.dict())
-    db.add(sch); db.commit()
+    sch = new_schedule(db, eng_id, **data.dict())
+    db.commit()
     return _sch_dict(sch, db)
 
 # ── 여러 일정 한 번에 등록 (지난 일정 복사) ─────────
@@ -129,17 +128,12 @@ def create_schedules_bulk(eng_id: str, data: BulkIn, db: Session = Depends(get_d
         _validate(db, eng_id, None, it.title, it.sched_date, it.sched_type)
     created = []
     for it in data.items:
-        sch = Schedule(id=str(uuid.uuid4()), engineer_id=eng_id, site_id=it.site_id, title=it.title.strip(),
-                       sched_date=it.sched_date[:10], sched_type=it.sched_type, status="예정", memo=it.memo or "")
-        db.add(sch)
+        sch = new_schedule(db, eng_id, it.site_id, it.title.strip(), it.sched_date[:10], it.sched_type, "예정", it.memo or "")
         if it.copy_plan_from:
-            src = db.query(WorkPlan).filter(WorkPlan.id == it.copy_plan_from, WorkPlan.engineer_id == eng_id).first()
+            src = WorkPlan.query(db).filter(WorkPlan.id == it.copy_plan_from, WorkPlan.engineer_id == eng_id).first()
             if src and (src.worker or src.reviewer or src.mop_content):
-                db.add(WorkPlan(id=sch.id, engineer_id=eng_id, title=sch.title, work_date=sch.sched_date,
-                                site=names[it.site_id], worker=src.worker, reviewer=src.reviewer,
-                                purpose=src.purpose, impact=src.impact, prerequisites=src.prerequisites,
-                                mop_content=src.mop_content, verification=src.verification,
-                                rollback_plan=src.rollback_plan, status="예정", support_type=src.support_type))
+                add_plan(sch, **{f: getattr(src, f) for f in ("worker", "reviewer", "impact", "prerequisites",
+                                                               "mop_content", "verification", "rollback_plan")})
         created.append(sch)
     db.commit()
     return {"ok": True, "count": len(created), "items": [_sch_dict(s, db, names) for s in created]}
@@ -152,38 +146,24 @@ class ScheduleUpdate(BaseModel):
     status:     Optional[str] = None
     memo:       Optional[str] = None
 
-def sync_linked_plan(db, sch):
-    """연동 레코드(작업자·결재자·MOP 보관, id = 일정 id)를 일정의 날짜·상태·제목·사이트에 맞춘다 (시간 부분은 유지)."""
-    p = db.query(WorkPlan).filter(WorkPlan.id == sch.id, WorkPlan.engineer_id == sch.engineer_id).first()
-    if not p:
-        return
-    wd = p.work_date or ""
-    p.work_date = (sch.sched_date or "")[:10] + (wd[10:] if wd[10:11] == "T" else "")
-    p.status, p.title = sch.status, sch.title
-    site = db.query(Site).filter(Site.id == sch.site_id).first()
-    if site:
-        p.site = site.name
-
 @router.patch("/{sch_id}")
 def update_schedule(eng_id: str, sch_id: str, data: ScheduleUpdate, db: Session = Depends(get_db)):
-    sch = db.query(Schedule).filter(Schedule.id == sch_id, Schedule.engineer_id == eng_id).first()
+    sch = Schedule.query(db).filter(Schedule.id == sch_id, Schedule.engineer_id == eng_id).first()
     if not sch: raise HTTPException(404, detail="점검 일정을 찾을 수 없습니다")
     _validate(db, eng_id, data.site_id, data.title, data.sched_date, data.sched_type, data.status)
     for k, v in data.dict(exclude_none=True).items():
         setattr(sch, k, v)
     if data.status is not None:
         sync_entry_status(db, eng_id, sch.id, data.status)
-    sync_linked_plan(db, sch)
     db.commit()
     return _sch_dict(sch, db)
 
 @router.delete("/{sch_id}")
 def delete_schedule(eng_id: str, sch_id: str, db: Session = Depends(get_db)):
-    sch = db.query(Schedule).filter(Schedule.id == sch_id, Schedule.engineer_id == eng_id).first()
+    sch = Schedule.query(db).filter(Schedule.id == sch_id, Schedule.engineer_id == eng_id).first()
     if not sch: raise HTTPException(404, detail="점검 일정을 찾을 수 없습니다")
-    # 점검일정 모달에서 만든 작업자/결재자/MOP 보관 레코드(WorkPlan.id == Schedule.id)도 함께 삭제
-    db.query(WorkPlan).filter(WorkPlan.id == sch.id, WorkPlan.engineer_id == eng_id).delete()
-    db.delete(sch); db.commit()
+    remove(db, sch)          # 작업자/MOP(연동 레코드)도 함께, 함께 등록한 장애는 단독으로 남는다
+    db.commit()
     return {"ok": True}
 
 def _sch_dict(s, db, names: dict = None):

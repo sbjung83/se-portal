@@ -32,7 +32,7 @@ def upgrade():
         op.create_index("ix_entry_devices_device_id", "entry_devices", ["device_id"])
     devices = {r[0] for r in bind.execute(sa.text("SELECT id FROM devices"))}
     for table, kind in TABLES:
-        if "device_ids" not in {c["name"] for c in insp.get_columns(table)}:
+        if not insp.has_table(table) or "device_ids" not in {c["name"] for c in insp.get_columns(table)}:
             continue
         rows = bind.execute(sa.text(f"SELECT id, device_ids FROM {table} WHERE device_ids IS NOT NULL AND device_ids != ''")).fetchall()
         for entry_id, csv in rows:

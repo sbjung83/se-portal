@@ -4,7 +4,7 @@ from datetime import date
 
 import pytest
 
-from database import CalendarLink, Schedule, WorkPlan, Incident, CalendarEvent
+from database import CalendarLink, Schedule, WorkPlan, Incident, CalendarEvent, new_schedule
 from routers.gcal import parse_title, classify, parse_ics, desc_title, sync_engineer
 
 
@@ -116,66 +116,65 @@ def run(db, eng, *events):
 
 def test_inspection_import_default_title(db, eng, linked):
     run(db, eng, ev("e1", "[점검] 가나병원 - 테스터", "2026-12-02"))
-    s = db.query(Schedule).one()
+    s = Schedule.query(db).one()
     assert (s.title, s.sched_type, s.status, s.site_id) == ("정기점검", "월간", "예정", linked.id)
-    assert db.get(WorkPlan, s.id) is not None                  # 혼자 가도 작업자 연동 레코드
+    assert WorkPlan.query(db).filter(WorkPlan.id == s.id).first() is not None   # 혼자 가도 작업자(연동 레코드)
 
 
 def test_other_engineers_event_ignored(db, eng, linked):
     run(db, eng, ev("e1", "[점검] 가나병원 - 홍길동", "2026-12-02"))
-    assert db.query(Schedule).count() == 0
+    assert Schedule.query(db).count() == 0
 
 
 def test_support_import_title_from_description(db, eng, linked):
     run(db, eng, ev("e1", "[기술지원] 가나병원 - 테스터", "2026-12-02", desc="- 펌웨어 업그레이드\n상세"))
-    p = db.query(WorkPlan).filter(WorkPlan.id.startswith("wp-")).one()
+    p = WorkPlan.query(db).filter(WorkPlan.id.startswith("wp-")).one()
     assert p.title == "펌웨어 업그레이드"
     assert db.query(CalendarEvent).one().need_review is True
 
 
 def test_multi_day_import_and_update(db, eng, linked):
     run(db, eng, ev("e1", "[기술지원] 가나병원 - 테스터", "2026-11-30", end="2026-12-01"))
-    p = db.query(WorkPlan).one()
+    p = WorkPlan.query(db).one()
     assert p.end_date == "2026-12-01"
     run(db, eng, ev("e1", "[기술지원] 가나병원 - 테스터", "2026-11-30", end="2026-12-02"))
-    assert db.query(WorkPlan).one().end_date == "2026-12-02"   # 구글에서 늘리면 따라감
+    assert WorkPlan.query(db).one().end_date == "2026-12-02"   # 구글에서 늘리면 따라감
 
 
 def test_portal_edited_end_date_kept(db, eng, linked):
     run(db, eng, ev("e1", "[기술지원] 가나병원 - 테스터", "2026-11-30", end="2026-12-01"))
-    p = db.query(WorkPlan).one()
+    p = WorkPlan.query(db).one()
     p.end_date = "2026-12-03"                                  # 포털에서 직접 고침
     db.commit()
     run(db, eng, ev("e1", "[기술지원] 가나병원 - 테스터", "2026-11-30", end="2026-12-02"))
-    assert db.query(WorkPlan).one().end_date == "2026-12-03"
+    assert WorkPlan.query(db).one().end_date == "2026-12-03"
 
 
 def test_date_move_follows_google(db, eng, linked):
     run(db, eng, ev("e1", "[점검] 가나병원 - 테스터", "2026-12-02"))
     run(db, eng, ev("e1", "[점검] 가나병원 - 테스터", "2026-12-04"))
-    assert db.query(Schedule).one().sched_date == "2026-12-04"
+    assert Schedule.query(db).one().sched_date == "2026-12-04"
 
 
 def test_completed_inspection_kept_when_deleted_in_google(db, eng, linked):
     run(db, eng, ev("e1", "[점검] 가나병원 - 테스터", "2026-12-02"))
-    s = db.query(Schedule).one()
+    s = Schedule.query(db).one()
     s.status = "완료"
     db.commit()
     run(db, eng)                                               # 구글에서 사라짐
-    assert db.query(Schedule).count() == 1
+    assert Schedule.query(db).count() == 1
 
 
 def test_existing_portal_entry_is_adopted(db, eng, linked):
-    db.add(Schedule(id=str(uuid.uuid4()), site_id=linked.id, engineer_id=eng.id, title="직접 등록",
-                    sched_date="2026-12-02", status="예정"))
+    new_schedule(db, eng.id, linked.id, "직접 등록", "2026-12-02", status="예정")
     db.commit()
     run(db, eng, ev("e1", "[점검] 가나병원 - 테스터", "2026-12-02"))
-    assert db.query(Schedule).count() == 1
+    assert Schedule.query(db).count() == 1
     assert db.query(CalendarEvent).one().adopted is True
 
 
 def test_inspection_with_incident_links_incident(db, eng, linked):
     run(db, eng, ev("e1", "[점검/장애처리] 가나병원 - 테스터", "2026-12-02", desc="디스크 경고"))
-    s = db.query(Schedule).one()
-    inc = db.query(Incident).one()
+    s = Schedule.query(db).one()
+    inc = Incident.query(db).one()
     assert inc.entry_id == s.id and inc.status == "접수"

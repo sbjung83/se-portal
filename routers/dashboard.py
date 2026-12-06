@@ -19,15 +19,15 @@ def get_dashboard(eng_id: str, db: Session = Depends(get_db)):
     site_ids    = [s.id for s in sites if not s.archived]     # 보관한 사이트 장비는 워런티·EOS 에서 뺀다
     all_devices = db.query(Device).filter(Device.site_id.in_(site_ids)).all() if site_ids else []
     # 이번 달 서비스 지원 실적 (기술지원 = 작업계획, 장애처리 = Incident)
-    monthly_support = support_only(db.query(WorkPlan).filter(
+    monthly_support = support_only(WorkPlan.query(db).filter(
         WorkPlan.engineer_id == eng_id,
         WorkPlan.work_date.startswith(today_ym)
     )).count()
-    monthly_incidents = db.query(Incident).filter(
+    monthly_incidents = Incident.query(db).filter(
         Incident.engineer_id == eng_id,
         Incident.occurred_at.startswith(today_ym)
     ).count()
-    schedules_this_month = db.query(Schedule).filter(
+    schedules_this_month = Schedule.query(db).filter(
         Schedule.engineer_id == eng_id,
         Schedule.sched_date.startswith(today_ym)
     ).order_by(Schedule.sched_date).all()
@@ -68,18 +68,18 @@ def get_dashboard(eng_id: str, db: Session = Depends(get_db)):
     this_start = (now - timedelta(days=now.weekday())).strftime("%Y-%m-%d")         # 이번 주 월요일
     # 미완료는 다음 주 일요일까지 전부(지난 것 포함), 완료는 이번 주(월~일) 것만 함께 보낸다
     # → 대시보드에서 이번 주에 끝낸 일정이 사라지지 않고 흐리게 남는다.
-    week_scheds = db.query(Schedule).filter(
+    week_scheds = Schedule.query(db).filter(
         Schedule.engineer_id == eng_id, Schedule.sched_date != "",
         or_(and_(Schedule.status != "완료", Schedule.sched_date <= week_end),
             and_(Schedule.status == "완료", Schedule.sched_date >= this_start, Schedule.sched_date <= this_end + "T99"))
     ).order_by(Schedule.sched_date).all()
-    week_plans = support_only(db.query(WorkPlan).filter(
+    week_plans = support_only(WorkPlan.query(db).filter(
         WorkPlan.engineer_id == eng_id, WorkPlan.work_date != "",
         or_(and_(WorkPlan.status != "완료", WorkPlan.work_date <= week_end + "T99"),
             and_(WorkPlan.status == "완료", WorkPlan.work_date >= this_start, WorkPlan.work_date <= this_end + "T99"))
     )).order_by(WorkPlan.work_date).all()
     in_week = lambda col: and_(col >= this_start, col <= this_end + "T99")
-    open_incidents = db.query(Incident).filter(
+    open_incidents = Incident.query(db).filter(
         Incident.engineer_id == eng_id,
         or_(Incident.status != "완료",
             and_(Incident.status == "완료", or_(in_week(Incident.occurred_at), in_week(Incident.recovered_at))))
@@ -122,9 +122,9 @@ def _todo(db, eng_id, sites, today):
         if count:
             out.append({"key": key, "label": label, "count": count, "detail": detail, "go": go, "arg": arg})
     # 1) 날짜가 지났는데 완료하지 않은 점검·기술지원 (장애는 위 요약 칸 '미처리 장애')
-    late_s = db.query(Schedule).filter(Schedule.engineer_id == eng_id, Schedule.status != "완료",
+    late_s = Schedule.query(db).filter(Schedule.engineer_id == eng_id, Schedule.status != "완료",
                                        Schedule.sched_date != "", Schedule.sched_date < today).all()
-    late_w = support_only(db.query(WorkPlan).filter(WorkPlan.engineer_id == eng_id, WorkPlan.status != "완료",
+    late_w = support_only(WorkPlan.query(db).filter(WorkPlan.engineer_id == eng_id, WorkPlan.status != "완료",
                                                     WorkPlan.work_date != "", WorkPlan.work_date < today)).all()
     oldest = lambda rows, col: min(getattr(r, col)[:10] for r in rows)
     add("late_sched", "지연된 점검", len(late_s), f"가장 오래된 일정 {oldest(late_s, 'sched_date')}" if late_s else "", "schedule-mgmt")

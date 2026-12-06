@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
 from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy.orm import Session
-from database import get_db, Site, Device, Access, Report, Note, Schedule, Issue, SiteChecklist, WorkPlan, Incident
+from database import get_db, Site, Device, Access, Report, Note, Schedule, Issue, SiteChecklist, WorkPlan, Incident, remove
 import secure_store
 from routers.auth import get_current_user
 from routers.site_checklist import _is_done as _cl_is_done, _cl_dict
@@ -146,11 +146,6 @@ def update_site(eng_id: str, site_id: str, data: SiteUpdate, db: Session = Depen
         dup = db.query(Site).filter(Site.engineer_id == eng_id, Site.name == upd["name"], Site.id != site_id).first()
         if dup:
             raise HTTPException(400, detail="같은 이름의 사이트가 이미 있습니다")
-        old = site.name
-        if old != upd["name"]:
-            # 기술지원/장애처리는 사이트명을 문자열로 저장 → 이름 변경 시 함께 갱신 (월별 통계 연결 유지)
-            db.query(WorkPlan).filter(WorkPlan.engineer_id == eng_id, WorkPlan.site == old).update({"site": upd["name"]})
-            db.query(Incident).filter(Incident.engineer_id == eng_id, Incident.site == old).update({"site": upd["name"]})
     for k, v in upd.items():
         setattr(site, k, v)
     db.commit()
@@ -168,9 +163,14 @@ def site_delete_summary(eng_id: str, site_id: str, db: Session = Depends(get_db)
 def delete_site(eng_id: str, site_id: str, db: Session = Depends(get_db)):
     site = db.query(Site).filter(Site.id == site_id, Site.engineer_id == eng_id).first()
     if not site: raise HTTPException(404)
-    sched_ids = [x.id for x in site.schedules]
-    if sched_ids:   # 점검일정 연동 레코드(작업자/MOP 보관) 정리
-        db.query(WorkPlan).filter(WorkPlan.id.in_(sched_ids), WorkPlan.engineer_id == eng_id).delete(synchronize_session=False)
+    # 점검 일정은 함께 지우고(함께 등록한 장애는 단독으로 남김), 기술지원·장애는 사이트 이름을 고객사 이름으로 남긴다
+    name = site.name
+    for e in list(site.entries):
+        if e.is_check:
+            remove(db, Schedule(e))
+        if e not in db.deleted:
+            e.site_id, e.customer = None, name
+    db.flush()
     db.delete(site); db.commit()
     # 업로드된 점검표 파일 정리
     site_dir = os.path.realpath(os.path.join(UPLOAD_DIR, eng_id, site_id))
@@ -188,9 +188,9 @@ def site_overview(eng_id: str, site_id: str, db: Session = Depends(get_db)):
     pending = sorted((x for x in s.schedules if x.status != "완료"), key=lambda x: x.sched_date)
     done    = sorted((x for x in s.schedules if x.status == "완료"), key=lambda x: x.sched_date, reverse=True)
     issues  = sorted((i for i in s.issues if i.status != "완료"), key=lambda i: i.created_at or "")
-    plans = support_only(db.query(WorkPlan).filter(WorkPlan.engineer_id == eng_id, WorkPlan.site == s.name)) \
+    plans = support_only(WorkPlan.query(db).filter(WorkPlan.engineer_id == eng_id, WorkPlan.site == s.name)) \
         .order_by(WorkPlan.work_date.desc()).limit(5).all()
-    incs = db.query(Incident).filter(Incident.engineer_id == eng_id, Incident.site == s.name) \
+    incs = Incident.query(db).filter(Incident.engineer_id == eng_id, Incident.site == s.name) \
         .order_by(Incident.occurred_at.desc()).limit(5).all()
     idx = eos_match.load_index(db)
     eos = sorted(({"id": d.id, "name": d.name, "os": d.os, **m} for d in s.devices
@@ -312,22 +312,22 @@ def device_history(eng_id: str, site_id: str, dev_id: str, db: Session = Depends
     dev = db.query(Device).filter(Device.id == dev_id, Device.site_id == site_id).first()
     if not dev: raise HTTPException(404, detail="장비를 찾을 수 없습니다")
     from database import EntryDevice
-    linked_to = {(k, e) for k, e in db.query(EntryDevice.kind, EntryDevice.entry_id).filter(EntryDevice.device_id == dev_id)}
-    has = lambda kind, obj: (kind, obj.id) in linked_to
+    linked_to = {e for (e,) in db.query(EntryDevice.entry_id).filter(EntryDevice.device_id == dev_id)}
+    has = lambda kind, obj: obj.e.id in linked_to         # 점검·기술지원·장애가 같은 입력이면 연결도 하나
     name, sn = (dev.name or "").strip().lower(), (dev.serial_no or "").strip().lower()
     out, linked = [], set()
-    for x in db.query(Schedule).filter(Schedule.engineer_id == eng_id, Schedule.site_id == site_id).all():
+    for x in Schedule.query(db).filter(Schedule.engineer_id == eng_id, Schedule.site_id == site_id).all():
         if has("schedule", x):
             linked.add(x.id)
             out.append({"date": x.sched_date or "", "kinds": ["점검"] + [t for t in (x.extra_types or "").split(",") if t],
                         "title": x.title, "status": x.status, "open_id": x.id, "detail": x.memo or "", "parts": []})
-    for p in db.query(WorkPlan).filter(WorkPlan.engineer_id == eng_id, WorkPlan.site == s.name,
+    for p in WorkPlan.query(db).filter(WorkPlan.engineer_id == eng_id, WorkPlan.site == s.name,
                                        WorkPlan.id.startswith("wp-")).all():
         if has("workplan", p):
             linked.add(p.id)
             out.append({"date": p.work_date or "", "kinds": [t for t in (p.support_type or "기술지원").split(",") if t],
                         "title": p.title, "status": p.status, "open_id": p.id, "detail": p.purpose or "", "parts": []})
-    for i in db.query(Incident).filter(Incident.engineer_id == eng_id, Incident.site == s.name).all():
+    for i in Incident.query(db).filter(Incident.engineer_id == eng_id, Incident.site == s.name).all():
         parts = load_parts(i.parts)
         txt = (i.device or "").lower()
         legacy = (name and name in txt) or (sn and (sn in txt or any(sn in (str(q.get("old_sn", "")) + " " + str(q.get("new_sn", ""))).lower() for q in parts)))

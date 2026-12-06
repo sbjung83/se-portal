@@ -1,12 +1,11 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from sqlalchemy import or_
-from database import get_db, Incident
+from database import get_db, Incident, new_incident, remove
 from pydantic import BaseModel
 from typing import Optional, List
 from datetime import datetime
 import json
-import uuid
 
 router = APIRouter(prefix="/api/engineers/{eng_id}/incidents", tags=["incidents"])
 
@@ -42,7 +41,7 @@ def clean_parts(parts) -> str:
 def sync_entry_status(db, eng_id: str, entry_id: str, status: str):
     """점검 일정/기술지원의 완료 체크를 함께 등록된 장애 처리 상태에 반영 (상태는 하나로 맞춘다).
     완료 → 장애도 '완료', 완료 취소 → 완료였던 장애는 '처리중'."""
-    inc = db.query(Incident).filter(Incident.engineer_id == eng_id, Incident.entry_id == entry_id).first()
+    inc = Incident.query(db).filter(Incident.engineer_id == eng_id, Incident.entry_id == entry_id).first()
     if not inc or not status:
         return
     if status == "완료":
@@ -63,7 +62,7 @@ def load_parts(raw) -> list:
 def list_incidents(eng_id: str, month: Optional[str] = None, status: Optional[str] = None,
                    q: Optional[str] = None, db: Session = Depends(get_db)):
     """month: 'YYYY-MM' (발생 일시 기준), status: 접수/처리중/완료, q: 제목·사이트·장비 검색"""
-    query = db.query(Incident).filter(Incident.engineer_id == eng_id)
+    query = Incident.query(db).filter(Incident.engineer_id == eng_id)
     if month:
         query = query.filter(Incident.occurred_at.startswith(month))
     if status:
@@ -82,9 +81,9 @@ def _entry_kinds(db, eng_id: str, ids: set) -> dict:
         return {}
     from database import Schedule, WorkPlan
     out = {}
-    for s in db.query(Schedule).filter(Schedule.engineer_id == eng_id, Schedule.id.in_(ids)):
+    for s in Schedule.query(db).filter(Schedule.engineer_id == eng_id, Schedule.id.in_(ids)):
         out[s.id] = ["점검"] + [t for t in (s.extra_types or "").split(",") if t]
-    for w in db.query(WorkPlan).filter(WorkPlan.engineer_id == eng_id, WorkPlan.id.in_(ids), WorkPlan.id.startswith("wp-")):
+    for w in WorkPlan.query(db).filter(WorkPlan.engineer_id == eng_id, WorkPlan.id.in_(ids), WorkPlan.id.startswith("wp-")):
         out[w.id] = [t for t in (w.support_type or "").split(",") if t] or ["기술지원"]
     return out
 
@@ -108,9 +107,8 @@ class IncidentIn(BaseModel):
 @router.post("")
 def create_incident(eng_id: str, data: IncidentIn, db: Session = Depends(get_db)):
     d = data.dict(exclude={"parts"})
-    inc = Incident(id=str(uuid.uuid4()), engineer_id=eng_id,
-                   created_at=datetime.now().strftime("%Y-%m-%d"), parts=clean_parts(data.parts), **d)
-    db.add(inc); db.commit()
+    inc = new_incident(db, eng_id, created_at=datetime.now().strftime("%Y-%m-%d"), parts=clean_parts(data.parts), **d)
+    db.commit()
     return _inc_dict(inc)
 
 
@@ -132,7 +130,7 @@ class IncidentUpdate(BaseModel):
 
 @router.patch("/{inc_id}")
 def update_incident(eng_id: str, inc_id: str, data: IncidentUpdate, db: Session = Depends(get_db)):
-    inc = db.query(Incident).filter(Incident.id == inc_id, Incident.engineer_id == eng_id).first()
+    inc = Incident.query(db).filter(Incident.id == inc_id, Incident.engineer_id == eng_id).first()
     if not inc:
         raise HTTPException(404, detail="장애 기록을 찾을 수 없습니다")
     for k, v in data.dict(exclude_none=True, exclude={"parts"}).items():
@@ -145,10 +143,10 @@ def update_incident(eng_id: str, inc_id: str, data: IncidentUpdate, db: Session 
 
 @router.delete("/{inc_id}")
 def delete_incident(eng_id: str, inc_id: str, db: Session = Depends(get_db)):
-    inc = db.query(Incident).filter(Incident.id == inc_id, Incident.engineer_id == eng_id).first()
+    inc = Incident.query(db).filter(Incident.id == inc_id, Incident.engineer_id == eng_id).first()
     if not inc:
         raise HTTPException(404, detail="장애 기록을 찾을 수 없습니다")
-    db.delete(inc); db.commit()
+    remove(db, inc); db.commit()      # 함께 등록한 점검·기술지원은 남는다
     return {"ok": True}
 
 
@@ -338,7 +336,7 @@ def download_incident_report(eng_id: str, inc_id: str, db: Session = Depends(get
     from urllib.parse import quote
     from fastapi.responses import StreamingResponse
     from database import Engineer
-    inc = db.query(Incident).filter(Incident.id == inc_id, Incident.engineer_id == eng_id).first()
+    inc = Incident.query(db).filter(Incident.id == inc_id, Incident.engineer_id == eng_id).first()
     if not inc:
         raise HTTPException(404, detail="장애 기록을 찾을 수 없습니다")
     eng = db.query(Engineer).filter(Engineer.id == eng_id).first()

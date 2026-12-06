@@ -1,17 +1,18 @@
-"""점검 일정과 기술지원을 같은 입력 창으로 다루기 위한 통합 저장 API.
+"""점검·기술지원·장애처리 공통 입력 창의 저장 API. 입력 1건 = entries 1줄 (database.Entry).
 
 구분(types)은 여러 개 고를 수 있다: 점검 / 기술지원 / 장애처리 / 납품 / 유선원격 / 이전 / 기타
- - '점검'이 들어 있으면 점검 일정(Schedule)으로 저장하고, 함께 고른 지원 구분은 Schedule.extra_types 에 둔다.
-   작업자·결재자·세부 작업계획은 id 가 같은 WorkPlan 레코드(연동 레코드)에 보관한다.
- - '점검'이 없으면 기술지원(WorkPlan, id 'wp-…')으로 저장하고 구분은 support_type 에 쉼표로 이어 둔다.
- - 수정하면서 '점검' 체크가 바뀌면 다른 쪽 표로 옮긴다(구글 캘린더 연결도 따라 옮김).
- - '장애처리'가 들어 있으면 장애처리 보고서(Incident)를 함께 저장한다. 점검/기술지원과 같이 고르면
-   Incident.entry_id 에 그 일정의 id 를 두고, 장애처리만 고르면 Incident 1건만 만든다(entry_id 빈 값, 이때 일정 id = 장애 id).
-   체크를 풀고 저장하면 보고서(Incident)는 지운다.
+ - '점검'이 들어 있으면 is_check, 함께 고른 지원 구분은 support. 작업자·세부 작업계획이 있으면 has_plan.
+ - '점검'이 없으면 기술지원 입력(id 'wp-…', 구분은 support 에 쉼표로).
+ - '장애처리'가 들어 있으면 장애 보고서 칸(inc_*)을 채운다. 장애처리만 고르면 id = 장애 id.
+   체크를 풀고 저장하면 보고서 칸을 비운다.
+ - 구분이 바뀌어 점검 ↔ 기술지원 ↔ 장애처리만 사이를 오가면 예전처럼 id 가 바뀐다(화면이 'wp-' 로 기술지원을 구분하고,
+   목록·캘린더가 그 id 를 쓰므로). 구글 캘린더 연결도 새 id 로 옮긴다.
 """
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
-from database import get_db, Site, Schedule, WorkPlan, CalendarEvent, Incident, Device, Engineer, get_device_ids, set_device_ids
+from database import (get_db, Site, Schedule, WorkPlan, CalendarEvent, Incident, Device, Engineer, Entry,
+                      get_device_ids, set_device_ids, entry_of, rekey, set_site_name, PLAN_COLS)
+from database import _clear_incident, _split_when
 from routers.incidents import PartIn, clean_parts, load_parts
 from pydantic import BaseModel
 from typing import Optional, List
@@ -123,23 +124,12 @@ def _from_workplan(p: WorkPlan, sites):
 
 
 def _find(db, eng_id, entry_id):
-    """(점검 일정, 기술지원/연동 레코드, 장애 기록). entry_id 는 일정 id 또는 장애 id.
-    일정과 함께 등록된 장애의 id 를 주면 그 일정을 찾아 준다."""
-    def base(i):
-        sch = db.query(Schedule).filter(Schedule.id == i, Schedule.engineer_id == eng_id).first()
-        plan = db.query(WorkPlan).filter(WorkPlan.id == i, WorkPlan.engineer_id == eng_id).first()
-        if plan is not None and sch is None and not plan.id.startswith("wp-"):
-            plan = None                                   # 일정이 지워지고 남은 연동 레코드
-        return sch, plan
-    sch, plan = base(entry_id)
-    if sch or plan:
-        inc = db.query(Incident).filter(Incident.engineer_id == eng_id, Incident.entry_id == entry_id) \
-                .order_by(Incident.occurred_at).first()
-        return sch, plan, inc
-    inc = db.query(Incident).filter(Incident.id == entry_id, Incident.engineer_id == eng_id).first()
-    if inc is not None and inc.entry_id:
-        sch, plan = base(inc.entry_id)                    # 일정이 지워졌으면 장애처리만 한 건으로 본다
-    return sch, plan, inc
+    """(점검 일정, 기술지원/연동 레코드, 장애 기록) 보기 — 모두 같은 입력 한 줄. entry_id 는 입력 id 또는 장애 id."""
+    e = entry_of(db, eng_id, entry_id)
+    if e is None:
+        return None, None, None
+    return (Schedule(e) if e.is_check else None, WorkPlan(e) if e.has_plan else None,
+            Incident(e) if e.inc_id else None)
 
 
 @router.get("/{entry_id}")
@@ -242,91 +232,79 @@ def _save(db, eng_id: str, data: EntryIn, entry_id: Optional[str]):
     old_sch, old_plan, old_inc = _find(db, eng_id, entry_id) if entry_id else (None, None, None)
     if entry_id and not old_sch and not old_plan and not old_inc:
         raise HTTPException(404, detail="일정을 찾을 수 없습니다")
+    e = next((o.e for o in (old_sch, old_plan, old_inc) if o is not None), None)
     base_id = old_sch.id if old_sch else (old_plan.id if old_plan else None)     # 고치기 전 일정 id
+    old_inc_id = old_inc.id if old_inc is not None else None
 
     # 대상 장비: 고른 사이트의 장비만. 안 보냈으면(None) 기존 값 유지, 사이트가 없으면 비움
     if data.device_ids is None:
-        dev_ids = next((ids for ids in (get_device_ids(db, o) for o in (old_sch, old_plan, old_inc)) if ids), [])
+        dev_ids = get_device_ids(db, e) if e is not None else []
     else:
         dev_ids = list(dict.fromkeys(x for x in data.device_ids if x))
     devs = db.query(Device).filter(Device.site_id == site.id, Device.id.in_(dev_ids)).all() if (site and dev_ids) else []
     dev_ids = [x for x in dev_ids if any(d.id == x for d in devs)]
     # 여러 날 일정의 마지막 날: 안 보냈으면 기존 값(점검 ↔ 기술지원으로 옮겨도 따라감), 날짜와 같거나 빠르면 하루짜리
-    end = end_in if end_in is not None else next((o.end_date for o in (old_sch, old_plan) if o is not None and o.end_date), "")
+    end = end_in if end_in is not None else ((e.end_date or "") if (old_sch or old_plan) else "")
     end = end if end and end > day else ""
 
+    # id: 같은 구분(점검 / 기술지원 / 장애처리만)이면 그대로, 바뀌면 예전 규칙대로 새 id
     if is_check:
-        sch = old_sch
-        if sch is None:
-            sch = Schedule(id=str(uuid.uuid4()), engineer_id=eng_id)
-            db.add(sch)
-        sch.site_id, sch.title, sch.sched_date, sch.sched_type = site.id, title, day, sched_type
-        sch.status, sch.memo, sch.extra_types = status, data.memo or "", ",".join(supports)
-        sch.end_date = end
-        set_device_ids(db, sch, dev_ids)
-        plan = old_plan if old_sch else None            # 연동 레코드(id = 일정 id)
-        if plan is None and (has_plan_vals or tm):
-            plan = WorkPlan(id=sch.id, engineer_id=eng_id, purpose="", support_type="기술지원")
-            db.add(plan)
-        if plan is not None:
-            plan.title, plan.work_date, plan.site, plan.status = title, when, site_name, status
-            for f, v in plan_vals.items():
-                setattr(plan, f, v)
-        if old_plan is not None and not old_sch:         # 기술지원 → 점검으로 옮김
-            db.delete(old_plan)
-        new_id, kind = sch.id, "schedule"
-    elif inc_only:                                       # 장애처리만 → 일정 쪽 레코드는 없앤다
-        for o in (old_plan, old_sch):
-            if o is not None:
-                db.delete(o)
-        new_id, kind = None, "incident"
+        new_id, kind = (e.id if old_sch else str(uuid.uuid4())), "schedule"
+    elif inc_only:
+        new_id, kind = (old_inc_id or str(uuid.uuid4())), "incident"
     else:
-        plan = old_plan if (old_plan and not old_sch) else None
-        if plan is None:
-            plan = WorkPlan(id=f"wp-{uuid.uuid4().hex[:8]}", engineer_id=eng_id)
-            db.add(plan)
-        plan.title, plan.work_date, plan.site, plan.status = title, when, site_name, status
-        plan.purpose, plan.support_type = data.memo or "", ",".join(supports)
-        plan.end_date = end
-        set_device_ids(db, plan, dev_ids)
+        new_id, kind = (e.id if (old_plan and not old_sch) else f"wp-{uuid.uuid4().hex[:8]}"), "workplan"
+    if e is None:
+        e = Entry(id=new_id, engineer_id=eng_id, inc_id="")
+        db.add(e)
+    else:
+        rekey(db, e, new_id)
+
+    e.title, e.status, e.is_check = title, status, is_check
+    if site:
+        e.site_id, e.customer = site.id, ""
+    else:
+        set_site_name(e, site_name)
+    if inc_only:                                         # 장애처리만: 날짜·시간 = 발생 일시, 일정 쪽 칸은 비움
+        _split_when(e, occurred)
+        e.sched_type, e.support, e.memo, e.end_date, e.has_plan = "월간", "", "", "", False
+        for f in PLAN_COLS:
+            setattr(e, f, "")
+    else:
+        e.day, e.time, e.end_date, e.memo = day, tm, end, data.memo or ""
+        e.sched_type = sched_type if is_check else "월간"
+        e.support = ",".join(supports)
+        # 점검의 작업자·세부 작업계획(예전 연동 레코드): 이미 있었거나 쓸 내용·시간이 있으면 둔다
+        e.has_plan = (not is_check) or bool(old_sch and old_plan) or has_plan_vals or bool(tm)
         for f, v in plan_vals.items():
-            setattr(plan, f, v)
-        if old_sch is not None:                          # 점검 → 기술지원으로 옮김
-            if old_plan is not None:
-                db.delete(old_plan)
-            db.delete(old_sch)
-        new_id, kind = plan.id, "workplan"
+            setattr(e, f, v if e.has_plan else "")
+    set_device_ids(db, e, dev_ids)
 
     inc_id = ""
     if has_inc:                                          # 장애처리 보고서
-        inc = old_inc
-        if inc is None:
-            inc = Incident(id=str(uuid.uuid4()), engineer_id=eng_id, created_at=datetime.now().strftime("%Y-%m-%d"))
-            db.add(inc)
-        inc.title = title if inc_only else ((data.inc_title or "").strip() or title)
-        inc.site, inc.worker, inc.device = site_name, plan_vals["worker"].strip(), (data.inc_device or "").strip()
-        set_device_ids(db, inc, dev_ids)
-        if not inc.device and devs:                      # 장애 장비 칸이 비었으면 고른 장비 이름으로
-            inc.device = ", ".join(d.name for d in devs if d.id in dev_ids)
-        inc.severity = data.inc_severity or "보통"
-        inc.status = "처리중" if recovered and (data.inc_status or "접수") == "접수" else (data.inc_status or "접수")
-        inc.occurred_at, inc.recovered_at = occurred, recovered
+        if not e.inc_id:
+            e.inc_id = new_id if inc_only else str(uuid.uuid4())
+            e.inc_created = datetime.now().strftime("%Y-%m-%d")
+        e.inc_title = title if inc_only else ((data.inc_title or "").strip() or title)
+        e.inc_worker, e.inc_device = plan_vals["worker"].strip(), (data.inc_device or "").strip()
+        if not e.inc_device and devs:                    # 장애 장비 칸이 비었으면 고른 장비 이름으로
+            e.inc_device = ", ".join(d.name for d in devs if d.id in dev_ids)
+        e.inc_severity = data.inc_severity or "보통"
+        e.inc_status = "처리중" if recovered and (data.inc_status or "접수") == "접수" else (data.inc_status or "접수")
+        e.occurred_at, e.recovered_at = occurred, recovered
         for f in INC_TEXT_FIELDS:
-            setattr(inc, f, getattr(data, f) or "")
+            setattr(e, f, getattr(data, f) or "")
         if data.inc_parts is not None:                   # 안 보냈으면 기존 파트 기록 유지
-            inc.parts = clean_parts(data.inc_parts)
-        inc.entry_id = "" if inc_only else new_id
-        inc_id = inc.id
-        if inc_only:
-            new_id = inc.id
-    elif old_inc is not None:                            # 체크를 풀었으면 보고서를 지운다
-        db.delete(old_inc)
+            e.parts = clean_parts(data.inc_parts)
+        inc_id = e.inc_id
+    elif e.inc_id:                                       # 체크를 풀었으면 보고서를 지운다
+        _clear_incident(e)
 
     # 공통 입력 창에서 저장 = 사용자가 내용을 확인한 것 → 구글 캘린더 동기화가 더는 내용을 덮어쓰지 않고, 주간보고서는 이 내용을 쓴다
-    seen_ids = [x for x in (base_id, old_inc.id if old_inc is not None else None, new_id, inc_id) if x]
+    seen_ids = [x for x in (base_id, old_inc_id, new_id, inc_id) if x]
     for ev in db.query(CalendarEvent).filter(CalendarEvent.engineer_id == eng_id, CalendarEvent.target_id.in_(seen_ids)):
         ev.need_review = False
-    old_target = base_id or (old_inc.id if old_inc is not None else None)   # 구글 캘린더가 가리키던 레코드
+    old_target = base_id or old_inc_id                   # 구글 캘린더가 가리키던 레코드
     if old_target and new_id != old_target:              # 구글 캘린더 연결도 새 레코드로 옮긴다 (장애처리만 남기면 장애로)
         for ev in db.query(CalendarEvent).filter(CalendarEvent.engineer_id == eng_id, CalendarEvent.target_id == old_target):
             ev.target_id, ev.target_type = new_id, kind

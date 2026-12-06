@@ -90,12 +90,17 @@ class Site(Base):
     accesses   = relationship("Access",        back_populates="site", cascade="all, delete")
     reports    = relationship("Report",        back_populates="site", cascade="all, delete")
     notes      = relationship("Note",          back_populates="site", cascade="all, delete")
-    schedules  = relationship("Schedule",      back_populates="site", cascade="all, delete")
+    entries    = relationship("Entry",         back_populates="site")      # 점검·기술지원·장애 (사이트 삭제는 sites.delete_site 가 정리)
     issues     = relationship("Issue",         back_populates="site", cascade="all, delete")
     checklists = relationship("SiteChecklist", back_populates="site", cascade="all, delete")
     racks      = relationship("Rack", cascade="all, delete")
     rack_rooms = relationship("RackRoom", cascade="all, delete")
     support_contracts = relationship("SupportContract", cascade="all, delete")
+
+    @property
+    def schedules(self):
+        """이 사이트의 점검 일정 (Schedule 보기)."""
+        return [Schedule(e) for e in self.entries if e.is_check]
 
 class Device(Base):
     __tablename__ = "devices"
@@ -118,12 +123,10 @@ class Device(Base):
     entry_links = relationship("EntryDevice", cascade="all, delete")   # 점검·기술지원·장애의 대상 장비 연결
 
 class EntryDevice(Base):
-    """점검 일정·기술지원·장애처리 ↔ 대상 장비 (장비별 이력, 공통 입력 창 '대상 장비').
-    kind = schedule / workplan / incident — 점검 일정과 작업자 연동 레코드(WorkPlan)가 같은 id 를 쓰므로 구분이 필요.
-    pos = 고른 순서. 읽고 쓰기는 get_device_ids / set_device_ids. 기록을 지우면 after_flush 가 연결도 지운다.
-    (2026-12-05 마이그레이션 0003 전에는 각 표의 device_ids 열에 쉼표로 이어 썼다.)"""
+    """점검·기술지원·장애처리 입력(entries) ↔ 대상 장비 (장비별 이력, 공통 입력 창 '대상 장비').
+    pos = 고른 순서. 읽고 쓰기는 get_device_ids / set_device_ids. 입력을 지우면 after_flush 가 연결도 지운다.
+    (마이그레이션 0003 전에는 각 표의 device_ids 쉼표 열, 0004 전에는 kind(schedule/workplan/incident) 칸이 있었다.)"""
     __tablename__ = "entry_devices"
-    kind      = Column(String, primary_key=True)
     entry_id  = Column(String, primary_key=True)
     device_id = Column(String, ForeignKey("devices.id"), primary_key=True, index=True)
     pos       = Column(Integer, default=0)
@@ -253,19 +256,51 @@ class Note(Base):
     site    = relationship("Site", back_populates="notes")
 
 # ── 점검 일정 ─────────────────────────────────
-class Schedule(Base):
-    __tablename__ = "schedules"
-    id          = Column(String, primary_key=True)
-    site_id     = Column(String, ForeignKey("sites.id"), nullable=False)
-    engineer_id = Column(String, ForeignKey("engineers.id"), nullable=False)
-    title       = Column(String, nullable=False)
-    sched_date  = Column(String, nullable=False)
-    sched_type  = Column(String, default="월간")   # 월간 / 분기 / 특별
-    status      = Column(String, default="예정")   # 예정 / 완료
-    memo        = Column(Text, default="")
-    extra_types = Column(String, default="")        # 점검과 함께 한 지원 구분(쉼표로 이어 씀): 기술지원/납품/유선원격/이전/기타
-    end_date    = Column(String, default="")        # 여러 날 일정의 마지막 날 "YYYY-MM-DD" (하루면 빈 값) — 주간보고서 '11/30~12/01'
-    site        = relationship("Site", back_populates="schedules")
+class Entry(Base):
+    """점검 일정·기술지원·장애처리 입력 1건 = 1줄 (공통 입력 창 1건, 서비스 지원 이력 1줄).
+    2026-12-06 마이그레이션 0004 전에는 schedules / workplans(작업자·MOP 연동 레코드 포함) / incidents 세 표였고,
+    지금도 코드는 아래 Schedule / WorkPlan / Incident '보기'로 그때와 같은 모양으로 읽고 쓴다.
+     - 점검: is_check. 함께 고른 지원 구분은 support. 작업자·세부 작업계획(연동 레코드)이 있으면 has_plan.
+     - 기술지원(점검 아님): support(기술지원/납품/…, 쉼표), has_plan 항상 True, id 는 'wp-…' (화면이 이것으로 구분).
+     - 장애처리: inc_id 가 있으면 장애 보고서가 붙어 있다(inc_* 칸). 장애처리만 한 건은 id == inc_id.
+    날짜·상태·제목·사이트는 한 곳에만 있어 서로 맞출 일이 없다."""
+    __tablename__ = "entries"
+    id            = Column(String, primary_key=True)
+    engineer_id   = Column(String, ForeignKey("engineers.id"), nullable=False, index=True)
+    day           = Column(String, default="", index=True)   # "YYYY-MM-DD" (장애처리만 한 건은 발생일)
+    time          = Column(String, default="")               # "HH:MM" (선택)
+    end_date      = Column(String, default="")               # 여러 날 일정의 마지막 날 (하루면 빈 값)
+    site_id       = Column(String, ForeignKey("sites.id"), nullable=True, index=True)
+    customer      = Column(String, default="")               # 사이트로 등록되지 않은 고객사 이름 (site_id 가 없을 때)
+    title         = Column(String, nullable=False, default="")
+    status        = Column(String, default="예정")            # 예정 / 완료
+    is_check      = Column(Boolean, default=False)            # 구분 '점검'
+    sched_type    = Column(String, default="월간")            # 월간 / 분기 / 특별 (점검)
+    support       = Column(String, default="")               # 기술지원/납품/유선원격/이전/기타 (쉼표)
+    has_plan      = Column(Boolean, default=False)            # 작업자·세부 작업계획(예전 WorkPlan 레코드)이 있음
+    memo          = Column(Text, default="")                 # 점검 메모 / 기술지원 작업 목적
+    worker        = Column(String, default="")
+    reviewer      = Column(String, default="")
+    impact        = Column(Text, default="")
+    prerequisites = Column(Text, default="")
+    mop_content   = Column(Text, default="")
+    verification  = Column(Text, default="")
+    rollback_plan = Column(Text, default="")
+    inc_id        = Column(String, default="", index=True)   # 장애 보고서 id (없으면 빈 값) — 장애 API·캘린더가 쓰는 id
+    inc_title     = Column(String, default="")
+    inc_device    = Column(String, default="")
+    inc_severity  = Column(String, default="보통")            # 긴급/높음/보통/낮음
+    inc_status    = Column(String, default="접수")            # 접수/처리중/완료
+    occurred_at   = Column(String, default="")               # "YYYY-MM-DDTHH:MM"
+    recovered_at  = Column(String, default="")
+    inc_worker    = Column(String, default="")
+    symptom       = Column(Text, default="")
+    cause         = Column(Text, default="")
+    action        = Column(Text, default="")
+    prevention    = Column(Text, default="")
+    parts         = Column(Text, default="")                 # 사용(교체) 파트 JSON [{name, part_no, qty, old_sn, new_sn, note}]
+    inc_created   = Column(String, default="")
+    site          = relationship("Site", back_populates="entries")
 
 # ── 사이트 이슈 ───────────────────────────────
 class Issue(Base):
@@ -303,47 +338,6 @@ class WorkLog(Base):
     title       = Column(String, nullable=False)
     body        = Column(Text, default="")
     engineer    = relationship("Engineer", back_populates="logs")
-
-# ── 작업 계획 ─────────────────────────────────
-class WorkPlan(Base):
-    __tablename__ = "workplans"
-    id            = Column(String, primary_key=True)
-    engineer_id   = Column(String, ForeignKey("engineers.id"), nullable=True)
-    title         = Column(String, nullable=False)
-    work_date     = Column(String, default="")
-    site          = Column(String, default="")
-    worker        = Column(String, default="")
-    reviewer      = Column(String, default="")
-    purpose       = Column(Text, default="")
-    impact        = Column(Text, default="")
-    prerequisites = Column(Text, default="")
-    mop_content   = Column(Text, default="")
-    verification  = Column(Text, default="")
-    rollback_plan = Column(Text, default="")
-    status        = Column(String, default="예정")       # 예정 / 완료 (점검 일정과 같음)
-    support_type  = Column(String, default="기술지원")   # 기술지원/납품/유선원격/이전/기타 — 여러 개면 쉼표로 이어 씀 (주간보고서 열 구분)
-    end_date      = Column(String, default="")           # 여러 날 일정의 마지막 날 (하루면 빈 값)
-
-# ── 장애처리 ─────────────────────────────────
-class Incident(Base):
-    __tablename__ = "incidents"
-    id           = Column(String, primary_key=True)
-    engineer_id  = Column(String, ForeignKey("engineers.id"), nullable=True)
-    title        = Column(String, nullable=False)
-    site         = Column(String, default="")        # 사이트명 (WorkPlan과 동일 방식)
-    device       = Column(String, default="")        # 장애 장비/시스템
-    severity     = Column(String, default="보통")    # 긴급/높음/보통/낮음
-    status       = Column(String, default="접수")    # 접수/처리중/완료
-    occurred_at  = Column(String, default="")        # 발생 일시 "YYYY-MM-DDTHH:MM"
-    recovered_at = Column(String, default="")        # 복구 일시
-    worker       = Column(String, default="")        # 처리자
-    symptom      = Column(Text, default="")          # 장애 증상
-    cause        = Column(Text, default="")          # 원인
-    action       = Column(Text, default="")          # 조치 내용
-    prevention   = Column(Text, default="")          # 재발 방지 대책
-    created_at   = Column(String, default="")
-    entry_id     = Column(String, default="")        # 함께 등록한 점검 일정/기술지원의 id (routers/entries.py). 비면 장애처리만 한 건
-    parts        = Column(Text, default="")          # 사용(교체) 파트 JSON 목록: [{name, part_no, qty, old_sn, new_sn, note}]
 
 class LabServer(Base):
     """사내 테스트 서버 접속 정보 (routers/lab.py)."""
@@ -748,10 +742,10 @@ class WeeklyRemark(Base):
     text        = Column(Text, default="")
 
 def _ensure_column(table: str, column: str, ddl: str):
-    """기존 테이블에 열이 없으면 추가 (create_all은 열 추가를 하지 않음)."""
+    """기존 테이블에 열이 없으면 추가 (create_all은 열 추가를 하지 않음). 없어진 표(0004 의 schedules 등)는 건너뜀."""
     with engine.begin() as conn:
         cols = [r[1] for r in conn.exec_driver_sql(f"PRAGMA table_info({table})")]
-        if column not in cols:
+        if cols and column not in cols:
             conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
 
 BASELINE_REV = "0001"      # Alembic 기준점 (migrations/versions/0001_baseline.py)
@@ -815,22 +809,7 @@ def init_db():
     _migrate(engine, was_empty)
     _prune_entry_devices()
     _ensure_admin()
-    _unify_workplan_status()
     _encrypt_access_passwords()
-    _sync_linked_plans()
-
-def _sync_linked_plans():
-    """점검 일정의 연동 레코드(WorkPlan.id == Schedule.id)를 일정의 날짜·상태·제목에 맞춘다 (시간 부분은 유지).
-    예전에는 목록의 완료 체크·구글 캘린더 날짜 이동이 일정만 바꿔 연동 레코드가 어긋났다."""
-    with engine.begin() as conn:
-        conn.exec_driver_sql("""
-            UPDATE workplans SET
-              work_date = (SELECT substr(s.sched_date, 1, 10) FROM schedules s WHERE s.id = workplans.id) || substr(work_date, 11),
-              status    = (SELECT s.status FROM schedules s WHERE s.id = workplans.id),
-              title     = (SELECT s.title  FROM schedules s WHERE s.id = workplans.id)
-            WHERE id IN (SELECT s.id FROM schedules s WHERE s.id = workplans.id AND s.engineer_id = workplans.engineer_id
-                           AND (substr(s.sched_date, 1, 10) != substr(workplans.work_date, 1, 10)
-                                OR s.status != workplans.status OR s.title != workplans.title))""")
 
 def _ensure_admin():
     """관리자가 한 명도 없으면 가장 먼저 가입한 계정을 관리자로 둔다 (여러 번 실행해도 같음)."""
@@ -840,12 +819,6 @@ def _ensure_admin():
         first = conn.exec_driver_sql("SELECT id FROM users ORDER BY created_at LIMIT 1").scalar()
         if first:
             conn.exec_driver_sql("UPDATE users SET is_admin = 1 WHERE id = ?", (first,))
-
-def _unify_workplan_status():
-    """기술지원 상태를 점검 일정과 같은 2단계로: 작업완료 → 완료, 계획중/결재대기/승인완료 → 예정 (여러 번 실행해도 같음)."""
-    with engine.begin() as conn:
-        conn.exec_driver_sql("UPDATE workplans SET status='완료' WHERE status='작업완료'")
-        conn.exec_driver_sql("UPDATE workplans SET status='예정' WHERE status IS NULL OR status NOT IN ('예정','완료')")
 
 def _encrypt_access_passwords():
     """평문으로 남아 있는 사이트 접속 비밀번호를 암호화해 다시 저장 (이미 암호화된 행은 건너뜀)."""
@@ -862,46 +835,388 @@ def _encrypt_access_passwords():
         db.close()
 
 
+
+
+# ── 점검 일정 / 기술지원 / 장애처리 '보기' ─────────────────────
+# 저장은 entries 한 표(Entry)지만, 코드는 예전 세 표와 같은 이름·모양으로 읽고 쓴다.
+#   Schedule.query(db).filter(Schedule.sched_date.startswith("2026-12"))  ← 클래스 속성 = SQL 식, 객체 속성 = 값
+#   만들기 new_schedule / new_workplan / new_incident, 지우기 remove(db, 보기) — db.add / db.delete 대신.
+from sqlalchemy import case as _case, select as _select, func as _func, or_ as _or, and_ as _and
+from sqlalchemy.orm import object_session as _osess
+
+
+class _F:
+    """보기 속성: 클래스에서 읽으면 Entry 의 SQL 식, 객체에서 읽으면 값."""
+    def __init__(self, col, get=None, put=None):
+        self.col, self.get, self.put = col, get, put
+
+    def __get__(self, obj, cls):
+        if obj is None:
+            return self.col() if callable(self.col) else getattr(Entry, self.col)
+        return self.get(obj.e) if self.get else getattr(obj.e, self.col)
+
+    def __set__(self, obj, v):
+        if self.put:
+            self.put(obj.e, v)
+        elif callable(self.col):
+            raise AttributeError("읽기 전용 속성")
+        else:
+            setattr(obj.e, self.col, v)
+
+
+def _site_name_sql():
+    return _func.coalesce(_select(Site.name).where(Site.id == Entry.site_id).correlate(Entry).scalar_subquery(),
+                          Entry.customer)
+
+
+def site_label(e) -> str:
+    """입력의 사이트(고객사) 이름."""
+    if e.site_id:
+        site = e.site if e.site is not None else (_osess(e).get(Site, e.site_id) if _osess(e) else None)
+        if site is not None:
+            return site.name or ""
+    return e.customer or ""
+
+
+def set_site_name(e, name):
+    """이름으로 사이트를 찾아 연결하고, 없으면 고객사 이름으로 둔다 (예전 기술지원·장애의 사이트 칸)."""
+    name = name or ""
+    db = _osess(e)
+    site = db.query(Site).filter(Site.engineer_id == e.engineer_id, Site.name == name).first() if (db and name) else None
+    if site is not None:
+        e.site_id, e.customer = site.id, ""
+    else:
+        e.site_id, e.customer = None, name
+
+
+def _split_when(e, v):
+    v = v or ""
+    e.day, e.time = v[:10], (v[11:16] if v[10:11] == "T" else "")
+
+
+def _when(e) -> str:
+    return (e.day or "") + (f"T{e.time}" if e.time else "")
+
+
+class _View:
+    __slots__ = ("e",)
+
+    def __init__(self, e):
+        object.__setattr__(self, "e", e)
+
+    def __setattr__(self, k, v):
+        if not hasattr(type(self), k):
+            raise AttributeError(f"{type(self).__name__} 에 {k} 칸이 없습니다")
+        object.__setattr__(self, k, v)
+
+    def __eq__(self, other):
+        return type(other) is type(self) and other.e is self.e
+
+    def __hash__(self):
+        return hash((type(self).__name__, id(self.e)))
+
+    def __repr__(self):
+        return f"<{type(self).__name__} {self.id}>"
+
+    @classmethod
+    def query(cls, db):
+        return _VQ(cls, db.query(Entry).filter(cls._scope()))
+
+
+class _VQ:
+    """Entry 쿼리를 보기로 감싸 돌려준다 (filter·order_by·limit 은 그대로 넘긴다)."""
+    def __init__(self, view, q):
+        self.view, self.q = view, q
+
+    def filter(self, *a):
+        return _VQ(self.view, self.q.filter(*a))
+
+    def order_by(self, *a):
+        return _VQ(self.view, self.q.order_by(*a))
+
+    def limit(self, n):
+        return _VQ(self.view, self.q.limit(n))
+
+    def all(self):
+        return [self.view(e) for e in self.q.all()]
+
+    def first(self):
+        e = self.q.first()
+        return self.view(e) if e is not None else None
+
+    def count(self):
+        return self.q.count()
+
+    def one(self):
+        return self.view(self.q.one())
+
+    def __iter__(self):
+        return iter(self.all())
+
+
+class Schedule(_View):
+    """점검 일정 보기 (예전 schedules 표)."""
+    __slots__ = ()
+    id          = _F("id")
+    engineer_id = _F("engineer_id")
+    site_id     = _F("site_id", put=lambda e, v: (setattr(e, "site_id", v), setattr(e, "customer", "")))
+    title       = _F("title")
+    sched_date  = _F("day")
+    sched_type  = _F("sched_type")
+    status      = _F("status")
+    memo        = _F("memo")
+    extra_types = _F("support")
+    end_date    = _F("end_date")
+    site        = property(lambda self: self.e.site)
+
+    @staticmethod
+    def _scope():
+        return Entry.is_check == True  # noqa: E712
+
+
+class WorkPlan(_View):
+    """기술지원 / 점검 일정의 작업자·세부 작업계획 보기 (예전 workplans 표 — 연동 레코드는 id = 일정 id)."""
+    __slots__ = ()
+    id            = _F("id")
+    engineer_id   = _F("engineer_id")
+    title         = _F("title")
+    status        = _F("status")
+    end_date      = _F("end_date")
+    work_date     = _F(lambda: _case((Entry.time != "", Entry.day + "T" + Entry.time), else_=Entry.day), _when, _split_when)
+    site          = _F(_site_name_sql, site_label, set_site_name)
+    purpose       = _F("memo", lambda e: "" if e.is_check else (e.memo or ""),
+                       lambda e, v: None if e.is_check else setattr(e, "memo", v))
+    support_type  = _F("support", lambda e: "기술지원" if e.is_check else (e.support or "기술지원"),
+                       lambda e, v: None if e.is_check else setattr(e, "support", v))
+    worker        = _F("worker")
+    reviewer      = _F("reviewer")
+    impact        = _F("impact")
+    prerequisites = _F("prerequisites")
+    mop_content   = _F("mop_content")
+    verification  = _F("verification")
+    rollback_plan = _F("rollback_plan")
+
+    @staticmethod
+    def _scope():
+        return Entry.has_plan == True  # noqa: E712
+
+
+def _set_occurred(e, v):
+    e.occurred_at = v or ""
+    if not (e.is_check or e.has_plan):                  # 장애처리만 한 건은 발생 일시가 곧 입력의 날짜·시간
+        _split_when(e, (v or "")[:16])
+
+
+class Incident(_View):
+    """장애처리 보고서 보기 (예전 incidents 표). id = inc_id, entry_id = 함께 등록한 점검·기술지원의 id."""
+    __slots__ = ()
+    id           = _F("inc_id")
+    engineer_id  = _F("engineer_id")
+    title        = _F("inc_title")
+    site         = _F(_site_name_sql, site_label, set_site_name)
+    device       = _F("inc_device")
+    severity     = _F("inc_severity")
+    status       = _F("inc_status")
+    occurred_at  = _F("occurred_at", put=_set_occurred)
+    recovered_at = _F("recovered_at")
+    worker       = _F("inc_worker")
+    symptom      = _F("symptom")
+    cause        = _F("cause")
+    action       = _F("action")
+    prevention   = _F("prevention")
+    parts        = _F("parts")
+    created_at   = _F("inc_created")
+    entry_id     = _F(lambda: _case((_or(Entry.is_check == True, Entry.has_plan == True), Entry.id), else_=""),  # noqa: E712
+                      lambda e: e.id if (e.is_check or e.has_plan) else "")
+
+    @staticmethod
+    def _scope():
+        return Entry.inc_id != ""
+
+
+PLAN_COLS = ("worker", "reviewer", "impact", "prerequisites", "mop_content", "verification", "rollback_plan")
+INC_COLS = ("inc_id", "inc_title", "inc_device", "occurred_at", "recovered_at", "inc_worker",
+            "symptom", "cause", "action", "prevention", "parts", "inc_created")
+
+
+def entry_of(db, eng_id, any_id):
+    """입력 id 또는 장애 id 로 Entry 를 찾는다."""
+    if not any_id:
+        return None
+    return db.query(Entry).filter(Entry.engineer_id == eng_id, _or(Entry.id == any_id, Entry.inc_id == any_id)) \
+             .order_by(_case((Entry.id == any_id, 0), else_=1)).first()
+
+
+def new_schedule(db, engineer_id, site_id, title, sched_date, sched_type="월간", status="예정", memo="",
+                 extra_types="", end_date="", id=None) -> Schedule:
+    import uuid as _uuid
+    e = Entry(id=id or str(_uuid.uuid4()), engineer_id=engineer_id, site_id=site_id, customer="", title=title,
+              day=(sched_date or "")[:10], time="", sched_type=sched_type or "월간", status=status or "예정",
+              memo=memo or "", support=extra_types or "", end_date=end_date or "", is_check=True, has_plan=False)
+    db.add(e)
+    return Schedule(e)
+
+
+def add_plan(sch: Schedule, **vals) -> WorkPlan:
+    """점검 일정에 작업자·세부 작업계획(연동 레코드)을 붙인다. work_date 를 주면 시간만 쓴다."""
+    e = sch.e
+    e.has_plan = True
+    wd = vals.pop("work_date", None)
+    if wd and wd[:10] == e.day and wd[10:11] == "T":
+        e.time = wd[11:16]
+    for k in PLAN_COLS:
+        if k in vals:
+            setattr(e, k, vals[k] or "")
+    return WorkPlan(e)
+
+
+def new_workplan(db, engineer_id, title, work_date="", site="", status="예정", support_type="기술지원", purpose="",
+                 end_date="", id=None, **plan) -> WorkPlan:
+    import uuid as _uuid
+    e = Entry(id=id or f"wp-{_uuid.uuid4().hex[:8]}", engineer_id=engineer_id, title=title, status=status or "예정",
+              support=support_type or "기술지원", memo=purpose or "", end_date=end_date or "", is_check=False, has_plan=True)
+    db.add(e)
+    _split_when(e, work_date)
+    set_site_name(e, site)
+    for k in PLAN_COLS:
+        setattr(e, k, plan.get(k) or "")
+    return WorkPlan(e)
+
+
+def new_incident(db, engineer_id, title, entry: "Entry" = None, site="", occurred_at="", worker="", device="",
+                 severity="보통", status="접수", recovered_at="", symptom="", cause="", action="", prevention="",
+                 parts="", created_at="", id=None) -> Incident:
+    """장애 보고서를 만든다. entry 를 주면 그 입력(점검·기술지원)에 붙이고, 없으면 장애처리만 한 입력을 새로 만든다."""
+    import uuid as _uuid
+    iid = id or str(_uuid.uuid4())
+    if entry is None:
+        entry = Entry(id=iid, engineer_id=engineer_id, title=title, status="완료" if status == "완료" else "예정",
+                      is_check=False, has_plan=False, support="")
+        db.add(entry)
+        set_site_name(entry, site)
+    vals = dict(inc_id=iid, inc_title=title, inc_device=device or "", inc_severity=severity or "보통",
+                inc_status=status or "접수", recovered_at=recovered_at or "", inc_worker=worker or "",
+                symptom=symptom or "", cause=cause or "", action=action or "", prevention=prevention or "",
+                parts=parts or "", inc_created=created_at or "")
+    for k, v in vals.items():
+        setattr(entry, k, v)
+    inc = Incident(entry)
+    inc.occurred_at = occurred_at or ""
+    return inc
+
+
+def _clear_incident(e):
+    for k in INC_COLS:
+        setattr(e, k, "")
+    e.inc_severity, e.inc_status = "보통", "접수"
+
+
+def rekey(db, e, new_id):
+    """입력의 id 를 바꾼다 (점검 ↔ 기술지원 ↔ 장애처리만 으로 구분이 바뀔 때 — 예전에는 다른 표로 옮기며 새 id 가 생겼다).
+    대상 장비 연결은 따라가고, 구글 캘린더 연결은 부르는 쪽이 정한다."""
+    old = e.id
+    if not new_id or new_id == old:
+        return
+    db.flush()
+    db.query(EntryDevice).filter(EntryDevice.entry_id == old).update({"entry_id": new_id}, synchronize_session=False)
+    e.id = new_id
+    db.flush()
+
+
+def detach_incident(db, inc: Incident) -> Incident:
+    """점검·기술지원에 붙은 장애를 떼어 '장애처리만 한 건'으로 남긴다 (예전 inc.entry_id = '')."""
+    e = inc.e
+    if not (e.is_check or e.has_plan):
+        return inc
+    n = Entry(id=e.inc_id, engineer_id=e.engineer_id, title=e.inc_title or e.title,
+              status="완료" if e.inc_status == "완료" else "예정", is_check=False, has_plan=False, support="",
+              site_id=e.site_id, customer=e.customer, inc_severity=e.inc_severity, inc_status=e.inc_status)
+    for k in INC_COLS:
+        setattr(n, k, getattr(e, k))
+    db.add(n)
+    _split_when(n, (e.occurred_at or "")[:16])
+    db.flush()
+    for r in db.query(EntryDevice).filter(EntryDevice.entry_id == e.id).all():
+        db.add(EntryDevice(entry_id=n.id, device_id=r.device_id, pos=r.pos))
+    _clear_incident(e)
+    return Incident(n)
+
+
+def attach_incident(db, inc: Incident, target) -> Incident:
+    """장애처리만 한 건을 점검·기술지원 입력(target: Entry 또는 보기)에 붙인다 (예전 inc.entry_id = 일정 id)."""
+    src, dst = inc.e, (target.e if isinstance(target, _View) else target)
+    if src is dst:
+        return inc
+    for k in INC_COLS:
+        setattr(dst, k, getattr(src, k))
+    dst.inc_severity, dst.inc_status = src.inc_severity, src.inc_status
+    db.flush()
+    if not db.query(EntryDevice).filter(EntryDevice.entry_id == dst.id).first():
+        for r in db.query(EntryDevice).filter(EntryDevice.entry_id == src.id).all():
+            db.add(EntryDevice(entry_id=dst.id, device_id=r.device_id, pos=r.pos))
+    db.delete(src)
+    return Incident(dst)
+
+
+def remove(db, v):
+    """보기 하나를 지운다 — 예전에 그 표의 레코드 하나를 지운 것과 같은 결과.
+    점검 일정·기술지원을 지우면 함께 등록된 장애는 '장애처리만 한 건'으로 남고, 장애를 지우면 일정은 남는다."""
+    e = v.e
+    if isinstance(v, Incident):
+        if e.is_check or e.has_plan:
+            _clear_incident(e)
+        else:
+            db.delete(e)
+        return
+    if isinstance(v, WorkPlan) and e.is_check:            # 점검 일정의 연동 레코드만 지움
+        e.has_plan = False
+        for k in PLAN_COLS:
+            setattr(e, k, "")
+        e.time = ""
+        return
+    if e.inc_id:                                          # 장애 기록은 단독으로 남긴다
+        e.is_check, e.has_plan, e.support = False, False, ""
+        for k in PLAN_COLS:
+            setattr(e, k, "")
+        e.memo, e.end_date, e.title = "", "", e.inc_title or e.title
+        e.status = "완료" if e.inc_status == "완료" else "예정"
+        _split_when(e, (e.occurred_at or "")[:16])
+        rekey(db, e, e.inc_id)
+        return
+    db.delete(e)
+
+
 # ── 대상 장비 연결 (entry_devices) ─────────────────────────────
-def entry_kind(obj) -> str:
-    return {"Schedule": "schedule", "WorkPlan": "workplan", "Incident": "incident"}[type(obj).__name__]
+def _eid(obj):
+    return obj.e.id if isinstance(obj, _View) else obj.id
 
 
 def get_device_ids(db, obj) -> list:
-    """기록(점검 일정·기술지원·장애)에 연결된 장비 id 목록 (고른 순서)."""
+    """입력(Entry 또는 보기)에 연결된 장비 id 목록 (고른 순서)."""
     if obj is None:
         return []
-    rows = db.query(EntryDevice).filter(EntryDevice.kind == entry_kind(obj), EntryDevice.entry_id == obj.id) \
-             .order_by(EntryDevice.pos).all()
+    rows = db.query(EntryDevice).filter(EntryDevice.entry_id == _eid(obj)).order_by(EntryDevice.pos).all()
     return [r.device_id for r in rows]
 
 
 def set_device_ids(db, obj, ids):
-    """기록의 대상 장비를 ids 로 통째로 바꾼다 (중복 제거, 순서 유지). 장비가 있는지는 부르는 쪽에서 확인."""
-    kind = entry_kind(obj)
-    db.query(EntryDevice).filter(EntryDevice.kind == kind, EntryDevice.entry_id == obj.id).delete(synchronize_session=False)
+    """입력의 대상 장비를 ids 로 통째로 바꾼다 (중복 제거, 순서 유지). 장비가 있는지는 부르는 쪽에서 확인."""
+    eid = _eid(obj)
+    db.query(EntryDevice).filter(EntryDevice.entry_id == eid).delete(synchronize_session=False)
     for pos, dev_id in enumerate(dict.fromkeys(x for x in ids if x)):
-        db.add(EntryDevice(kind=kind, entry_id=obj.id, device_id=dev_id, pos=pos))
+        db.add(EntryDevice(entry_id=eid, device_id=dev_id, pos=pos))
 
 
 @event.listens_for(_OrmSession, "after_flush")
 def _drop_entry_links(session, ctx):
-    """점검 일정·기술지원·장애 기록을 지우면 대상 장비 연결도 지운다 (사이트 삭제 등 cascade 포함)."""
-    gone = [(entry_kind(o), o.id) for o in session.deleted if type(o).__name__ in ("Schedule", "WorkPlan", "Incident")]
-    if not gone:
-        return
-    conn = session.connection()
-    for kind in {k for k, _ in gone}:
-        ids = [i for k, i in gone if k == kind]
-        conn.execute(_sa_delete(EntryDevice).where(EntryDevice.kind == kind, EntryDevice.entry_id.in_(ids)))
+    """입력을 지우면 대상 장비 연결도 지운다 (사이트 삭제 등 cascade 포함)."""
+    gone = [o.id for o in session.deleted if isinstance(o, Entry)]
+    if gone:
+        session.connection().execute(_sa_delete(EntryDevice).where(EntryDevice.entry_id.in_(gone)))
 
 
 def _prune_entry_devices():
-    """기록이나 장비가 없어진 연결 정리 (query().delete() 처럼 위 이벤트를 거치지 않고 지운 경우)."""
+    """입력이나 장비가 없어진 연결 정리 (query().delete() 처럼 위 이벤트를 거치지 않고 지운 경우)."""
     with engine.begin() as conn:
-        conn.exec_driver_sql("""
-            DELETE FROM entry_devices WHERE
-              device_id NOT IN (SELECT id FROM devices)
-              OR (kind = 'schedule' AND entry_id NOT IN (SELECT id FROM schedules))
-              OR (kind = 'workplan' AND entry_id NOT IN (SELECT id FROM workplans))
-              OR (kind = 'incident' AND entry_id NOT IN (SELECT id FROM incidents))""")
+        conn.exec_driver_sql("DELETE FROM entry_devices WHERE device_id NOT IN (SELECT id FROM devices) "
+                             "OR entry_id NOT IN (SELECT id FROM entries)")

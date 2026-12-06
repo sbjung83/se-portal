@@ -17,6 +17,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from database import get_db, SessionLocal, Engineer, Site, Schedule, WorkPlan, Incident, CalendarLink, CalendarEvent
+from database import new_schedule, add_plan, new_workplan, new_incident, remove, attach_incident, detach_incident
 from pydantic import BaseModel
 from typing import Optional
 from datetime import datetime, date, timedelta
@@ -24,7 +25,6 @@ from zoneinfo import ZoneInfo
 import re, uuid, logging, html
 import httpx
 import secure_store
-from routers.schedules import sync_linked_plan
 
 router = APIRouter(prefix="/api/engineers/{eng_id}/calendar", tags=["calendar"])
 log = logging.getLogger("uvicorn.error")
@@ -249,7 +249,7 @@ def review_ids(db, eng_id: str) -> set:
     for r in db.query(CalendarEvent).filter(CalendarEvent.engineer_id == eng_id, CalendarEvent.state == ST_DONE,
                                             CalendarEvent.need_review == True):  # noqa: E712
         ids.add(r.target_id)
-        ids |= {i.id for i in db.query(Incident).filter(Incident.engineer_id == eng_id, Incident.entry_id == r.target_id)}
+        ids |= {i.id for i in Incident.query(db).filter(Incident.engineer_id == eng_id, Incident.entry_id == r.target_id)}
     return ids
 
 
@@ -261,25 +261,27 @@ def _find_incident(db, eng, row: CalendarEvent, site):
     """같은 날·같은 사이트의 장애처리만 한 건(일정과 연결되지 않고, 다른 캘린더 일정과도 연결되지 않은 것)."""
     names = {_norm(row.customer)} | ({_norm(site.name)} if site else set())
     used = _used_ids(db, eng)
-    return next((i for i in db.query(Incident).filter(Incident.engineer_id == eng.id).order_by(Incident.created_at).all()
+    return next((i for i in Incident.query(db).filter(Incident.engineer_id == eng.id).order_by(Incident.created_at).all()
                  if not (i.entry_id or "") and (i.occurred_at or "")[:10] == row.event_date
                  and _norm(i.site) in names and i.id not in used), None)
 
 
-def _new_incident(db, eng, row: CalendarEvent, site, entry_id: str = ""):
-    """캘린더 일정으로 장애처리 1건을 만든다. 같은 날·같은 사이트의 장애처리만 한 건이 있으면 그것을 쓴다."""
+def _new_incident(db, eng, row: CalendarEvent, site, entry=None):
+    """캘린더 일정으로 장애처리 1건을 만든다 (entry = 함께 등록할 점검·기술지원 보기, 없으면 장애처리만).
+    같은 날·같은 사이트의 장애처리만 한 건이 있으면 그것을 쓴다(entry 가 있으면 거기에 붙인다)."""
     inc = _find_incident(db, eng, row, site)
     if inc is not None:
-        inc.entry_id = entry_id
-        if not entry_id:
+        if entry is not None:
+            inc = attach_incident(db, inc, entry)
+        else:
             _apply_desc(inc, "", row.description, only_empty=True)
         return inc, True
-    inc = Incident(id=str(uuid.uuid4()), engineer_id=eng.id, title=desc_title(row.description, f"{row.customer} 장애처리"),
-                   site=site.name if site else row.customer, severity="보통", status="접수",
-                   occurred_at=row.event_date, worker=row.workers or eng.name,
-                   symptom="" if entry_id else (row.description or ""),
-                   created_at=datetime.now(KST).strftime("%Y-%m-%d"), entry_id=entry_id)
-    db.add(inc)
+    inc = new_incident(db, eng.id, desc_title(row.description, f"{row.customer} 장애처리"),
+                       entry=entry.e if entry is not None else None,
+                       site=site.name if site else row.customer, severity="보통", status="접수",
+                       occurred_at=row.event_date, worker=row.workers or eng.name,
+                       symptom="" if entry is not None else (row.description or ""),
+                       created_at=datetime.now(KST).strftime("%Y-%m-%d"))
     return inc, False
 
 
@@ -295,7 +297,7 @@ def _inc_in_use(inc: Incident, desc: str) -> bool:
 
 
 def _linked_incidents(db, obj):
-    return db.query(Incident).filter(Incident.engineer_id == obj.engineer_id, Incident.entry_id == obj.id).all()
+    return Incident.query(db).filter(Incident.engineer_id == obj.engineer_id, Incident.entry_id == obj.id).all()
 
 
 def _move_incident(inc: Incident, old_date: str, new_date: str, site_name: str):
@@ -312,11 +314,11 @@ def _find_existing(db, eng, row: CalendarEvent, site):
         return _find_incident(db, eng, row, site)
     used = _used_ids(db, eng)
     if row.kind == KIND_SCHEDULE:
-        cands = db.query(Schedule).filter(Schedule.engineer_id == eng.id, Schedule.site_id == site.id,
+        cands = Schedule.query(db).filter(Schedule.engineer_id == eng.id, Schedule.site_id == site.id,
                                           Schedule.sched_date == row.event_date).all()
     else:
         names = {_norm(row.customer)} | ({_norm(site.name)} if site else set())
-        cands = [w for w in db.query(WorkPlan).filter(WorkPlan.engineer_id == eng.id, WorkPlan.id.startswith("wp-"),
+        cands = [w for w in WorkPlan.query(db).filter(WorkPlan.engineer_id == eng.id, WorkPlan.id.startswith("wp-"),
                                                       WorkPlan.work_date == row.event_date).all() if _norm(w.site) in names]
     return next((c for c in cands if c.id not in used), None)
 
@@ -340,7 +342,7 @@ def _make_target(db, eng, row: CalendarEvent, site, sub: str, extra=(), inc: boo
             old.end_date = row.end_date                 # 여러 날 일정이면 마지막 날도
         row.need_review = False                         # 포털에 이미 있던 건은 사용자가 쓴 내용
         if inc and row.kind != KIND_INCIDENT and not _linked_incidents(db, old):
-            _, found = _new_incident(db, eng, row, site, entry_id=old.id)
+            _, found = _new_incident(db, eng, row, site, entry=old)
             row.need_review = not found
         return
     row.adopted = False
@@ -352,35 +354,32 @@ def _make_target(db, eng, row: CalendarEvent, site, sub: str, extra=(), inc: boo
         return
     if row.kind == KIND_SCHEDULE:
         sub = sub if sub in SCHED_TYPES else "월간"
-        obj = Schedule(id=str(uuid.uuid4()), site_id=site.id, engineer_id=eng.id, title=SCHED_TITLES[sub],
-                       sched_date=row.event_date, sched_type=sub, status="예정", memo=row.description or IMPORT_NOTE,
-                       extra_types=",".join(extra), end_date=row.end_date or "")
+        obj = new_schedule(db, eng.id, site.id, SCHED_TITLES[sub], row.event_date, sub, "예정",
+                           row.description or IMPORT_NOTE, ",".join(extra), row.end_date or "")
         row.target_type = "schedule"
-        # 작업자는 연동 레코드(id = 일정 id)에 둔다 — 혼자 가는 점검도 본인 이름을 넣는다
-        db.add(WorkPlan(id=obj.id, engineer_id=eng.id, title=obj.title, work_date=obj.sched_date, site=site.name,
-                        worker=row.workers or eng.name, status="예정", purpose="", support_type="기술지원"))
+        # 작업자(예전 연동 레코드) — 혼자 가는 점검도 본인 이름을 넣는다
+        add_plan(obj, worker=row.workers or eng.name)
     else:
         sub = ",".join(t for t in SUPPORT_TYPES if t in (sub or "").split(",")) or "기술지원"
-        obj = WorkPlan(id=f"wp-{uuid.uuid4().hex[:8]}", engineer_id=eng.id,
-                       title=desc_title(row.description, f"{row.customer} {sub.replace(',', '·')}"),
-                       work_date=row.event_date, site=(site.name if site else row.customer), worker=row.workers or eng.name,
-                       status="예정", support_type=sub, purpose=row.description or IMPORT_NOTE, end_date=row.end_date or "")
+        obj = new_workplan(db, eng.id, desc_title(row.description, f"{row.customer} {sub.replace(',', '·')}"),
+                           work_date=row.event_date, site=(site.name if site else row.customer), status="예정",
+                           support_type=sub, purpose=row.description or IMPORT_NOTE, end_date=row.end_date or "",
+                           worker=row.workers or eng.name)
         row.target_type = "workplan"
-    db.add(obj)
     row.target_id, row.site_id, row.sub_type = obj.id, (site.id if site else ""), sub
     row.state, row.reason = ST_DONE, ""
     row.need_review = row.kind == KIND_SUPPORT or inc     # 기술지원·장애처리는 사용자가 내용을 확인한다
     if inc:
-        _new_incident(db, eng, row, site, entry_id=obj.id)
+        _new_incident(db, eng, row, site, entry=obj)
 
 
 def _target(db, row: CalendarEvent):
     if row.target_type == "schedule":
-        return db.query(Schedule).filter(Schedule.id == row.target_id, Schedule.engineer_id == row.engineer_id).first()
+        return Schedule.query(db).filter(Schedule.id == row.target_id, Schedule.engineer_id == row.engineer_id).first()
     if row.target_type == "workplan":
-        return db.query(WorkPlan).filter(WorkPlan.id == row.target_id, WorkPlan.engineer_id == row.engineer_id).first()
+        return WorkPlan.query(db).filter(WorkPlan.id == row.target_id, WorkPlan.engineer_id == row.engineer_id).first()
     if row.target_type == "incident":
-        return db.query(Incident).filter(Incident.id == row.target_id, Incident.engineer_id == row.engineer_id).first()
+        return Incident.query(db).filter(Incident.id == row.target_id, Incident.engineer_id == row.engineer_id).first()
     return None
 
 
@@ -494,7 +493,6 @@ def sync_engineer(db: Session, eng_id: str, events=None) -> dict:
                         if isinstance(obj, Schedule):
                             if obj.sched_date == old_date: obj.sched_date = ev["date"]
                             if site: obj.site_id, row.site_id = site.id, site.id
-                            sync_linked_plan(db, obj)             # 연동 레코드(작업자)도 같은 날짜로
                         else:
                             if obj.work_date == old_date: obj.work_date = ev["date"]
                             obj.site = site.name if site else customer
@@ -515,17 +513,15 @@ def sync_engineer(db: Session, eng_id: str, events=None) -> dict:
                 if obj is not None and not row.adopted:    # 포털에 원래 있던 건은 연결만 끊는다
                     if isinstance(obj, Incident):
                         if not _inc_in_use(obj, row.description):    # 보고서를 쓰기 시작한 장애는 남긴다
-                            db.delete(obj)
+                            remove(db, obj)
                             n["removed"] += 1
                     else:
                         for li in _linked_incidents(db, obj):
                             if _inc_in_use(li, ""):
-                                li.entry_id = ""        # 일정은 지우고 장애 기록은 단독으로 남긴다
+                                detach_incident(db, li)     # 일정은 지우고 장애 기록은 단독으로 남긴다
                             else:
-                                db.delete(li)
-                        if isinstance(obj, Schedule):
-                            db.query(WorkPlan).filter(WorkPlan.id == obj.id, WorkPlan.engineer_id == eng_id).delete()
-                        db.delete(obj)
+                                remove(db, li)
+                        remove(db, obj)             # 점검이면 작업자(연동 레코드)도 함께
                         n["removed"] += 1
             db.delete(row)
 
@@ -580,7 +576,7 @@ def get_calendar(eng_id: str, db: Session = Depends(get_db)):
     eng = db.query(Engineer).filter(Engineer.id == eng_id).first()
     names = {s.id: s.name for s in db.query(Site).filter(Site.engineer_id == eng_id).all()}
     rows = db.query(CalendarEvent).filter(CalendarEvent.engineer_id == eng_id).order_by(CalendarEvent.event_date.desc()).all()
-    inc_links = {i.entry_id for i in db.query(Incident.entry_id).filter(Incident.engineer_id == eng_id, Incident.entry_id != "")}
+    inc_links = {i.entry_id for i in Incident.query(db).filter(Incident.engineer_id == eng_id, Incident.entry_id != "")}
     return {
         "linked": bool(link),
         "last_sync": link.last_sync if link else "",

@@ -4,24 +4,26 @@ from datetime import date
 
 import pytest
 
-from database import Schedule, WorkPlan, Incident, CalendarEvent
+from database import Schedule, WorkPlan, Incident, CalendarEvent, new_schedule, new_workplan, new_incident, add_plan
 from routers.reports import build_weekly, _days_in, date_span, _summary, _week, _weekend, _part_lines
 
 MON = "2026-11-30"          # 월요일 (11/30 ~ 12/06 주)
 
 
 def sched(db, eng, site, day, status="완료", **kw):
-    s = Schedule(id=str(uuid.uuid4()), site_id=site.id, engineer_id=eng.id, title=kw.pop("title", "정기점검"),
-                 sched_date=day, status=status, **kw)
-    db.add(s)
+    s = new_schedule(db, eng.id, site.id, kw.pop("title", "정기점검"), day, status=status, **kw)
     db.commit()
     return s
 
 
 def plan(db, eng, site_name, day, status="완료", **kw):
-    p = WorkPlan(id=kw.pop("id", f"wp-{uuid.uuid4().hex[:8]}"), engineer_id=eng.id, title=kw.pop("title", "작업"),
-                 work_date=day, site=site_name, status=status, support_type=kw.pop("support_type", "기술지원"), **kw)
-    db.add(p)
+    pid = kw.pop("id", None)
+    host = Schedule.query(db).filter(Schedule.id == pid).first() if pid else None
+    if host is not None:                       # 점검 일정의 작업자(연동 레코드)
+        p = add_plan(host, work_date=day, **kw)
+    else:
+        p = new_workplan(db, eng.id, kw.pop("title", "작업"), work_date=day, site=site_name, status=status,
+                         support_type=kw.pop("support_type", "기술지원"), id=pid, **kw)
     db.commit()
     return p
 
@@ -84,8 +86,7 @@ def test_same_day_same_site_merges_into_one_row(db, eng, make_site):
 
 def test_incident_counts_in_g(db, eng, make_site):
     make_site()
-    db.add(Incident(id=str(uuid.uuid4()), engineer_id=eng.id, title="디스크 장애", site="가나병원",
-                    occurred_at="2026-12-03T10:00", status="접수", severity="보통"))
+    new_incident(db, eng.id, "디스크 장애", site="가나병원", occurred_at="2026-12-03T10:00", status="접수", severity="보통")
     db.commit()
     assert only_counts(rows(db, eng)["rows"][0]) == {"G": 1}
 

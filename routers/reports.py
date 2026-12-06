@@ -246,9 +246,9 @@ def build_weekly(eng_id: str, start: Optional[str], db: Session):
 
     # 정기점검: 이번 주 완료된 점검일정 (작업자는 점검일정 모달의 연동 레코드에서)
     # 토·일 일정은 보고서를 주말 전에 내므로 완료 전이어도 등록되어 있으면 포함한다
-    scheds = [s for s in db.query(Schedule).filter(Schedule.engineer_id == eng_id).all()
+    scheds = [s for s in Schedule.query(db).filter(Schedule.engineer_id == eng_id).all()
               if _days_in(s.sched_date, s.end_date, mon, sun) and (s.status == "완료" or _weekend(s.sched_date))]
-    linked = {p.id: p for p in db.query(WorkPlan).filter(WorkPlan.engineer_id == eng_id,
+    linked = {p.id: p for p in WorkPlan.query(db).filter(WorkPlan.engineer_id == eng_id,
                                                           WorkPlan.id.in_([s.id for s in scheds]))} if scheds else {}
     for s in scheds:
         n = _days_in(s.sched_date, s.end_date, mon, sun)          # 여러 날이면 이 주에 든 날 수만큼
@@ -267,7 +267,7 @@ def build_weekly(eng_id: str, start: Optional[str], db: Session):
         r["workers"] += _workers(lp.worker if lp else "")
 
     # 기술지원: 이번 주 완료 건, 체크한 지원 구분마다 H~L 열에 1건씩
-    for p in support_only(db.query(WorkPlan).filter(WorkPlan.engineer_id == eng_id)).all():
+    for p in support_only(WorkPlan.query(db).filter(WorkPlan.engineer_id == eng_id)).all():
         n = _days_in(p.work_date, p.end_date, mon, sun)
         if not n or not (p.status == "완료" or _weekend(p.work_date)):
             continue
@@ -282,7 +282,7 @@ def build_weekly(eng_id: str, start: Optional[str], db: Session):
         r["workers"] += _workers(p.worker)
 
     # 장애지원: 이번 주 발생한 장애 전체
-    for i in db.query(Incident).filter(Incident.engineer_id == eng_id).all():
+    for i in Incident.query(db).filter(Incident.engineer_id == eng_id).all():
         if not _in(i.occurred_at, mon, sun):
             continue
         r = row(i.occurred_at, i.site)
@@ -296,11 +296,11 @@ def build_weekly(eng_id: str, start: Optional[str], db: Session):
     # 평일 일정 중 아직 '완료'가 아니라 집계에서 빠진 것 — 화면에서 알려 주고 바로 완료 처리할 수 있게 한다
     pending = []
     today = date.today().isoformat()       # 아직 오지 않은 날의 일정은 '빠진' 것이 아니므로 알리지 않는다
-    for s in db.query(Schedule).filter(Schedule.engineer_id == eng_id).all():
+    for s in Schedule.query(db).filter(Schedule.engineer_id == eng_id).all():
         if _in(s.sched_date, mon, sun) and s.status != "완료" and not _weekend(s.sched_date) and s.sched_date[:10] <= today:
             pending.append({"id": s.id, "kind": "점검", "date": s.sched_date[:10], "title": s.title,
                             "site": sites[s.site_id].name if s.site_id in sites else ""})
-    for p in support_only(db.query(WorkPlan).filter(WorkPlan.engineer_id == eng_id)).all():
+    for p in support_only(WorkPlan.query(db).filter(WorkPlan.engineer_id == eng_id)).all():
         if _in(p.work_date, mon, sun) and p.status != "완료" and not _weekend(p.work_date) and p.work_date[:10] <= today:
             pending.append({"id": p.id, "kind": "기술지원", "date": p.work_date[:10], "title": p.title, "site": p.site or ""})
     pending.sort(key=lambda x: (x["date"], x["site"]))
@@ -318,22 +318,22 @@ def build_weekly(eng_id: str, start: Optional[str], db: Session):
     notes = []
     for i in db.query(Issue).filter(Issue.engineer_id == eng_id, Issue.status != "완료").order_by(Issue.created_at).all():
         notes.append(f"- {sites[i.site_id].name if i.site_id in sites else ''} : {i.title} ({i.status})")
-    for i in db.query(Incident).filter(Incident.engineer_id == eng_id, Incident.status != "완료").order_by(Incident.occurred_at).all():
+    for i in Incident.query(db).filter(Incident.engineer_id == eng_id, Incident.status != "완료").order_by(Incident.occurred_at).all():
         notes.append(f"- {i.site} : {i.title} 장애 {i.status}")
 
     # 확정사항 기본값: 다음 주(월~일)에 등록된 점검 · 기술지원 · 장애처리 (구분은 [점검·장애처리] 처럼 함께 표시)
     # 점검·기술지원과 함께 등록한 장애는 그 일정 줄에 구분만 붙이고, 장애처리만 한 건은 따로 한 줄
     nxt = []      # (날짜, 사이트, 제목, 구분 목록, 일정 id)
-    for s in db.query(Schedule).filter(Schedule.engineer_id == eng_id).all():
+    for s in Schedule.query(db).filter(Schedule.engineer_id == eng_id).all():
         if _in(s.sched_date, nmon, nsun):
             nxt.append((s.sched_date[:10], sites[s.site_id].name if s.site_id in sites else "", s.title,
                         ["점검"] + [t for t in (s.extra_types or "").split(",") if t], s.id))
-    for p in support_only(db.query(WorkPlan).filter(WorkPlan.engineer_id == eng_id)).all():
+    for p in support_only(WorkPlan.query(db).filter(WorkPlan.engineer_id == eng_id)).all():
         if _in(p.work_date, nmon, nsun):
             nxt.append((p.work_date[:10], p.site or "", p.title,
                         [t for t in (p.support_type or "").split(",") if t] or ["기술지원"], p.id))
     by_id = {x[4]: x for x in nxt}
-    for i in db.query(Incident).filter(Incident.engineer_id == eng_id).all():
+    for i in Incident.query(db).filter(Incident.engineer_id == eng_id).all():
         if not _in(i.occurred_at, nmon, nsun):
             continue
         if i.entry_id and i.entry_id in by_id:

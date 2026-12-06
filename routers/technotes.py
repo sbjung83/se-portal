@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
-from database import get_db, TechNote, WorkPlan, Engineer, Schedule, Site
+from database import get_db, TechNote, WorkPlan, Engineer, Schedule, Site, new_workplan, remove
 from pydantic import BaseModel
 from typing import Optional
 from datetime import datetime
@@ -140,12 +140,12 @@ def _support_types(value) -> str:
 
 def _sched_as_plans(db: Session, eng_id: str):
     """점검 일정 중 지원 구분을 함께 체크한 건을 기술지원 목록에 같이 보여 주기 위한 형태로 바꾼다."""
-    scheds = db.query(Schedule).filter(Schedule.engineer_id == eng_id, Schedule.extra_types != "",
+    scheds = Schedule.query(db).filter(Schedule.engineer_id == eng_id, Schedule.extra_types != "",
                                        Schedule.extra_types.isnot(None)).all()
     if not scheds:
         return []
     names = {s.id: s.name for s in db.query(Site).filter(Site.engineer_id == eng_id).all()}
-    linked = {p.id: p for p in db.query(WorkPlan).filter(WorkPlan.engineer_id == eng_id,
+    linked = {p.id: p for p in WorkPlan.query(db).filter(WorkPlan.engineer_id == eng_id,
                                                           WorkPlan.id.in_([s.id for s in scheds]))}
     out = []
     for s in scheds:
@@ -181,7 +181,7 @@ def _wp_dict(p):
 @router.get("/api/engineers/{eng_id}/workplans")
 def get_work_plans(eng_id: str, scope: str = "support", db: Session = Depends(get_db)):
     """scope: support(기본, 기술지원만) / schedule(점검일정 연동분만) / all"""
-    q = db.query(WorkPlan).filter(WorkPlan.engineer_id == eng_id)
+    q = WorkPlan.query(db).filter(WorkPlan.engineer_id == eng_id)
     if scope == "support":
         q = support_only(q)
     elif scope == "schedule":
@@ -196,16 +196,16 @@ def create_work_plan(eng_id: str, plan: WorkPlanIn, db: Session = Depends(get_db
     plan_id = plan.id if plan.id else f"wp-{uuid.uuid4().hex[:8]}"
     if plan.status not in WP_STATUSES:
         plan.status = "예정"
-    existing = db.query(WorkPlan).filter(WorkPlan.id == plan_id).first()
-    
+    existing = WorkPlan.query(db).filter(WorkPlan.id == plan_id, WorkPlan.engineer_id == eng_id).first()
+
     if existing:
         for k, v in plan.dict(exclude={"id"}, exclude_none=True).items():
             setattr(existing, k, v)
         db.commit()
-        db.refresh(existing)
         return _wp_dict(existing)
-        
-    new_plan = WorkPlan(
+
+    new_plan = new_workplan(
+        db,
         id=plan_id,
         engineer_id=eng_id,
         title=plan.title,
@@ -222,14 +222,12 @@ def create_work_plan(eng_id: str, plan: WorkPlanIn, db: Session = Depends(get_db
         rollback_plan=plan.rollback_plan,
         support_type=_support_types(plan.support_type)
     )
-    db.add(new_plan)
     db.commit()
-    db.refresh(new_plan)
     return _wp_dict(new_plan)
 
 @router.patch("/api/engineers/{eng_id}/workplans/{plan_id}")
 def update_work_plan(eng_id: str, plan_id: str, plan_update: WorkPlanUpdate, db: Session = Depends(get_db)):
-    plan = db.query(WorkPlan).filter(WorkPlan.id == plan_id, WorkPlan.engineer_id == eng_id).first()
+    plan = WorkPlan.query(db).filter(WorkPlan.id == plan_id, WorkPlan.engineer_id == eng_id).first()
     if not plan:
         raise HTTPException(status_code=404, detail="작업 계획을 찾을 수 없습니다")
     if plan_update.status is not None and plan_update.status not in WP_STATUSES:
@@ -249,11 +247,11 @@ def update_work_plan(eng_id: str, plan_id: str, plan_update: WorkPlanUpdate, db:
 
 @router.delete("/api/engineers/{eng_id}/workplans/{plan_id}")
 def delete_work_plan(eng_id: str, plan_id: str, db: Session = Depends(get_db)):
-    plan = db.query(WorkPlan).filter(WorkPlan.id == plan_id, WorkPlan.engineer_id == eng_id).first()
+    plan = WorkPlan.query(db).filter(WorkPlan.id == plan_id, WorkPlan.engineer_id == eng_id).first()
     if not plan:
         raise HTTPException(status_code=404, detail="작업 계획을 찾을 수 없습니다")
-    
-    db.delete(plan)
+
+    remove(db, plan)         # 함께 등록한 장애는 단독으로 남는다
     db.commit()
     return {"detail": "삭제되었습니다"}
 
@@ -497,7 +495,7 @@ def _build_work_plan_workbook(plan, engineer_name: str) -> Workbook:
 
 @router.get("/api/engineers/{eng_id}/workplans/{plan_id}/download")
 def download_work_plan_excel_template(eng_id: str, plan_id: str, db: Session = Depends(get_db)):
-    plan = db.query(WorkPlan).filter(WorkPlan.id == plan_id, WorkPlan.engineer_id == eng_id).first()
+    plan = WorkPlan.query(db).filter(WorkPlan.id == plan_id, WorkPlan.engineer_id == eng_id).first()
     if not plan:
         raise HTTPException(status_code=404, detail="작업 계획을 찾을 수 없습니다")
 

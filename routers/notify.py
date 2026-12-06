@@ -123,9 +123,9 @@ def build_digest(db: Session, eng_id: str, now: Optional[datetime] = None):
     site_name = {s.id: s.name for s in all_sites}
     sites = [s for s in all_sites if not s.archived]          # 보관한 사이트는 장비·계약 알림에서 뺀다
 
-    scheds = db.query(Schedule).filter(Schedule.engineer_id == eng_id, Schedule.status != "완료",
+    scheds = Schedule.query(db).filter(Schedule.engineer_id == eng_id, Schedule.status != "완료",
                                        Schedule.sched_date != "", Schedule.sched_date <= tomorrow + "T99").all()
-    plans = support_only(db.query(WorkPlan).filter(WorkPlan.engineer_id == eng_id, WorkPlan.status != "완료",
+    plans = support_only(WorkPlan.query(db).filter(WorkPlan.engineer_id == eng_id, WorkPlan.status != "완료",
                                                    WorkPlan.work_date != "", WorkPlan.work_date <= tomorrow + "T99")).all()
     items = [(s.sched_date, "점검", site_name.get(s.site_id, ""), s.title) for s in scheds] \
           + [(p.work_date, (p.support_type or "기술지원").split(",")[0], p.site or "", p.title) for p in plans]
@@ -147,7 +147,7 @@ def build_digest(db: Session, eng_id: str, now: Optional[datetime] = None):
     if late:
         sections.append((f"지연(완료 안 됨) {len(late)}건", late[:10] + ([f"외 {len(late) - 10}건"] if len(late) > 10 else [])))
 
-    incs = db.query(Incident).filter(Incident.engineer_id == eng_id, Incident.status != "완료") \
+    incs = Incident.query(db).filter(Incident.engineer_id == eng_id, Incident.status != "완료") \
         .order_by(Incident.occurred_at).all()
     if incs:
         sections.append((f"미처리 장애 {len(incs)}건",

@@ -7,7 +7,7 @@ from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.pool import StaticPool
 
 import database
-from database import Device, Schedule, WorkPlan, Incident, EntryDevice, get_device_ids, set_device_ids
+from database import Device, Schedule, WorkPlan, Incident, Entry, EntryDevice, get_device_ids, set_device_ids, remove
 from routers.entries import EntryIn, _save, get_entry
 from routers.sites import device_history, delete_device
 
@@ -31,7 +31,10 @@ def save(db, eng, site, types, device_ids=None, entry_id=None, **kw):
 
 
 def links(db):
-    return sorted((r.kind, r.device_id) for r in db.query(EntryDevice).all())
+    """(입력 종류, 장비) — 종류는 그 입력이 지금 점검 / 기술지원 / 장애처리만 중 무엇인지."""
+    kind = lambda e: "schedule" if e.is_check else "workplan" if e.has_plan else "incident"
+    ents = {e.id: e for e in db.query(Entry).all()}
+    return sorted((kind(ents[r.entry_id]) if r.entry_id in ents else "?", r.device_id) for r in db.query(EntryDevice).all())
 
 
 def test_save_and_read_keeps_order(db, eng, site_devs):
@@ -70,18 +73,32 @@ def test_move_between_tables_keeps_devices(db, eng, site_devs):
     assert links(db) == sorted([("incident", a.id), ("incident", b.id)])
 
 
-def test_inspection_with_incident_links_both(db, eng, site_devs):
+def test_inspection_with_incident_shares_links(db, eng, site_devs):
+    """점검 + 장애처리는 입력 한 줄 → 장비 연결도 하나. 장애처리를 빼도 점검의 장비는 그대로."""
     s, (a, b, c) = site_devs
     r = save(db, eng, s, ["점검", "장애처리"], [a.id])
-    assert links(db) == [("incident", a.id), ("schedule", a.id)]
-    save(db, eng, s, ["점검"], None, entry_id=r["id"])                           # 장애처리 체크 해제 → 장애 삭제
     assert links(db) == [("schedule", a.id)]
+    assert get_entry(eng.id, r["inc_id"], db)["device_ids"] == [a.id]           # 장애 id 로 열어도 같음
+    save(db, eng, s, ["점검"], None, entry_id=r["id"])
+    assert links(db) == [("schedule", a.id)]
+
+
+def test_delete_inspection_keeps_incident_alone(db, eng, site_devs):
+    """일정만 지우면 장애 기록은 단독으로 남고(id = 장애 id) 장비 연결도 따라간다."""
+    s, (a, b, c) = site_devs
+    r = save(db, eng, s, ["점검", "장애처리"], [a.id, b.id])
+    remove(db, Schedule.query(db).filter(Schedule.id == r["id"]).one()); db.commit()
+    assert Schedule.query(db).count() == 0
+    inc = Incident.query(db).one()
+    assert inc.id == r["inc_id"] and inc.entry_id == ""
+    assert get_entry(eng.id, r["inc_id"], db)["device_ids"] == [a.id, b.id]
+    assert links(db) == sorted([("incident", a.id), ("incident", b.id)])
 
 
 def test_delete_record_removes_links(db, eng, site_devs):
     s, (a, b, c) = site_devs
     r = save(db, eng, s, ["점검"], [a.id])
-    db.delete(db.get(Schedule, r["id"])); db.commit()
+    remove(db, Schedule.query(db).filter(Schedule.id == r["id"]).one()); db.commit()
     assert links(db) == []
 
 
@@ -102,8 +119,8 @@ def test_delete_site_removes_links(db, eng, site_devs):
 def test_prune_orphans(db, eng, site_devs):
     s, (a, b, c) = site_devs
     r = save(db, eng, s, ["기술지원"], [a.id])
-    db.query(WorkPlan).filter(WorkPlan.id == r["id"]).delete()                      # 이벤트를 거치지 않는 삭제
-    db.add(EntryDevice(kind="schedule", entry_id="없는-일정", device_id=b.id, pos=0))
+    db.query(Entry).filter(Entry.id == r["id"]).delete()                            # 이벤트를 거치지 않는 삭제
+    db.add(EntryDevice(entry_id="없는-일정", device_id=b.id, pos=0))
     db.commit()
     assert len(links(db)) == 2
     database._prune_entry_devices()
@@ -122,45 +139,108 @@ def test_device_history_uses_links(db, eng, site_devs):
     assert titles(c) == []
 
 
-# ── 마이그레이션 0003: 쉼표 열 → 연결 표 ──
+# ── 마이그레이션 0003·0004: 쉼표 열 → 연결 표 → entries 한 표 ──
+OLD_TABLES = """
+CREATE TABLE schedules (id VARCHAR PRIMARY KEY, site_id VARCHAR NOT NULL, engineer_id VARCHAR NOT NULL, title VARCHAR NOT NULL,
+  sched_date VARCHAR NOT NULL, sched_type VARCHAR, status VARCHAR, memo TEXT, extra_types VARCHAR DEFAULT '',
+  end_date VARCHAR DEFAULT '', device_ids VARCHAR DEFAULT '');
+CREATE TABLE workplans (id VARCHAR PRIMARY KEY, engineer_id VARCHAR, title VARCHAR NOT NULL, work_date VARCHAR, site VARCHAR,
+  worker VARCHAR, reviewer VARCHAR, purpose TEXT, impact TEXT, prerequisites TEXT, mop_content TEXT, verification TEXT,
+  rollback_plan TEXT, status VARCHAR, support_type VARCHAR, end_date VARCHAR DEFAULT '', device_ids VARCHAR DEFAULT '');
+CREATE TABLE incidents (id VARCHAR PRIMARY KEY, engineer_id VARCHAR, title VARCHAR NOT NULL, site VARCHAR, device VARCHAR,
+  severity VARCHAR, status VARCHAR, occurred_at VARCHAR, recovered_at VARCHAR, worker VARCHAR, symptom TEXT, cause TEXT,
+  action TEXT, prevention TEXT, created_at VARCHAR, entry_id VARCHAR DEFAULT '', parts TEXT DEFAULT '', device_ids VARCHAR DEFAULT '');
+"""
+
+
 def _old_schema_db():
-    """0002 상태(device_ids 열 있음, entry_devices 없음)의 DB."""
+    """0002 상태: 세 표(+device_ids 쉼표 열), entries·entry_devices 없음."""
     eng = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     database.Base.metadata.create_all(eng)
     with eng.begin() as c:
+        c.execute(text("DROP TABLE entries"))
         c.execute(text("DROP TABLE entry_devices"))
-        for t in ("schedules", "workplans", "incidents"):
-            c.execute(text(f"ALTER TABLE {t} ADD COLUMN device_ids VARCHAR DEFAULT ''"))
+        for stmt in OLD_TABLES.split(";"):
+            if stmt.strip():
+                c.execute(text(stmt))
         c.execute(text("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL PRIMARY KEY)"))
         c.execute(text("INSERT INTO alembic_version VALUES ('0002')"))
         c.execute(text("INSERT INTO engineers (id, name) VALUES ('e1', '테스터')"))
         c.execute(text("INSERT INTO sites (id, engineer_id, name) VALUES ('s1', 'e1', '가나')"))
         for d in ("d1", "d2", "d3"):
             c.execute(text("INSERT INTO devices (id, site_id, name) VALUES (:d, 's1', :d)"), {"d": d})
-        c.execute(text("INSERT INTO schedules (id, site_id, engineer_id, title, sched_date, memo, device_ids) "
-                       "VALUES ('x1', 's1', 'e1', '정기점검', '2026-12-01', '메모 그대로', 'd3,d1,없는장비,d3')"))
-        c.execute(text("INSERT INTO workplans (id, engineer_id, title, work_date, device_ids) VALUES ('x1', 'e1', '연동', '2026-12-01', '')"))
-        c.execute(text("INSERT INTO workplans (id, engineer_id, title, work_date, device_ids) VALUES ('wp-1', 'e1', '지원', '2026-12-02', 'd2')"))
-        c.execute(text("INSERT INTO incidents (id, engineer_id, title, device_ids, symptom) VALUES ('i1', 'e1', '장애', 'd1,d2', '증상')"))
+        # 점검 + 연동 레코드(시간 09:30) + 함께 등록한 장애
+        c.execute(text("INSERT INTO schedules (id, site_id, engineer_id, title, sched_date, sched_type, status, memo, extra_types, device_ids) "
+                       "VALUES ('x1', 's1', 'e1', '정기점검', '2026-12-01', '분기', '완료', '메모', '납품', 'd3,d1,없는장비,d3')"))
+        c.execute(text("INSERT INTO workplans (id, engineer_id, title, work_date, site, worker, status, support_type, purpose, mop_content) "
+                       "VALUES ('x1', 'e1', '정기점검', '2026-12-01T09:30', '가나', '홍길동', '완료', '기술지원', '', 'MOP')"))
+        c.execute(text("INSERT INTO incidents (id, engineer_id, title, site, status, occurred_at, symptom, entry_id, device_ids, created_at) "
+                       "VALUES ('i1', 'e1', '디스크', '가나', '완료', '2026-12-01T10:00', '증상', 'x1', 'd1', '2026-12-01')"))
+        # 기술지원(사이트 이름 일치 / 미등록 고객사, 예전 상태 '작업완료')
+        c.execute(text("INSERT INTO workplans (id, engineer_id, title, work_date, site, worker, status, support_type, purpose, device_ids) "
+                       "VALUES ('wp-1', 'e1', '지원', '2026-12-02', '가나', '홍길동', '작업완료', '유선원격,기술지원', '목적', 'd2')"))
+        c.execute(text("INSERT INTO workplans (id, engineer_id, title, work_date, site, status, support_type, purpose) "
+                       "VALUES ('wp-2', 'e1', '납품', '2026-12-03T14:00', '미등록고객', '계획중', '', '')"))
+        # 장애처리만 / 지워진 일정을 가리키는 장애
+        c.execute(text("INSERT INTO incidents (id, engineer_id, title, site, status, occurred_at, worker, parts, device_ids) "
+                       "VALUES ('i2', 'e1', '전원', '가나', '처리중', '2026-12-04T08:15', '김', '[{\"name\": \"PSU\"}]', 'd2')"))
+        c.execute(text("INSERT INTO incidents (id, engineer_id, title, site, status, occurred_at, entry_id) "
+                       "VALUES ('i3', 'e1', '고아', '외부', '접수', '2026-12-05', 'gone')"))
     return eng
 
 
-def test_migration_0003_moves_values_and_drops_columns():
+def _ents(eng):
+    with eng.connect() as c:
+        return {r._mapping["id"]: dict(r._mapping) for r in c.execute(text("SELECT * FROM entries"))}
+
+
+def test_migration_0004_builds_entries():
     eng = _old_schema_db()
     database._migrate(eng, was_empty=False)
+    E = _ents(eng)
+    assert set(E) == {"x1", "wp-1", "wp-2", "i2", "i3"}
+    x = E["x1"]
+    assert (x["is_check"], x["has_plan"], x["day"], x["time"], x["sched_type"], x["status"], x["support"], x["memo"],
+            x["worker"], x["mop_content"]) == (1, 1, "2026-12-01", "09:30", "분기", "완료", "납품", "메모", "홍길동", "MOP")
+    assert (x["inc_id"], x["inc_title"], x["inc_status"], x["occurred_at"], x["symptom"]) == ("i1", "디스크", "완료", "2026-12-01T10:00", "증상")
+    w = E["wp-1"]
+    assert (w["is_check"], w["has_plan"], w["site_id"], w["customer"], w["status"], w["support"], w["memo"]) == \
+           (0, 1, "s1", "", "완료", "기술지원,유선원격", "목적")
+    w2 = E["wp-2"]
+    assert (w2["site_id"], w2["customer"], w2["status"], w2["support"], w2["day"], w2["time"]) == \
+           (None, "미등록고객", "예정", "기술지원", "2026-12-03", "14:00")
+    i = E["i2"]
+    assert (i["is_check"], i["has_plan"], i["inc_id"], i["day"], i["time"], i["site_id"], i["inc_status"], i["inc_worker"]) == \
+           (0, 0, "i2", "2026-12-04", "08:15", "s1", "처리중", "김")
+    assert (E["i3"]["inc_id"], E["i3"]["customer"]) == ("i3", "외부")                 # 일정이 없으면 장애처리만
     with eng.connect() as c:
-        rows = c.execute(text("SELECT kind, entry_id, device_id, pos FROM entry_devices ORDER BY kind, entry_id, pos")).fetchall()
-        assert [tuple(r) for r in rows] == [("incident", "i1", "d1", 0), ("incident", "i1", "d2", 1),
-                                            ("schedule", "x1", "d3", 0), ("schedule", "x1", "d1", 1),
-                                            ("workplan", "wp-1", "d2", 0)]
-        assert c.execute(text("SELECT memo FROM schedules WHERE id='x1'")).scalar() == "메모 그대로"      # 다른 칸은 그대로
-        assert c.execute(text("SELECT symptom FROM incidents WHERE id='i1'")).scalar() == "증상"
-        assert c.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0003"
-    for t in ("schedules", "workplans", "incidents"):
-        assert "device_ids" not in {col["name"] for col in inspect(eng).get_columns(t)}
+        links = c.execute(text("SELECT entry_id, device_id, pos FROM entry_devices ORDER BY entry_id, pos")).fetchall()
+        assert [tuple(r) for r in links] == [("i2", "d2", 0), ("wp-1", "d2", 0), ("x1", "d3", 0), ("x1", "d1", 1)]
+        assert c.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0004"
+        assert c.execute(text("SELECT count(*) FROM zz_schedules_0004")).scalar() == 1    # 옛 표는 보관
+    assert not inspect(eng).has_table("schedules")
 
 
-def test_migration_0003_downgrade_restores_columns():
+def test_migration_0004_views_read_like_before():
+    """옮긴 뒤 보기(Schedule/WorkPlan/Incident)가 예전 표와 같은 값을 준다."""
+    from sqlalchemy.orm import sessionmaker
+    eng = _old_schema_db()
+    database._migrate(eng, was_empty=False)
+    db = sessionmaker(bind=eng)()
+    s = Schedule.query(db).one()
+    assert (s.id, s.sched_date, s.extra_types, s.memo) == ("x1", "2026-12-01", "납품", "메모")
+    plans = {p.id: p for p in WorkPlan.query(db).all()}
+    assert (plans["x1"].work_date, plans["x1"].purpose, plans["x1"].support_type, plans["x1"].site) == \
+           ("2026-12-01T09:30", "", "기술지원", "가나")
+    assert (plans["wp-1"].site, plans["wp-1"].purpose, plans["wp-2"].site, plans["wp-2"].work_date) == \
+           ("가나", "목적", "미등록고객", "2026-12-03T14:00")
+    incs = {i.id: i for i in Incident.query(db).all()}
+    assert (incs["i1"].entry_id, incs["i2"].entry_id, incs["i2"].site, incs["i3"].site) == ("x1", "", "가나", "외부")
+    assert [i.id for i in Incident.query(db).filter(Incident.site == "가나").order_by(Incident.occurred_at)] == ["i1", "i2"]
+    db.close()
+
+
+def test_migration_0004_downgrade_restores_tables():
     from alembic import command
     from alembic.config import Config
     eng = _old_schema_db()
@@ -172,5 +252,7 @@ def test_migration_0003_downgrade_restores_columns():
         command.downgrade(cfg, "0002")
     with eng.connect() as c:
         assert c.execute(text("SELECT device_ids FROM schedules WHERE id='x1'")).scalar() == "d3,d1"
-        assert c.execute(text("SELECT device_ids FROM incidents WHERE id='i1'")).scalar() == "d1,d2"
-    assert not inspect(eng).has_table("entry_devices")
+        assert c.execute(text("SELECT work_date, worker FROM workplans WHERE id='x1'")).fetchone() == ("2026-12-01T09:30", "홍길동")
+        assert c.execute(text("SELECT entry_id, device_ids FROM incidents WHERE id='i1'")).fetchone() == ("x1", "d3,d1")
+        assert c.execute(text("SELECT site, status FROM workplans WHERE id='wp-1'")).fetchone() == ("가나", "완료")
+    assert not inspect(eng).has_table("entries")
