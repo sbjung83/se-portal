@@ -1,4 +1,4 @@
-"""라이선스 정책 (지식 창고 > 라이선스 정책). 엔지니어 공용 데이터 — eng_id 없음, 로그인만 필요.
+"""라이선스 정책 (정책 및 보안 권고 > 라이선스 정책). 엔지니어 공용 데이터 — eng_id 없음, 로그인만 필요.
 
 - 설명 글: license_guide.py 의 기본 내용을 lic_items 에 맞춰 둔다(sync_items). 관리자가 고친 항목(edited)은 덮어쓰지 않는다.
 - 변경 감지: 각 항목 근거 중 watch=True 주소를 하루 한 번 읽는다(app.py _license_loop → check_due/check_all).

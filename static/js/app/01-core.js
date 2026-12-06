@@ -285,7 +285,7 @@ function initApp(){
   const av=$('sidebar-avatar'); if(av) av.textContent=ENG_NAME.charAt(0);
   closeUserMenu();
   // 관리자 전용 메뉴(개발 체크리스트)는 관리자에게만 보인다. 서버도 관리자가 아니면 거절한다
-  document.querySelectorAll('.nav-item[data-admin]').forEach(n => n.style.display = IS_ADMIN ? '' : 'none');
+  document.querySelectorAll('.nav-item[data-admin], .nav-group[data-admin]').forEach(n => n.style.display = IS_ADMIN ? '' : 'none');
   if(!IS_ADMIN && document.querySelector('.page.active[data-admin]')){ const n = document.querySelector('.nav-item[data-page="dashboard"]'); if(n) n.click(); }
   // 팀장 메뉴(팀 주간보고서)는 팀장에게만 (계정 관리에서 관리자가 지정, 서버도 팀장이 아니면 거절)
   document.querySelectorAll('.nav-item[data-lead]').forEach(n => n.style.display = IS_LEAD ? '' : 'none');

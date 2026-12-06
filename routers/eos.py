@@ -1,4 +1,4 @@
-"""OS별 EOS 현황 (지식 창고 > OS별 EOS 현황).
+"""OS별 EOS 현황 (정책 및 보안 권고 > OS별 EOS 현황).
 
 OS·버전별 지원 종료일을 하루 한 번 자동으로 받아 eos_products / eos_releases 에 저장한다 (엔지니어 공용 데이터).
 - 대부분: endoflife.date API (제조사 공식 발표를 모은 오픈소스 데이터, https://endoflife.date/api/v1/products/<이름>/)

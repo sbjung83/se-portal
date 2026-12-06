@@ -1,6 +1,6 @@
 // SE Portal 화면 스크립트 — 라이선스 정책
 // static/js/app/ 의 파일들은 index.html 이 번호 순서대로 일반 <script> 로 불러온다(전역 함수·변수 공유, onclick 에서 바로 부름).
-// ── 라이선스 정책 (지식 창고) — routers/licenses.py ──────────────
+// ── 라이선스 정책 (정책 및 보안 권고) — routers/licenses.py ──────────────
 let _lic = null, _licCat = 'basic', _licEditKey = '';
 const _licMdInline = t => esc(t || '').replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
 const _licTime = t => t ? `${+t.slice(5,7)}/${+t.slice(8,10)} ${t.slice(11,16)}` : '';

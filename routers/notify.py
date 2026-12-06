@@ -194,7 +194,7 @@ def build_digest(db: Session, eng_id: str, now: Optional[datetime] = None):
         from routers.vulns import todo_counts
         vc = todo_counts(db, eng_id, today)
         if vc["unchecked"]:
-            sections.append((f"내 장비에 해당하는 보안 권고 확인 안 함 {len(vc['unchecked'])}건 (지식 창고 > 보안 권고)", vc["unchecked"][:8]
+            sections.append((f"내 장비에 해당하는 보안 권고 확인 안 함 {len(vc['unchecked'])}건 (정책 및 보안 권고 > 보안 권고)", vc["unchecked"][:8]
                              + ([f"외 {len(vc['unchecked']) - 8}건"] if len(vc["unchecked"]) > 8 else [])))
     except Exception:
         pass
@@ -209,7 +209,7 @@ def build_digest(db: Session, eng_id: str, now: Optional[datetime] = None):
         lic = pending_changes(db)
         if lic:
             names = sorted({n for n, _ in lic})
-            extra.append(f"라이선스 정책 근거 페이지 변경 감지 {len(lic)}건 ({', '.join(names[:4])}{' 외' if len(names) > 4 else ''}) — 지식 창고 > 라이선스 정책에서 확인")
+            extra.append(f"라이선스 정책 근거 페이지 변경 감지 {len(lic)}건 ({', '.join(names[:4])}{' 외' if len(names) > 4 else ''}) — 정책 및 보안 권고 > 라이선스 정책에서 확인")
     except Exception:
         pass
     if extra:

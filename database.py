@@ -407,7 +407,7 @@ class LeaveRecord(Base):
     created_at  = Column(String, default="")       # "YYYY-MM-DD HH:MM"
 
 class LicItem(Base):
-    """라이선스 정책 설명 1건 (지식 창고 > 라이선스 정책, routers/licenses.py). 엔지니어 공용 데이터.
+    """라이선스 정책 설명 1건 (정책 및 보안 권고 > 라이선스 정책, routers/licenses.py). 엔지니어 공용 데이터.
     기본 내용은 license_guide.py — 관리자가 화면에서 고치면 edited=True 가 되어 기본 내용으로 덮어쓰지 않는다."""
     __tablename__ = "lic_items"
     key        = Column(String, primary_key=True)
@@ -440,7 +440,7 @@ class LicWatch(Base):
     error      = Column(String, default="")        # 마지막 시도 실패 사유
 
 class VulnAdvisory(Base):
-    """보안 권고 1건 (지식 창고 > 보안 권고, routers/vulns.py) — 하루 한 번 출처에서 가져온다. 엔지니어 공용.
+    """보안 권고 1건 (정책 및 보안 권고 > 보안 권고, routers/vulns.py) — 하루 한 번 출처에서 가져온다. 엔지니어 공용.
     id = '출처:원래 번호'. products = 관심 제품 키 쉼표(vulns.PRODUCTS), 비면 관심 제품과 관계없는 글."""
     __tablename__ = "vuln_advisories"
     id         = Column(String, primary_key=True)
