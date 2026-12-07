@@ -1,6 +1,6 @@
 """랙 실장도 (사이트 상세 '랙 실장도' 탭).
 
-- 사이트마다 랙 여러 개(42U / 36U, 앞면만). 랙에는 사이트 장비(device_id) 또는 패치 패널·블랭크·선반·PDU·기타를 놓는다.
+- 사이트마다 랙 여러 개(42U / 36U, 앞면만). 랙에는 사이트 장비(device_id) 또는 패치 패널·블랭크·선반·PDU·콘솔·기타를 놓는다.
   u_pos = 맨 아래 U 번호, u_size = 높이. 같은 랙 안에서 겹치면 안 되고, 장비 하나는 한 자리에만 놓인다.
 - 장비 앞면은 화면(app.js RACK_FACES)이 모델명으로 그린다.
 - 전산실 배치도(rack_rooms, 사이트당 여러 곳): cols×rows 격자에 랙을 놓는다(floor_x/floor_y = 왼쪽 위 칸, 비면 아직 안 놓음).
@@ -23,8 +23,10 @@ router = APIRouter(prefix="/api/engineers/{eng_id}/sites/{site_id}/racks", tags=
 search_router = APIRouter(prefix="/api/engineers/{eng_id}/rack-search", tags=["racks"])
 
 RACK_SIZES = (42, 36)
-KINDS = ("장비", "확장 장치", "패치 패널", "블랭크", "선반", "PDU", "기타")
+KINDS = ("장비", "확장 장치", "패치 패널", "블랭크", "선반", "PDU", "콘솔", "기타")
 EXT = "확장 장치"          # 본체(parent_device_id)에 딸린 I/O 드로어·디스크 인클로저·확장 셸프 (label = 장치 종류, model)
+CONSOLE = "콘솔"           # 랙 TFT 콘솔 (label = 형태: TFT 콘솔 / KVM 일체형 콘솔, model) — 장비 리스트에는 넣지 않음
+WITH_MODEL = (EXT, CONSOLE)
 IMG_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}
 ROOM_DIR = os.path.join(UPLOAD_DIR, "rack_rooms")
 ROOM_IMG_MAX = 10 * 1024 * 1024
@@ -403,7 +405,7 @@ def add_item(eng_id: str, site_id: str, rack_id: str, data: ItemIn, db: Session 
     _check_fit(db, r, data.u_pos, data.u_size)
     it = RackItem(id=str(uuid.uuid4()), rack_id=r.id, device_id=dev_id, kind=data.kind,
                   label=(data.label or "").strip(), u_pos=data.u_pos, u_size=data.u_size, memo=data.memo or "",
-                  parent_device_id=parent, model=(data.model or "").strip() if data.kind == EXT else "")
+                  parent_device_id=parent, model=(data.model or "").strip() if data.kind in WITH_MODEL else "")
     db.add(it); db.commit()
     return {"ok": True, "id": it.id}
 
@@ -422,9 +424,10 @@ def update_item(eng_id: str, site_id: str, item_id: str, data: ItemUpdate, db: S
     it.rack_id, it.u_pos, it.u_size = rack.id, u_pos, u_size
     if data.label is not None: it.label = data.label.strip()
     if data.memo is not None: it.memo = data.memo
-    if it.kind == EXT:
-        if data.parent_device_id is not None: it.parent_device_id = _check_parent(db, site_id, data.parent_device_id)
-        if data.model is not None: it.model = data.model.strip()
+    if it.kind == EXT and data.parent_device_id is not None:
+        it.parent_device_id = _check_parent(db, site_id, data.parent_device_id)
+    if it.kind in WITH_MODEL and data.model is not None:
+        it.model = data.model.strip()
     db.commit()
     return {"ok": True}
 

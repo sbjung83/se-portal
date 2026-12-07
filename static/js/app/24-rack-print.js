@@ -30,7 +30,7 @@ function rkPrint(all){
     r.items.forEach(it => {
       const d = it.device, topU = it.u_pos + it.u_size - 1, p = pos(topU, it.u_size);
       items += `<div class="dev" style="${p}">${_rkFace(it)}</div>`;
-      const sys = _rkName(it), model = _rkMain(it) ? _rkModel(it) : (it.label ? it.kind : '');
+      const sys = _rkName(it), model = _rkModel(it) || (_rkMain(it) || !it.label ? '' : it.kind);
       rows += `<div class="row ${_rkMain(it) ? 'on' : 'etc'}${it.u_size > 1 ? ' multi' : ''}" style="${p}">
         <span class="u">${it.u_size > 1 ? `${topU}<i>–</i>${it.u_pos}` : it.u_pos}</span><span class="sys">${esc(sys)}</span><span class="mdl">${esc(model)}</span></div>`;
     });

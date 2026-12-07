@@ -1652,7 +1652,7 @@
     <input type="hidden" id="ri-id">
     <div class="grid2">
       <div class="form-row"><label>랙</label><select id="ri-rack" onchange="_riWhere()"></select></div>
-      <div class="form-row"><label>종류</label><select id="ri-kind" onchange="rackItemKind()"><option>장비</option><option>확장 장치</option><option>패치 패널</option><option>블랭크</option><option>선반</option><option>PDU</option><option>기타</option></select></div>
+      <div class="form-row"><label>종류</label><select id="ri-kind" onchange="rackItemKind()"><option>장비</option><option>확장 장치</option><option>패치 패널</option><option>블랭크</option><option>선반</option><option>PDU</option><option>콘솔</option><option>기타</option></select></div>
     </div>
     <div class="form-row" id="ri-dev-row"><label>장비 <span class="en-hint" id="ri-dev-hint">이 사이트 장비 리스트에서 (랙에 없는 것)</span></label><select id="ri-dev" onchange="rackItemDev()"></select></div>
     <div id="ri-ext-row" style="display:none">
@@ -1661,6 +1661,10 @@
         <div class="form-row"><label>장치 종류</label><input type="text" id="ri-ext" list="ri-ext-list" oninput="riExtType()" placeholder="I/O 드로어"><datalist id="ri-ext-list"><option value="I/O 드로어"><option value="디스크 인클로저"><option value="NVMe 드로어"><option value="확장 셸프"><option value="기타"></datalist></div>
         <div class="form-row"><label>모델</label><input type="text" id="ri-model" list="ri-model-list" oninput="riExtModel()" placeholder="예: EMX0, EXP24SX"><datalist id="ri-model-list"><option value="EMX0 PCIe Gen3 I/O Drawer"><option value="EXP24SX SFF 디스크 드로어"><option value="EXP12SX LFF 디스크 드로어"><option value="NED24 NVMe 확장 드로어"><option value="확장 인클로저 2U 24 SFF"><option value="확장 인클로저 2U 12 LFF"></datalist></div>
       </div>
+    </div>
+    <div class="grid2" id="ri-con-row" style="display:none">
+      <div class="form-row"><label>형태</label><input type="text" id="ri-con" list="ri-con-list" placeholder="TFT 콘솔"><datalist id="ri-con-list"><option value="TFT 콘솔"><option value="KVM 일체형 콘솔"></datalist></div>
+      <div class="form-row"><label>모델 <span class="en-hint">일체형은 포트 수도 (예: 1x8)</span></label><input type="text" id="ri-con-model" placeholder="예: 18.5인치 LCD 콘솔 KVM 1x8"></div>
     </div>
     <div class="form-row" id="ri-label-row"><label>이름</label><input type="text" id="ri-label" placeholder="예: 패치 패널 1, 1U 블랭크"></div>
     <div class="grid2">
@@ -1819,31 +1823,31 @@
 <div class="toast" id="toast"></div>
 
 <!-- 화면 스크립트: static/js/app/ 를 번호 순서대로 (일반 script — 전역 함수 공유, 99-boot 가 마지막). 바꾸면 v 를 함께 올린다 -->
-<script src="/static/js/app/01-core.js?v=198"></script>
-<script src="/static/js/app/02-dashboard.js?v=198"></script>
-<script src="/static/js/app/03-checklist.js?v=198"></script>
-<script src="/static/js/app/04-sites.js?v=198"></script>
-<script src="/static/js/app/05-svc-common.js?v=198"></script>
-<script src="/static/js/app/06-entry.js?v=198"></script>
-<script src="/static/js/app/07-incidents.js?v=198"></script>
-<script src="/static/js/app/08-svc-history.js?v=198"></script>
-<script src="/static/js/app/09-weekly.js?v=198"></script>
-<script src="/static/js/app/10-schedules.js?v=198"></script>
-<script src="/static/js/app/11-projects.js?v=198"></script>
-<script src="/static/js/app/12-technotes.js?v=198"></script>
-<script src="/static/js/app/13-gcal.js?v=198"></script>
-<script src="/static/js/app/14-admin.js?v=198"></script>
-<script src="/static/js/app/15-lab.js?v=198"></script>
-<script src="/static/js/app/16-docs.js?v=198"></script>
-<script src="/static/js/app/17-eos.js?v=198"></script>
-<script src="/static/js/app/18-licenses.js?v=198"></script>
-<script src="/static/js/app/19-project-detail.js?v=198"></script>
-<script src="/static/js/app/20-san.js?v=198"></script>
-<script src="/static/js/app/21-team-report.js?v=198"></script>
-<script src="/static/js/app/22-racks.js?v=198"></script>
-<script src="/static/js/app/23-contracts.js?v=198"></script>
-<script src="/static/js/app/24-rack-print.js?v=198"></script>
-<script src="/static/js/app/25-vulns.js?v=198"></script>
-<script src="/static/js/app/99-boot.js?v=198"></script>
+<script src="/static/js/app/01-core.js?v=199"></script>
+<script src="/static/js/app/02-dashboard.js?v=199"></script>
+<script src="/static/js/app/03-checklist.js?v=199"></script>
+<script src="/static/js/app/04-sites.js?v=199"></script>
+<script src="/static/js/app/05-svc-common.js?v=199"></script>
+<script src="/static/js/app/06-entry.js?v=199"></script>
+<script src="/static/js/app/07-incidents.js?v=199"></script>
+<script src="/static/js/app/08-svc-history.js?v=199"></script>
+<script src="/static/js/app/09-weekly.js?v=199"></script>
+<script src="/static/js/app/10-schedules.js?v=199"></script>
+<script src="/static/js/app/11-projects.js?v=199"></script>
+<script src="/static/js/app/12-technotes.js?v=199"></script>
+<script src="/static/js/app/13-gcal.js?v=199"></script>
+<script src="/static/js/app/14-admin.js?v=199"></script>
+<script src="/static/js/app/15-lab.js?v=199"></script>
+<script src="/static/js/app/16-docs.js?v=199"></script>
+<script src="/static/js/app/17-eos.js?v=199"></script>
+<script src="/static/js/app/18-licenses.js?v=199"></script>
+<script src="/static/js/app/19-project-detail.js?v=199"></script>
+<script src="/static/js/app/20-san.js?v=199"></script>
+<script src="/static/js/app/21-team-report.js?v=199"></script>
+<script src="/static/js/app/22-racks.js?v=199"></script>
+<script src="/static/js/app/23-contracts.js?v=199"></script>
+<script src="/static/js/app/24-rack-print.js?v=199"></script>
+<script src="/static/js/app/25-vulns.js?v=199"></script>
+<script src="/static/js/app/99-boot.js?v=199"></script>
 </body>
 </html>

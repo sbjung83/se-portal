@@ -155,6 +155,19 @@ const RACK_FACES = {
   generic: (m, u) => { const h = u*RK_U;
     return RK.ears(h, 'url(#rk-black)') + RK.body(h) + _rkS('rect', {x:RK_EAR+4, y:5, width:RK_W-2*RK_EAR-8, height:h-10, fill:'url(#rk-holes)', opacity:.6})
       + _rkS('rect', {x:RK_W/2-100, y:h/2-9, width:200, height:18, rx:3, fill:'#0b0c0e', stroke:'#475569'}) + RK.label(RK_W/2-94, h/2+4, m, '#e2e8f0', 9); },
+  console: (m, u) => { const h = u*RK_U, W = RK_W - 2*RK_EAR;   // 랙 TFT 콘솔(접힌 LCD 서랍), m 에 KVM 이 있으면 일체형 표시
+    const kvm = /kvm|일체/i.test(m || ''), ports = ((m || '').match(/\b(\d{1,2})\s*[xX×]\s*(\d{1,2})\b/) || [])[0] || '';
+    const grip = x => _rkS('rect', {x, y:h/2-7, width:30, height:14, rx:7, fill:'#0b0c0e', stroke:'#6b7480', 'stroke-width':1})
+      + _rkS('rect', {x:x+6, y:h/2-2, width:18, height:4, rx:2, fill:'#4b535b'});
+    let s = RK.ears(h, 'url(#rk-black)') + RK.body(h)
+      + _rkS('rect', {x:RK_EAR+44, y:5, width:W-88, height:h-10, rx:2, fill:'url(#rk-grey)', stroke:'#16191c', 'stroke-width':.8})   // 접힌 LCD 덮개
+      + _rkS('rect', {x:RK_EAR+44, y:h/2-.5, width:W-88, height:1, fill:'#16191c', opacity:.7})
+      + grip(RK_EAR+7) + grip(RK_W-RK_EAR-37)
+      + RK.label(RK_EAR+54, h/2-5, kvm ? 'KVM CONSOLE' : 'LCD CONSOLE', '#e2e8f0', 8)
+      + RK.led(RK_W-RK_EAR-56, h/2-6, '#22c55e', 1.8) + _rkS('circle', {cx:RK_W-RK_EAR-56, cy:h/2+7, r:3.2, fill:'#0b0c0e', stroke:'#9aa4ae', 'stroke-width':.8});
+    if(kvm) s += _rkS('rect', {x:RK_W-RK_EAR-128, y:h/2-9, width:56, height:18, rx:3, fill:'#0b1220', stroke:'#3b82f6', 'stroke-width':.8})
+      + RK.label(RK_W-RK_EAR-122, h/2+3.5, ports ? 'KVM ' + ports.replace(/\s|×/g, '').toLowerCase() : 'KVM', '#93c5fd', 8);
+    return s; },
   // 장비가 아닌 것
   patch: (m, u) => { const h = u*RK_U; return RK.ears(h, 'url(#rk-black)') + RK.body(h) + RK.rj45(RK_EAR+40, 10, 24, 1, 6) + RK.label(RK_EAR+6, h/2+3, 'PATCH', '#9aa4ae', 7); },
   blank: (m, u) => { const h = u*RK_U; let s = RK.ears(h, 'url(#rk-black)') + RK.body(h, '#1b1e22');
@@ -182,6 +195,7 @@ const RACK_PROFILES = [
   [/TS4300|TS3100|3555-|3573-/i, ['tape3u', 3]],
   [/MSL20|MSL3040|MSL40|LTO/i, ['tape2u', 2]],
   [/Catalyst|Nexus|C9[23]00|N[3579]K|S5[0-9]{3}|S6[0-9]{3}|Aruba|EX[234][0-9]{3}/i, ['net48', 1]],
+  [/KVM|TFT|LCD|Console|콘솔/i, ['console', 1]],   // 랙 콘솔을 장비 리스트에 등록한 경우
 ];
 const RACK_TYPE_DEFAULT = {'서버': ['server', 2], '스토리지': ['storlff', 2], 'SAN Switch': ['san24', 1], '네트워크': ['net48', 1], '기타': ['generic', 1]};
 // 확장 장치(본체에 딸린 드로어·셸프): 종류·모델 글자로 앞면 고르기, 기본 높이
@@ -196,7 +210,7 @@ function _rkExtShape(it){
   if(/lff|3\.5|exp12|12 *lff/.test(t)) return 'storlff';
   return 'stor2u';
 }
-const RACK_KIND_FACE = {'패치 패널': ['patch', 1], '블랭크': ['blank', 1], '선반': ['shelf', 1], 'PDU': ['pdu', 1], '기타': ['generic', 1]};
+const RACK_KIND_FACE = {'패치 패널': ['patch', 1], '블랭크': ['blank', 1], '선반': ['shelf', 1], 'PDU': ['pdu', 1], '콘솔': ['console', 1], '기타': ['generic', 1]};
 function _rkProfile(model, type){   // → [모양, 높이]
   const p = RACK_PROFILES.find(([re]) => re.test(model || ''));
   if(p) return typeof p[1] === 'function' ? p[1](model) : p[1];
@@ -210,12 +224,13 @@ function _rkFace(it){   // 랙 항목 → 앞면 SVG
     return `<svg viewBox="0 0 ${RK_W} ${u*RK_U}" preserveAspectRatio="none">${RACK_FACES[shape](d.model || d.dev_type || '', u)}</svg>`;
   }
   if(it.kind === '확장 장치') return `<svg viewBox="0 0 ${RK_W} ${u*RK_U}" preserveAspectRatio="none">${RACK_FACES[_rkExtShape(it)]((it.model || '').split(' ')[0] || it.label || '', u)}</svg>`;
+  if(it.kind === '콘솔') return `<svg viewBox="0 0 ${RK_W} ${u*RK_U}" preserveAspectRatio="none">${RACK_FACES.console(`${it.label || ''} ${it.model || ''}`, u)}</svg>`;
   const [shape] = RACK_KIND_FACE[it.kind] || ['generic'];
   return `<svg viewBox="0 0 ${RK_W} ${u*RK_U}" preserveAspectRatio="none">${RACK_FACES[shape](it.kind === '기타' ? (it.label || '기타') : (it.label || ''), u)}</svg>`;
 }
 const _rkName = it => it.device ? it.device.name
   : it.kind === '확장 장치' ? `${it.parent ? it.parent.name : '(본체 없음)'} · ${it.label || '확장 장치'}` : (it.label || it.kind);
-const _rkModel = it => it.device ? (it.device.model || '') : it.kind === '확장 장치' ? (it.model || '') : '';   // 장비명 칸
+const _rkModel = it => it.device ? (it.device.model || '') : it.kind === '확장 장치' || it.kind === '콘솔' ? (it.model || '') : '';   // 장비명 칸
 const _rkMain = it => !!it.device || it.kind === '확장 장치';                                                    // 장비처럼 강조
 
 async function loadRacks(){
@@ -298,7 +313,7 @@ function _rkInfo(r){
     return `<tr class="clickable" onclick="openRackItem('${it.id}')" title="누르면 수정">
       <td class="rk-u">${it.u_size > 1 ? `${it.u_pos + it.u_size - 1}~${it.u_pos}` : it.u_pos}</td>
       <td class="dev-name" title="${esc(_rkName(it))}">${esc(_rkName(it))}${d && d.status && d.status !== '운영중' ? ` <span class="badge b-gray">${esc(d.status)}</span>` : ''}</td>
-      ${hasModel ? `<td title="${esc(_rkMain(it) ? _rkModel(it) : it.kind)}">${_rkMain(it) ? (_rkModel(it) ? esc(_rkModel(it)) : none) : `<span class="dev-muted">${esc(it.kind)}</span>`}</td>` : ''}
+      ${hasModel ? `<td title="${esc(_rkModel(it) || (_rkMain(it) ? '' : it.kind))}">${_rkModel(it) ? esc(_rkModel(it)) : _rkMain(it) ? none : `<span class="dev-muted">${esc(it.kind)}</span>`}</td>` : ''}
       <td class="mono" title="${esc(d && d.serial_no || '')}">${d && d.serial_no ? esc(d.serial_no) : none}</td></tr>`; }).join('');
   return `<div class="rk-info">
     <div class="pj-tbar"><span class="pj-tbar-t"><b>${esc(r.name)}</b> 랙 정보</span>
@@ -531,7 +546,7 @@ function rkFind(){
   const m = d => [d.name, d.serial_no, d.model].some(v => (v || '').toLowerCase().includes(q));
   const roomName = id => (_rkData.rooms.find(r => r.id === id) || {}).name || '';
   const hits = _rkData.racks.flatMap(r => r.items.filter(i => i.device && m(i.device)).map(i => ({d: i.device, item: i, rack: r}))
-      .concat(r.items.filter(i => i.kind === '확장 장치' && [_rkName(i), i.model].some(v => (v || '').toLowerCase().includes(q)))
+      .concat(r.items.filter(i => (i.kind === '확장 장치' || i.kind === '콘솔') && [_rkName(i), i.model].some(v => (v || '').toLowerCase().includes(q)))
         .map(i => ({d: {name: _rkName(i), model: i.model}, item: i, rack: r}))))
     .concat(_rkData.unplaced.filter(m).map(d => ({d})));
   $('rk-find-list').innerHTML = hits.length ? hits.slice(0, 40).map(h => `<div class="rk-hit" onclick="${h.item ? `rkLocate('${h.item.id}')` : `rkLocateDev('${h.d.id}')`}">
@@ -683,6 +698,8 @@ function openRackItem(itemId, devId, rackId, u){
   $('ri-parent').value = it ? (it.parent_device_id || '') : '';
   $('ri-ext').value = it && it.kind === '확장 장치' ? it.label : '';
   $('ri-model').value = it ? (it.model || '') : '';
+  $('ri-con').value = it && it.kind === '콘솔' ? it.label : '';
+  $('ri-con-model').value = it && it.kind === '콘솔' ? (it.model || '') : '';
   const devs = it && it.device ? [it.device] : _rkData.unplaced;
   $('ri-dev').innerHTML = (it ? '' : '<option value="">-- 장비 선택 --</option>') + devs.map(d => `<option value="${d.id}">${esc(d.name)}${d.model ? ' · ' + esc(d.model) : ''}</option>`).join('');
   $('ri-dev').value = it && it.device ? it.device.id : (devId || '');
@@ -709,8 +726,10 @@ function _riWhere(){
 function rackItemKind(keep){
   const k = $('ri-kind').value;
   $('ri-dev-row').style.display = k === '장비' ? '' : 'none';
-  $('ri-label-row').style.display = k === '장비' || k === '확장 장치' ? 'none' : '';
+  $('ri-label-row').style.display = k === '장비' || k === '확장 장치' || k === '콘솔' ? 'none' : '';
   $('ri-ext-row').style.display = k === '확장 장치' ? '' : 'none';
+  $('ri-con-row').style.display = k === '콘솔' ? '' : 'none';
+  if(keep !== true && k === '콘솔' && !$('ri-con').value) $('ri-con').value = 'TFT 콘솔';
   if(keep !== true && k === '확장 장치'){ if(!$('ri-ext').value) $('ri-ext').value = 'I/O 드로어'; riExtType(); }
   else if(keep !== true && k !== '장비') $('ri-size').value = (RACK_KIND_FACE[k] || [0, 1])[1];
   if(typeof _riWhere === 'function') _riWhere();
@@ -739,6 +758,7 @@ async function saveRackItem(){
     if(!$('ri-parent').value){ toast('확장 장치를 붙일 본체 장비를 고르세요'); return; }
     Object.assign(body, {parent_device_id: $('ri-parent').value, model: $('ri-model').value.trim(), label: $('ri-ext').value.trim() || '확장 장치'});
   }
+  if(kind === '콘솔') Object.assign(body, {model: $('ri-con-model').value.trim(), label: $('ri-con').value.trim() || 'TFT 콘솔'});
   try {
     if(id) await _apiSend('PATCH', `/api/engineers/${ENG_ID}/sites/${currentSiteId}/racks/items/${id}`, body);
     else await _apiSend('POST', `/api/engineers/${ENG_ID}/sites/${currentSiteId}/racks/${body.rack_id}/items`, {...body, kind, device_id: kind === '장비' ? $('ri-dev').value : ''});
