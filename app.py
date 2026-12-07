@@ -18,17 +18,13 @@ os.makedirs(os.path.join(BASE_DIR, "uploads"), exist_ok=True)
 async def lifespan(app: FastAPI):
     init_db()
     remote.close_stale_logs()
-    task = asyncio.create_task(_calendar_loop())
-    eos_task = asyncio.create_task(_eos_loop())
-    notify_task = asyncio.create_task(_notify_loop())
-    lic_task = asyncio.create_task(_license_loop())
-    vuln_task = asyncio.create_task(_vuln_loop())
+    # SE_PORTAL_NO_BG=1: 캘린더·EOS·알림·라이선스·보안 권고 주기 작업을 켜지 않는다 (화면 자동 점검 tests_ui/ 가 씀 — 바깥으로 나가지 않게)
+    loops = [] if os.environ.get("SE_PORTAL_NO_BG") == "1" else [
+        _calendar_loop(), _eos_loop(), _notify_loop(), _license_loop(), _vuln_loop()]
+    tasks = [asyncio.create_task(c) for c in loops]
     yield
-    task.cancel()
-    eos_task.cancel()
-    notify_task.cancel()
-    lic_task.cancel()
-    vuln_task.cancel()
+    for t in tasks:
+        t.cancel()
 
 async def _calendar_loop():
     """구글 캘린더를 주기적으로 읽어 온다 (routers/gcal.py)."""

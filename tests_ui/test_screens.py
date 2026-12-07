@@ -1,0 +1,246 @@
+"""화면 자동 점검 — 모든 메뉴 화면과 주요 창을 실제 브라우저(Chromium)로 열어 오류가 없는지 본다.
+
+잡는 것: 화면 스크립트 오류(pageerror), 브라우저 콘솔 오류, 서버 5xx·예상 밖 4xx 응답,
+         화면이 비어 있음(메뉴를 눌렀는데 그 화면이 안 켜짐).
+운영 데이터를 건드리지 않도록 git 이 아는 파일만 임시 폴더로 복사해 그 안에서 서버를 띄운다
+(빈 DB·새 키, 주기 작업 끔 SE_PORTAL_NO_BG=1). 샘플 데이터는 API 로 넣는다.
+
+실행 (pytest 기본 검사와 따로 — 커밋 전 hook 에는 들어가지 않음):
+    pip install -r requirements-ui.txt && python -m playwright install chromium
+    python -m pytest -q tests_ui
+"""
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from datetime import date, timedelta
+
+import pytest
+
+pw = pytest.importorskip("playwright.sync_api")
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TODAY = date.today()
+
+
+# ── 서버 (임시 폴더 사본) ───────────────────────────────
+def _copy_repo(dst):
+    out = subprocess.run(["git", "ls-files", "-co", "--exclude-standard", "-z"], cwd=ROOT,
+                         capture_output=True, check=True).stdout.decode()
+    for rel in filter(None, out.split("\0")):
+        if rel.startswith(("data/", "uploads/")) and rel != "data/portal-development.json":
+            continue
+        src = os.path.join(ROOT, rel)
+        if not os.path.isfile(src):
+            continue
+        os.makedirs(os.path.dirname(os.path.join(dst, rel)), exist_ok=True)
+        shutil.copy2(src, os.path.join(dst, rel))
+    assert not os.path.exists(os.path.join(dst, "data", "portal.db"))      # 안전장치: 운영 DB 가 따라오면 안 됨
+
+
+def _free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class Api:
+    def __init__(self, base):
+        self.base, self.cookie = base, ""
+
+    def call(self, method, path, body=None):
+        req = urllib.request.Request(self.base + path, method=method,
+                                     data=None if body is None else json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json", "Cookie": self.cookie})
+        try:
+            r = urllib.request.urlopen(req, timeout=20)
+        except urllib.error.HTTPError as e:
+            raise AssertionError(f"샘플 데이터 {method} {path} → {e.code}: {e.read().decode()[:500]}") from None
+        with r:
+            ck = r.headers.get("set-cookie") or ""
+            if ck.startswith("session_id="):
+                self.cookie = ck.split(";")[0]
+            txt = r.read().decode()
+            return json.loads(txt) if txt.strip().startswith(("{", "[")) else txt
+
+
+@pytest.fixture(scope="module")
+def server():
+    tmp = tempfile.mkdtemp(prefix="se-portal-ui-")
+    _copy_repo(tmp)
+    port = _free_port()
+    env = dict(os.environ, SE_PORTAL_NO_BG="1", PYTHONDONTWRITEBYTECODE="1")
+    log = open(os.path.join(tmp, "server.log"), "w")
+    proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "app:app", "--host", "127.0.0.1", "--port", str(port)],
+                            cwd=tmp, env=env, stdout=log, stderr=subprocess.STDOUT)
+    base = f"http://127.0.0.1:{port}"
+    for _ in range(60):
+        try:
+            urllib.request.urlopen(base + "/", timeout=2)
+            break
+        except Exception:
+            if proc.poll() is not None:
+                break
+            time.sleep(0.5)
+    else:
+        pass
+    if proc.poll() is not None:
+        log.close()
+        pytest.fail("서버가 뜨지 않았습니다:\n" + open(os.path.join(tmp, "server.log")).read()[-3000:])
+    try:
+        yield base, _seed(base)
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        log.close()
+        if os.environ.get("UI_KEEP_LOG"):
+            print(open(os.path.join(tmp, "server.log")).read()[-5000:])
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _seed(base):
+    """첫 가입자 = 관리자. 팀장으로도 지정해 숨은 메뉴까지 연다. 화면마다 줄이 나오게 샘플을 조금 넣는다."""
+    a = Api(base)
+    a.call("POST", "/api/auth/register", {"username": "uitest", "password": "uitest-pass-1", "engineer_name": "테스터",
+                                         "dept": "기술지원팀", "position": "대리", "email": "ui@example.com"})
+    me = a.call("POST", "/api/auth/login", {"username": "uitest", "password": "uitest-pass-1"})
+    uid = next(u["id"] for u in a.call("GET", "/api/auth/users") if u["username"] == "uitest")
+    a.call("POST", f"/api/auth/users/{uid}/lead", {"on": True})
+    eng = me["engineer_id"]
+    E = f"/api/engineers/{eng}"
+    site = a.call("POST", f"{E}/sites", {"name": "가나병원", "location": "서울", "manager": "홍길동"})
+    sid = site["id"]
+    dev = a.call("POST", f"{E}/sites/{sid}/devices", {"name": "DB01", "dev_type": "서버", "model": "PowerEdge R650",
+                                                      "serial_no": "SN-UI-1", "os": "Rocky Linux 9.4",
+                                                      "warranty": (TODAY + timedelta(days=40)).isoformat()})
+    d = TODAY.isoformat()
+    chk = a.call("POST", f"{E}/entries", {"types": ["점검", "장애처리"], "title": "정기점검", "day": d, "site_id": sid,
+                                          "sched_type": "월간", "symptom": "디스크 경고", "inc_severity": "보통",
+                                          "inc_parts": [{"name": "HDD", "part_no": "PN-1", "qty": 1}],
+                                          "device_ids": [dev["id"]]})
+    a.call("POST", f"{E}/entries", {"types": ["기술지원"], "title": "펌웨어 업데이트",
+                                    "day": (TODAY + timedelta(days=1)).isoformat(), "site_id": sid})
+    a.call("POST", f"{E}/issues", {"site_id": sid, "title": "백업 실패 확인", "severity": "높음"})
+    a.call("POST", f"{E}/site-checklist", {"site_id": sid, "text": "로그 확인", "category": "월간"})
+    pj = a.call("POST", f"{E}/projects", {"name": "스토리지 증설", "customer": "가나병원", "start_date": d,
+                                          "end_date": (TODAY + timedelta(days=30)).isoformat()})
+    a.call("POST", f"{E}/technotes", {"title": "RAID 교체 절차", "body": "# 절차\n1. 확인"})
+    return {"eng": eng, "site": sid, "entry": chk["id"], "project": pj["id"], "cookie": a.cookie}
+
+
+# ── 브라우저 ─────────────────────────────────────────
+# 무시해도 되는 소리: 바깥 CDN·favicon 처럼 포털 코드와 관계없는 것
+_IGNORE = ("favicon", "net::ERR_", "Failed to load resource: net::")
+
+
+@pytest.fixture(scope="module")
+def page(server):
+    base, info = server
+    with pw.sync_playwright() as p:
+        br = p.chromium.launch()
+        ctx = br.new_context(viewport={"width": 1600, "height": 1000}, locale="ko-KR")
+        name, val = info["cookie"].split("=", 1)
+        ctx.add_cookies([{"name": name, "value": val, "url": base}])
+        pg = ctx.new_page()
+        pg.problems = []
+
+        def on_console(m):
+            if m.type == "error" and not any(x in m.text for x in _IGNORE):
+                pg.problems.append(f"콘솔 오류: {m.text}")
+
+        def on_response(r):
+            if "/api/" in r.url and r.status >= 400:
+                pg.problems.append(f"API {r.status}: {r.request.method} {r.url.replace(base, '')}")
+
+        pg.on("pageerror", lambda e: pg.problems.append(f"스크립트 오류: {e}"))
+        pg.on("console", on_console)
+        pg.on("response", on_response)
+        pg.goto(base + "/")
+        pg.wait_for_function("typeof ENG_ID !== 'undefined' && !!ENG_ID", timeout=20000)
+        pg.wait_for_load_state("networkidle")
+        pg.info = info
+        yield pg
+        br.close()
+
+
+def _settle(pg):
+    pg.wait_for_load_state("networkidle")
+    pg.wait_for_timeout(300)
+
+
+def _check(pg, what):
+    probs, pg.problems = pg.problems, []
+    assert not probs, f"{what}:\n  " + "\n  ".join(probs)
+
+
+def _pages(pg):
+    return pg.eval_on_selector_all(".nav-item[data-page]", "els => els.map(e => e.dataset.page)")
+
+
+def test_login_shows_dashboard(page):
+    assert page.is_visible("#page-dashboard.active")
+    _check(page, "첫 화면")
+
+
+def test_every_menu(page):
+    names = _pages(page)
+    assert len(names) >= 15, names
+    bad = []
+    for name in names:
+        page.evaluate("p => _navTo(p)", name)
+        _settle(page)
+        if not page.is_visible(f"#page-{name}.active"):
+            page.problems.append(f"화면이 켜지지 않음: #page-{name}")
+        probs, page.problems = page.problems, []
+        bad += [f"[{name}] {x}" for x in probs]
+    assert not bad, "\n".join(bad)
+
+
+@pytest.mark.parametrize("tab", ["overview", "devices", "contracts", "racks", "access", "reports", "notes"])
+def test_site_detail_tabs(page, tab):
+    page.evaluate("([s, t]) => openSiteDetail(s, t)", [page.info["site"], tab])
+    _settle(page)
+    assert page.is_visible("#modal-site-detail")
+    page.evaluate("() => closeModal('modal-site-detail')")
+    _check(page, f"사이트 상세 '{tab}' 탭")
+
+
+@pytest.mark.parametrize("tab", ["overview", "tasks", "devices", "logs", "files"])
+def test_project_detail_tabs(page, tab):
+    page.evaluate("([p, t]) => openProjectDetail(p, t)", [page.info["project"], tab])
+    _settle(page)
+    page.evaluate("() => document.querySelectorAll('.overlay.open').forEach(o => closeModal(o.id))")
+    _check(page, f"프로젝트 상세 '{tab}' 탭")
+
+
+def test_entry_window(page):
+    page.evaluate("() => openEntry()")                                    # 새로 입력
+    _settle(page)
+    assert page.is_visible("#modal-add-workplan")
+    page.evaluate("() => closeModal('modal-add-workplan')")
+    page.evaluate("id => openEntry(id, null, 'report')", page.info["entry"])  # 점검 + 장애 보고서
+    _settle(page)
+    assert page.is_visible("#modal-add-workplan")
+    assert page.input_value("#wp-title") == "정기점검"
+    page.evaluate("() => closeModal('modal-add-workplan')")
+    _check(page, "공통 입력 창")
+
+
+def test_device_history(page):
+    page.evaluate("s => openSiteDetail(s, 'devices')", page.info["site"])
+    _settle(page)
+    dev = page.evaluate("() => (_siteDevs || []).map(d => d.id)[0]")
+    if dev:
+        page.evaluate("([d, s]) => openDeviceHistory(d, s)", [dev, page.info["site"]])
+        _settle(page)
+    page.evaluate("() => document.querySelectorAll('.overlay.open').forEach(o => closeModal(o.id))")
+    _check(page, "장비 이력 창")
