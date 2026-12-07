@@ -394,6 +394,43 @@ class LabAccessLog(Base):
     ended_at    = Column(String, default="")
     result      = Column(String, default="")       # 접속 중 / 정상 종료 / 실패: 사유
 
+class TestVM(Base):
+    """포털이 만든 테스트 VM 1대 (routers/testvm.py, 플랫폼 호출은 vmplat/). 삭제해도 줄은 남긴다(status '삭제됨')."""
+    __tablename__ = "test_vms"
+    __test__ = False                                       # pytest 가 테스트 클래스로 착각하지 않게
+    id           = Column(String, primary_key=True)
+    engineer_id  = Column(String, nullable=False, index=True)
+    name         = Column(String, nullable=False)          # 't-' 붙은 전체 이름 (Proxmox VM 이름 = 호스트 이름)
+    os_key       = Column(String, default="")             # 설정의 OS 키 (rocky9 ...)
+    os_name      = Column(String, default="")
+    size         = Column(String, default="")
+    platform     = Column(String, default="proxmox")      # proxmox / powervc
+    ext_id       = Column(String, default="")             # 플랫폼의 VM 번호 (Proxmox VMID)
+    node         = Column(String, default="")
+    ip           = Column(String, default="")
+    username     = Column(String, default="")
+    password     = Column(String, default="")             # secure_store 암호화
+    conn         = Column(String, default="SSH")          # 접속 방식 SSH / RDP
+    status       = Column(String, default="만드는 중")     # 만드는 중 / 사용 중 / 실패 / 삭제 중 / 삭제됨
+    step         = Column(String, default="")             # 만드는 중·삭제 중의 세부 단계 (testvm.STEPS)
+    task         = Column(String, default="")             # 진행 중인 플랫폼 작업 (Proxmox UPID)
+    error        = Column(Text, default="")
+    via          = Column(String, default="포털")          # 포털 / 슬랙
+    memo         = Column(Text, default="")
+    created_at   = Column(String, default="")             # "YYYY-MM-DD HH:MM:SS"
+    step_at      = Column(String, default="")             # 지금 단계를 시작한 때 (시간 초과 판단)
+    ready_at     = Column(String, default="")
+    expires_at   = Column(String, default="")             # "YYYY-MM-DD" (이날까지 사용)
+    extend_count = Column(Integer, default=0)
+    deleted_at   = Column(String, default="")
+    lab_server_id = Column(String, default="")            # 자동 등록한 사내 테스트서버 줄 (삭제 때 함께 정리)
+
+class TestVMSettings(Base):
+    """테스트 VM 설정 1건 (id='main', data = JSON — routers/testvm.py DEFAULTS). 관리자만 고친다."""
+    __tablename__ = "testvm_settings"
+    id   = Column(String, primary_key=True)
+    data = Column(Text, default="{}")
+
 class LeaveRecord(Base):
     """휴가 사용 기록 = 휴가원 1장. 연차·월차만 연차에서 뺀다."""
     __tablename__ = "leave_records"

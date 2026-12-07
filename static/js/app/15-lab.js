@@ -8,6 +8,7 @@ async function renderLab(){
   try { _labItems = await _apiSend('GET', `/api/engineers/${ENG_ID}/lab`); }
   catch(e){ el.innerHTML = `<div class="empty" style="color:#dc2626">${esc(e.message)}</div>`; return; }
   drawLab();
+  if(typeof _labTab !== 'undefined' && _labTab === 'vms') tvLoad();   // 테스트 VM 탭을 보고 있었으면 (26-testvm.js)
 }
 function _labHit(s, q){
   if(!q) return true;
@@ -26,7 +27,7 @@ function drawLab(){
     if(!grp){ grp = {name: g, rows: []}; groups.push(grp); }
     grp.rows.push(s);
   });
-  $('lab-summary').textContent = _labItems.length ? `서버 ${_labItems.length}대 · 계정 ${_labItems.reduce((n, s) => n + s.accounts.length, 0)}개` : '';
+  if(typeof _labTab === 'undefined' || _labTab === 'servers') $('lab-summary').textContent = _labItems.length ? `서버 ${_labItems.length}대 · 계정 ${_labItems.reduce((n, s) => n + s.accounts.length, 0)}개` : '';
   $('lab-groups').innerHTML = [...new Set(_labItems.map(s => s.group_name).filter(Boolean))].map(g => `<option value="${esc(g)}">`).join('');
   if(!items.length){
     el.innerHTML = `<div class="empty">${_labItems.length ? '검색 결과가 없습니다' : '등록된 서버가 없습니다. [+ 서버 추가]로 내 테스트 서버를 등록해주세요 (여기 등록한 정보는 본인에게만 보입니다)'}</div>`;

@@ -244,3 +244,22 @@ def test_device_history(page):
         _settle(page)
     page.evaluate("() => document.querySelectorAll('.overlay.open').forEach(o => closeModal(o.id))")
     _check(page, "장비 이력 창")
+
+
+def test_testvm_tab_and_windows(page):
+    """사내 테스트서버 > 테스트 VM 탭·만들기 창·관리자 설정 창 (Proxmox 연결 없이 빈 상태로)."""
+    page.evaluate("p => _navTo(p)", "lab")
+    _settle(page)
+    page.evaluate("() => labTab('vms')")
+    _settle(page)
+    assert page.is_visible("#lab-pane-vms") and page.is_visible("#tv-set-btn")
+    page.evaluate("() => openTvAdd()")
+    _settle(page)
+    assert page.is_visible("#modal-tv-add")
+    page.evaluate("() => closeModal('modal-tv-add')")
+    page.evaluate("() => openTvSettings()")
+    _settle(page)
+    assert page.is_visible("#modal-tv-settings") and page.input_value("#tvs-ip-from") == "10.10.10.70"
+    page.evaluate("() => closeModal('modal-tv-settings')")
+    page.evaluate("() => labTab('servers')")
+    _check(page, "테스트 VM 탭")

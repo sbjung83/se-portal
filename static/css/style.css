@@ -1756,3 +1756,26 @@ th.act-h.r{text-align:right}
 .dp-todo-btn.on{background:var(--slate-100);border-color:var(--slate-300)}
 #page-dashboard .dash-list .dp-todo-row{border-radius:0}
 .dp-todo-h{color:var(--slate-600)}
+
+/* ── 테스트 VM (사내 테스트서버 탭, 26-testvm.js) ── */
+.lab-top .svh-tabs{margin-left:4px}
+.tv-bar{display:flex;align-items:center;gap:16px;margin-bottom:10px;font-size:12.5px}
+.tv-bar .tv-note{margin-right:auto}
+.tv-note{font-size:12.5px;color:var(--slate-500)}
+.tv-note b{color:var(--slate-700)}
+.tv-sub{font-size:11.5px;color:var(--slate-500);margin-top:2px}
+.tv-err{font-size:11.5px;color:var(--red-600);margin-top:3px;white-space:pre-wrap}
+.tv-dday.soon{color:var(--amber-600);font-weight:700}
+.tv-dday.over{color:var(--red-600);font-weight:700}
+.tv-name{display:flex;align-items:center;gap:6px}
+.tv-name span{font-weight:700;color:var(--slate-500)}
+.tv-name input{flex:1}
+.tvs-h{font-size:12.5px;font-weight:700;color:var(--slate-700);margin:14px 0 6px;padding-top:10px;border-top:1px solid var(--line)}
+.tvs-h:first-of-type{border-top:none;padding-top:0}
+.tvs-net{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:0 10px}
+.tvs-net .form-row input{min-width:0}
+.tvs-test{display:flex;align-items:center;gap:12px;margin:-2px 0 4px}
+.tvs-test .tv-note{white-space:pre-wrap}
+.inc-parts select{width:100%;box-sizing:border-box;padding:4px 5px;border:1px solid var(--slate-300);border-radius:5px;font-size:12.5px;font-family:inherit;background:#fff}
+.inc-parts input[type=checkbox]{width:auto}
+@media (max-width:900px){.tvs-net{grid-template-columns:repeat(3,minmax(0,1fr))}}

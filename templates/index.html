@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
 <title>SE Portal</title>
-<link rel="stylesheet" href="/static/css/style.css?v=129">
+<link rel="stylesheet" href="/static/css/style.css?v=130">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/9.1.2/marked.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/highlight.min.js"></script>
@@ -554,11 +554,25 @@
     <div class="page" id="page-lab">
       <div class="lab-top">
         <div class="page-title">사내 테스트서버</div>
+        <div class="svh-tabs" id="lab-tabs"><button class="svh-tab active" data-t="servers" onclick="labTab('servers')">서버 목록</button><button class="svh-tab" data-t="vms" onclick="labTab('vms')">테스트 VM</button></div>
         <div class="lab-summary" id="lab-summary"></div>
-        <button class="btn btn-primary" onclick="openAddLab()">+ 서버 추가</button>
+        <button class="btn btn-primary" id="lab-add-btn" onclick="openAddLab()">+ 서버 추가</button>
+        <button class="btn" id="tv-set-btn" style="display:none" onclick="openTvSettings()">설정</button>
+        <button class="btn btn-primary" id="tv-add-btn" style="display:none" onclick="openTvAdd()">+ VM 만들기</button>
       </div>
-      <div class="search-bar"><input type="text" id="lab-q" placeholder="이름 · IP · 계정 · OS · 메모 검색" oninput="drawLab()"></div>
-      <div id="lab-content"></div>
+      <div id="lab-pane-servers">
+        <div class="search-bar"><input type="text" id="lab-q" placeholder="이름 · IP · 계정 · OS · 메모 검색" oninput="drawLab()"></div>
+        <div id="lab-content"></div>
+      </div>
+      <!-- 테스트 VM (routers/testvm.py, 26-testvm.js): 만든 VM 은 '서버 목록'의 '테스트 VM' 분류에도 자동으로 생겨 SSH/RDP 로 접속 -->
+      <div id="lab-pane-vms" style="display:none">
+        <div class="tv-bar">
+          <span class="tv-note" id="tv-note"></span>
+          <label class="nt-chk" id="tv-all-l" style="display:none"><input type="checkbox" id="tv-all" onchange="tvLoad()"> 모든 사람의 VM</label>
+          <label class="nt-chk"><input type="checkbox" id="tv-done" onchange="tvLoad()"> 지운 VM 도 보기</label>
+        </div>
+        <div id="tv-content"></div>
+      </div>
     </div>
 
     
@@ -1744,6 +1758,75 @@
   </div>
 </div>
 
+<!-- 테스트 VM 만들기 -->
+<div class="overlay" id="modal-tv-add">
+  <div class="modal" style="width:min(520px,94vw)">
+    <div class="modal-head"><div class="modal-title">테스트 VM 만들기</div><button class="btn btn-sm" onclick="closeModal('modal-tv-add')">✕</button></div>
+    <div class="grid2">
+      <div class="form-row"><label>OS</label><select id="tv-os" onchange="tvOsChanged()"></select></div>
+      <div class="form-row"><label>크기</label><select id="tv-size"></select></div>
+    </div>
+    <div class="form-row"><label>이름 <span class="en-hint">영문 소문자·숫자·하이픈 20자, 앞에 t- 가 붙음 (= 호스트 이름)</span></label>
+      <div class="tv-name"><span>t-</span><input type="text" id="tv-name" maxlength="20" placeholder="db-test" autocomplete="off"></div></div>
+    <div class="form-row"><label>메모</label><input type="text" id="tv-memo" maxlength="300" placeholder="예: 백업 에이전트 설치 시험"></div>
+    <div class="cp-note" id="tv-add-note" style="margin:0 0 4px"></div>
+    <div class="form-actions">
+      <button class="btn" onclick="closeModal('modal-tv-add')">취소</button>
+      <button class="btn btn-primary" id="tv-add-save" onclick="saveTvAdd()">만들기</button>
+    </div>
+  </div>
+</div>
+
+<!-- 테스트 VM 설정 (관리자) -->
+<div class="overlay" id="modal-tv-settings">
+  <div class="modal" style="width:min(860px,96vw)">
+    <div class="modal-head"><div class="modal-title">테스트 VM 설정</div><button class="btn btn-sm" onclick="closeModal('modal-tv-settings')">✕</button></div>
+    <div class="cp-note" style="margin:0 0 12px">Proxmox 의 <b>전용 API 토큰</b>(풀 testvm 에만 권한)으로 템플릿을 복제합니다. 토큰은 내 사내 테스트서버의 계정(이름에 <code>!</code> 가 있는 것)으로 등록해 두고 여기서 고릅니다. 주소나 토큰을 바꾸면 <b>연결 시험</b>을 다시 누르세요(그때 받은 서버 인증서로만 연결).</div>
+    <div class="tvs-h">연결</div>
+    <div class="grid2">
+      <div class="form-row"><label>Proxmox 주소</label><input type="text" id="tvs-url" placeholder="https://10.10.10.101:8006"></div>
+      <div class="form-row"><label>API 토큰 계정</label><select id="tvs-acc"></select></div>
+    </div>
+    <div class="grid2">
+      <div class="form-row"><label>노드 (템플릿이 있는 곳)</label><input type="text" id="tvs-node"></div>
+      <div class="form-row"><label>풀</label><input type="text" id="tvs-pool"></div>
+    </div>
+    <div class="tvs-test"><label class="nt-chk"><input type="checkbox" id="tvs-enabled"> <b>사용</b></label><button class="btn btn-sm" onclick="tvsTest()">연결 시험</button><span id="tvs-test-out" class="tv-note"></span></div>
+    <div class="tvs-h">네트워크 <span class="en-hint">IP 를 줄 때마다 ping·ARP 로 다시 확인해 응답하는 IP 는 건너뜀</span></div>
+    <div class="tvs-net">
+      <div class="form-row"><label>IP 시작</label><input type="text" id="tvs-ip-from"></div>
+      <div class="form-row"><label>IP 끝</label><input type="text" id="tvs-ip-to"></div>
+      <div class="form-row"><label>프리픽스</label><input type="number" id="tvs-prefix" min="8" max="30"></div>
+      <div class="form-row"><label>게이트웨이</label><input type="text" id="tvs-gw"></div>
+      <div class="form-row"><label>DNS</label><input type="text" id="tvs-dns"></div>
+    </div>
+    <div class="tvs-h">OS</div>
+    <table class="wr-tbl doc-tbl inc-parts">
+      <colgroup><col style="width:44px"><col style="width:12%"><col><col style="width:11%"><col style="width:15%"><col style="width:78px"><col style="width:88px"><col style="width:76px"></colgroup>
+      <thead><tr><th class="c">사용</th><th>키</th><th>이름</th><th>템플릿 VMID</th><th>사용자</th><th>접속</th><th>최소 크기</th><th title="이 시간 안에 SSH/RDP 가 열리지 않으면 실패">부팅(분)</th></tr></thead>
+      <tbody id="tvs-os"></tbody>
+    </table>
+    <div class="tvs-h">크기</div>
+    <table class="wr-tbl doc-tbl inc-parts" style="max-width:520px">
+      <thead><tr><th>키</th><th>vCPU</th><th>메모리 GB</th><th>디스크 GB</th></tr></thead>
+      <tbody id="tvs-sizes"></tbody>
+    </table>
+    <div class="tvs-h">규칙</div>
+    <div class="tvs-net">
+      <div class="form-row"><label>기한 (일)</label><input type="number" id="tvs-days" min="1"></div>
+      <div class="form-row"><label>연장 (일)</label><input type="number" id="tvs-ext-days" min="1"></div>
+      <div class="form-row"><label>연장 횟수</label><input type="number" id="tvs-ext-max" min="0"></div>
+      <div class="form-row"><label>1인 한도</label><input type="number" id="tvs-per-user" min="1"></div>
+      <div class="form-row"><label>Windows 1인</label><input type="number" id="tvs-win" min="0"></div>
+      <div class="form-row"><label>전체 한도</label><input type="number" id="tvs-total" min="1"></div>
+    </div>
+    <div class="form-actions">
+      <button class="btn" onclick="closeModal('modal-tv-settings')">취소</button>
+      <button class="btn btn-primary" onclick="saveTvSettings()">저장</button>
+    </div>
+  </div>
+</div>
+
 <!-- 비밀번호 변경 -->
 <div class="overlay" id="modal-change-pw">
   <div class="modal" style="width:420px">
@@ -1823,31 +1906,32 @@
 <div class="toast" id="toast"></div>
 
 <!-- 화면 스크립트: static/js/app/ 를 번호 순서대로 (일반 script — 전역 함수 공유, 99-boot 가 마지막). 바꾸면 v 를 함께 올린다 -->
-<script src="/static/js/app/01-core.js?v=199"></script>
-<script src="/static/js/app/02-dashboard.js?v=199"></script>
-<script src="/static/js/app/03-checklist.js?v=199"></script>
-<script src="/static/js/app/04-sites.js?v=199"></script>
-<script src="/static/js/app/05-svc-common.js?v=199"></script>
-<script src="/static/js/app/06-entry.js?v=199"></script>
-<script src="/static/js/app/07-incidents.js?v=199"></script>
-<script src="/static/js/app/08-svc-history.js?v=199"></script>
-<script src="/static/js/app/09-weekly.js?v=199"></script>
-<script src="/static/js/app/10-schedules.js?v=199"></script>
-<script src="/static/js/app/11-projects.js?v=199"></script>
-<script src="/static/js/app/12-technotes.js?v=199"></script>
-<script src="/static/js/app/13-gcal.js?v=199"></script>
-<script src="/static/js/app/14-admin.js?v=199"></script>
-<script src="/static/js/app/15-lab.js?v=199"></script>
-<script src="/static/js/app/16-docs.js?v=199"></script>
-<script src="/static/js/app/17-eos.js?v=199"></script>
-<script src="/static/js/app/18-licenses.js?v=199"></script>
-<script src="/static/js/app/19-project-detail.js?v=199"></script>
-<script src="/static/js/app/20-san.js?v=199"></script>
-<script src="/static/js/app/21-team-report.js?v=199"></script>
-<script src="/static/js/app/22-racks.js?v=199"></script>
-<script src="/static/js/app/23-contracts.js?v=199"></script>
-<script src="/static/js/app/24-rack-print.js?v=199"></script>
-<script src="/static/js/app/25-vulns.js?v=199"></script>
-<script src="/static/js/app/99-boot.js?v=199"></script>
+<script src="/static/js/app/01-core.js?v=200"></script>
+<script src="/static/js/app/02-dashboard.js?v=200"></script>
+<script src="/static/js/app/03-checklist.js?v=200"></script>
+<script src="/static/js/app/04-sites.js?v=200"></script>
+<script src="/static/js/app/05-svc-common.js?v=200"></script>
+<script src="/static/js/app/06-entry.js?v=200"></script>
+<script src="/static/js/app/07-incidents.js?v=200"></script>
+<script src="/static/js/app/08-svc-history.js?v=200"></script>
+<script src="/static/js/app/09-weekly.js?v=200"></script>
+<script src="/static/js/app/10-schedules.js?v=200"></script>
+<script src="/static/js/app/11-projects.js?v=200"></script>
+<script src="/static/js/app/12-technotes.js?v=200"></script>
+<script src="/static/js/app/13-gcal.js?v=200"></script>
+<script src="/static/js/app/14-admin.js?v=200"></script>
+<script src="/static/js/app/15-lab.js?v=200"></script>
+<script src="/static/js/app/16-docs.js?v=200"></script>
+<script src="/static/js/app/17-eos.js?v=200"></script>
+<script src="/static/js/app/18-licenses.js?v=200"></script>
+<script src="/static/js/app/19-project-detail.js?v=200"></script>
+<script src="/static/js/app/20-san.js?v=200"></script>
+<script src="/static/js/app/21-team-report.js?v=200"></script>
+<script src="/static/js/app/22-racks.js?v=200"></script>
+<script src="/static/js/app/23-contracts.js?v=200"></script>
+<script src="/static/js/app/24-rack-print.js?v=200"></script>
+<script src="/static/js/app/25-vulns.js?v=200"></script>
+<script src="/static/js/app/26-testvm.js?v=200"></script>
+<script src="/static/js/app/99-boot.js?v=200"></script>
 </body>
 </html>

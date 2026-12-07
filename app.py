@@ -5,7 +5,7 @@ from fastapi.requests import Request
 from fastapi.responses import HTMLResponse
 from contextlib import asynccontextmanager
 from database import init_db
-from routers import auth, sites, logs, dashboard, schedules, issues, site_checklist, projects, technotes, development, incidents, reports, gcal, entries, lab, remote, leaves, carlog, carrepair, expenses, eos, notify, licenses, vulns, sanconfig, team, racks, contracts
+from routers import auth, sites, logs, dashboard, schedules, issues, site_checklist, projects, technotes, development, incidents, reports, gcal, entries, lab, remote, leaves, carlog, carrepair, expenses, eos, notify, licenses, vulns, sanconfig, team, racks, contracts, testvm
 from routers.auth import require_login, require_admin, require_lead
 import os, asyncio
 
@@ -18,9 +18,9 @@ os.makedirs(os.path.join(BASE_DIR, "uploads"), exist_ok=True)
 async def lifespan(app: FastAPI):
     init_db()
     remote.close_stale_logs()
-    # SE_PORTAL_NO_BG=1: 캘린더·EOS·알림·라이선스·보안 권고 주기 작업을 켜지 않는다 (화면 자동 점검 tests_ui/ 가 씀 — 바깥으로 나가지 않게)
+    # SE_PORTAL_NO_BG=1: 캘린더·EOS·알림·라이선스·보안 권고·테스트 VM 주기 작업을 켜지 않는다 (화면 자동 점검 tests_ui/ 가 씀 — 바깥으로 나가지 않게)
     loops = [] if os.environ.get("SE_PORTAL_NO_BG") == "1" else [
-        _calendar_loop(), _eos_loop(), _notify_loop(), _license_loop(), _vuln_loop()]
+        _calendar_loop(), _eos_loop(), _notify_loop(), _license_loop(), _vuln_loop(), _testvm_loop()]
     tasks = [asyncio.create_task(c) for c in loops]
     yield
     for t in tasks:
@@ -69,6 +69,26 @@ async def _vuln_loop():
             pass
         await asyncio.sleep(3600)
 
+async def _testvm_loop():
+    """테스트 VM 만들기·지우기를 한 단계씩 진행한다 (routers/testvm.py). 진행 중인 것이 있으면 5초, 없으면 30초마다."""
+    await asyncio.sleep(15)
+    while True:
+        busy = False
+        try:
+            await asyncio.to_thread(testvm.tick)
+            busy = await asyncio.to_thread(_testvm_busy)
+        except Exception:
+            pass
+        await asyncio.sleep(5 if busy else 30)
+
+def _testvm_busy():
+    from database import SessionLocal
+    db = SessionLocal()
+    try:
+        return testvm.has_work(db)
+    finally:
+        db.close()
+
 async def _notify_loop():
     """아침 알림: 1분마다 보낼 시각이 된 엔지니어에게 웹훅으로 보낸다 (routers/notify.py)."""
     await asyncio.sleep(20)
@@ -107,6 +127,7 @@ app.include_router(reports.router, dependencies=_LOGIN)
 app.include_router(gcal.router, dependencies=_LOGIN)
 app.include_router(entries.router, dependencies=_LOGIN)
 app.include_router(lab.router, dependencies=_LOGIN)
+app.include_router(testvm.router, dependencies=_LOGIN)   # 테스트 VM 자동 생성 (사내 테스트서버 탭, 설정은 관리자)
 app.include_router(leaves.router, dependencies=_LOGIN)
 app.include_router(carlog.router, dependencies=_LOGIN)
 app.include_router(eos.router, dependencies=_LOGIN)        # 엔지니어 공용 데이터 (/api/eos)
