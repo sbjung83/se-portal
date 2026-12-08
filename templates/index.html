@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
 <title>SE Portal</title>
-<link rel="stylesheet" href="/static/css/style.css?v=132">
+<link rel="stylesheet" href="/static/css/style.css?v=133">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/9.1.2/marked.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/highlight.min.js"></script>
@@ -421,10 +421,14 @@
     <div class="page" id="page-service-history">
       <div class="wr-top">
         <div class="page-title">서비스 지원 이력</div>
+        <div class="svh-tabs" id="svh-period">
+          <button class="svh-tab active" data-svp="month" onclick="svhPeriod('month')">월간</button>
+          <button class="svh-tab" data-svp="year" onclick="svhPeriod('year')">연간</button>
+        </div>
         <div class="wr-nav">
-          <button class="btn btn-sm" onclick="svhMove(-1)" title="이전 달">◀</button>
-          <label class="sv-month" title="눌러서 달 고르기"><span id="svh-label"></span><input type="month" id="svh-month"></label>
-          <button class="btn btn-sm" onclick="svhMove(1)" title="다음 달">▶</button>
+          <button class="btn btn-sm" onclick="svhMove(-1)" id="svh-prev" title="이전 달">◀</button>
+          <label class="sv-month" id="svh-label-box" title="눌러서 달 고르기"><span id="svh-label"></span><input type="month" id="svh-month"></label>
+          <button class="btn btn-sm" onclick="svhMove(1)" id="svh-next" title="다음 달">▶</button>
           <button class="btn btn-sm" id="svh-today" onclick="svhMove(0)">이번 달로</button>
         </div>
         <div class="svh-tabs">
@@ -438,8 +442,9 @@
       <div class="wr-sum" id="svh-summary"></div>
       <div class="wr-box">
         <div class="wr-box-head"><span id="svh-list-title">이력</span><span class="wr-box-sub" id="svh-list-sub"></span>
-          <input type="text" id="svh-q" class="st-search sv-q" placeholder="그 해 전체에서 검색 (사이트 · 제목 · 내용 · 작업자)"></div>
+          <input type="text" id="svh-q" class="st-search sv-q" placeholder="이 달에서 검색 (사이트 · 제목 · 내용 · 작업자)"></div>
         <div id="svh-list"></div>
+        <div id="svh-page" class="pagination"></div>
       </div>
       <div id="svh-site-stats"></div>
     </div>
@@ -2101,32 +2106,32 @@
 <div class="toast" id="toast"></div>
 
 <!-- 화면 스크립트: static/js/app/ 를 번호 순서대로 (일반 script — 전역 함수 공유, 99-boot 가 마지막). 바꾸면 v 를 함께 올린다 -->
-<script src="/static/js/app/01-core.js?v=208"></script>
-<script src="/static/js/app/02-dashboard.js?v=208"></script>
-<script src="/static/js/app/03-checklist.js?v=208"></script>
-<script src="/static/js/app/04-sites.js?v=208"></script>
-<script src="/static/js/app/05-svc-common.js?v=208"></script>
-<script src="/static/js/app/06-entry.js?v=208"></script>
-<script src="/static/js/app/07-incidents.js?v=208"></script>
-<script src="/static/js/app/08-svc-history.js?v=208"></script>
-<script src="/static/js/app/09-weekly.js?v=208"></script>
-<script src="/static/js/app/10-schedules.js?v=208"></script>
-<script src="/static/js/app/11-projects.js?v=208"></script>
-<script src="/static/js/app/12-technotes.js?v=208"></script>
-<script src="/static/js/app/13-gcal.js?v=208"></script>
-<script src="/static/js/app/14-admin.js?v=208"></script>
-<script src="/static/js/app/15-lab.js?v=208"></script>
-<script src="/static/js/app/16-docs.js?v=208"></script>
-<script src="/static/js/app/17-eos.js?v=208"></script>
-<script src="/static/js/app/18-licenses.js?v=208"></script>
-<script src="/static/js/app/19-project-detail.js?v=208"></script>
-<script src="/static/js/app/20-san.js?v=208"></script>
-<script src="/static/js/app/21-team-report.js?v=208"></script>
-<script src="/static/js/app/22-racks.js?v=208"></script>
-<script src="/static/js/app/23-contracts.js?v=208"></script>
-<script src="/static/js/app/24-rack-print.js?v=208"></script>
-<script src="/static/js/app/25-vulns.js?v=208"></script>
-<script src="/static/js/app/26-testvm.js?v=208"></script>
-<script src="/static/js/app/99-boot.js?v=208"></script>
+<script src="/static/js/app/01-core.js?v=210"></script>
+<script src="/static/js/app/02-dashboard.js?v=210"></script>
+<script src="/static/js/app/03-checklist.js?v=210"></script>
+<script src="/static/js/app/04-sites.js?v=210"></script>
+<script src="/static/js/app/05-svc-common.js?v=210"></script>
+<script src="/static/js/app/06-entry.js?v=210"></script>
+<script src="/static/js/app/07-incidents.js?v=210"></script>
+<script src="/static/js/app/08-svc-history.js?v=210"></script>
+<script src="/static/js/app/09-weekly.js?v=210"></script>
+<script src="/static/js/app/10-schedules.js?v=210"></script>
+<script src="/static/js/app/11-projects.js?v=210"></script>
+<script src="/static/js/app/12-technotes.js?v=210"></script>
+<script src="/static/js/app/13-gcal.js?v=210"></script>
+<script src="/static/js/app/14-admin.js?v=210"></script>
+<script src="/static/js/app/15-lab.js?v=210"></script>
+<script src="/static/js/app/16-docs.js?v=210"></script>
+<script src="/static/js/app/17-eos.js?v=210"></script>
+<script src="/static/js/app/18-licenses.js?v=210"></script>
+<script src="/static/js/app/19-project-detail.js?v=210"></script>
+<script src="/static/js/app/20-san.js?v=210"></script>
+<script src="/static/js/app/21-team-report.js?v=210"></script>
+<script src="/static/js/app/22-racks.js?v=210"></script>
+<script src="/static/js/app/23-contracts.js?v=210"></script>
+<script src="/static/js/app/24-rack-print.js?v=210"></script>
+<script src="/static/js/app/25-vulns.js?v=210"></script>
+<script src="/static/js/app/26-testvm.js?v=210"></script>
+<script src="/static/js/app/99-boot.js?v=210"></script>
 </body>
 </html>

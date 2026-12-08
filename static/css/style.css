@@ -1841,3 +1841,8 @@ th.act-h.r{text-align:right}
 .tv-disks .tvd-dev{color:var(--slate-500);font-family:Consolas,monospace;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tv-disks tbody:empty{display:none}
 #tv-name-hint{text-transform:none}
+#svh-page{margin:0;padding:8px 0;border-top:1px solid var(--line)}
+/* 서비스 지원 이력 월간 탭의 투입 횟수 표 (열이 적어 연간 표 최소 너비를 쓰지 않음) */
+.sv-stat.sv-stat-m{min-width:0}
+.sv-stat-m .sv-site{width:auto}
+.sv-stat-m th.sv-year{width:120px}

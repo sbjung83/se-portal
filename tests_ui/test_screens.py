@@ -246,6 +246,25 @@ def test_device_history(page):
     _check(page, "장비 이력 창")
 
 
+def test_service_history_year_tab(page):
+    """서비스 지원 이력: 연간 탭 = 그 해 전체 목록·검색, 투입 횟수 표 달 이름 = 월간 탭으로."""
+    page.evaluate("p => _navTo(p)", "service-history")
+    _settle(page)
+    assert "월 사이트별 투입 횟수" in page.inner_text("#svh-site-stats")      # 월간 = 그 달 표
+    page.click("#svh-period [data-svp=year]")
+    _settle(page)
+    assert page.locator("#svh-site-stats th.sv-m").count() == 12            # 연간 = 12달 표
+    assert page.inner_text("#svh-list-title").endswith("전체 이력") and "월" not in page.inner_text("#svh-label")
+    page.fill("#svh-q", "점검")
+    _settle(page)
+    assert "검색 결과" in page.inner_text("#svh-list-title")
+    page.fill("#svh-q", "")
+    page.evaluate("() => svhGoMonth(new Date().getFullYear(), new Date().getMonth() + 1)")
+    _settle(page)
+    assert page.evaluate("() => _svhPer") == "month"
+    _check(page, "서비스 지원 이력 연간 탭")
+
+
 def test_testvm_tab_and_windows(page):
     """사내 테스트서버 > 테스트 VM 탭·만들기 창·관리자 설정 창 (Proxmox 연결 없이 빈 상태로)."""
     page.evaluate("p => _navTo(p)", "lab")
