@@ -837,7 +837,7 @@
           <label>마지막 도착 때 km <input type="number" id="car-end" min="0"></label>
           <label class="car-keep"><input type="checkbox" id="car-keep"> 넣어 둔 거리는 그대로 두고 빈 줄만 채우기</label>
           <button class="btn btn-sm btn-primary" onclick="carDistribute()">자동 계산</button>
-          <span class="doc-hint" style="margin:0">두 값만 넣으면 그 사이 거리를 거래처별 평소 거리 비율로 나눠 줄마다 채웁니다. 거리는 줄에서 직접 고칠 수 있습니다.</span>
+          <span class="doc-hint" style="margin:0">두 값만 넣으면 그 사이 거리를 줄마다 40~120km(춘천은 250~300km) 사이의 무작위 거리로 나눠 채웁니다. 거리는 줄에서 직접 고칠 수 있습니다.</span>
         </div>
         <div class="wr-box">
           <div class="wr-box-head"><span id="car-title">운행 내역</span><span class="wr-box-sub" id="car-sub"></span></div>
@@ -2101,32 +2101,32 @@
 <div class="toast" id="toast"></div>
 
 <!-- 화면 스크립트: static/js/app/ 를 번호 순서대로 (일반 script — 전역 함수 공유, 99-boot 가 마지막). 바꾸면 v 를 함께 올린다 -->
-<script src="/static/js/app/01-core.js?v=207"></script>
-<script src="/static/js/app/02-dashboard.js?v=207"></script>
-<script src="/static/js/app/03-checklist.js?v=207"></script>
-<script src="/static/js/app/04-sites.js?v=207"></script>
-<script src="/static/js/app/05-svc-common.js?v=207"></script>
-<script src="/static/js/app/06-entry.js?v=207"></script>
-<script src="/static/js/app/07-incidents.js?v=207"></script>
-<script src="/static/js/app/08-svc-history.js?v=207"></script>
-<script src="/static/js/app/09-weekly.js?v=207"></script>
-<script src="/static/js/app/10-schedules.js?v=207"></script>
-<script src="/static/js/app/11-projects.js?v=207"></script>
-<script src="/static/js/app/12-technotes.js?v=207"></script>
-<script src="/static/js/app/13-gcal.js?v=207"></script>
-<script src="/static/js/app/14-admin.js?v=207"></script>
-<script src="/static/js/app/15-lab.js?v=207"></script>
-<script src="/static/js/app/16-docs.js?v=207"></script>
-<script src="/static/js/app/17-eos.js?v=207"></script>
-<script src="/static/js/app/18-licenses.js?v=207"></script>
-<script src="/static/js/app/19-project-detail.js?v=207"></script>
-<script src="/static/js/app/20-san.js?v=207"></script>
-<script src="/static/js/app/21-team-report.js?v=207"></script>
-<script src="/static/js/app/22-racks.js?v=207"></script>
-<script src="/static/js/app/23-contracts.js?v=207"></script>
-<script src="/static/js/app/24-rack-print.js?v=207"></script>
-<script src="/static/js/app/25-vulns.js?v=207"></script>
-<script src="/static/js/app/26-testvm.js?v=207"></script>
-<script src="/static/js/app/99-boot.js?v=207"></script>
+<script src="/static/js/app/01-core.js?v=208"></script>
+<script src="/static/js/app/02-dashboard.js?v=208"></script>
+<script src="/static/js/app/03-checklist.js?v=208"></script>
+<script src="/static/js/app/04-sites.js?v=208"></script>
+<script src="/static/js/app/05-svc-common.js?v=208"></script>
+<script src="/static/js/app/06-entry.js?v=208"></script>
+<script src="/static/js/app/07-incidents.js?v=208"></script>
+<script src="/static/js/app/08-svc-history.js?v=208"></script>
+<script src="/static/js/app/09-weekly.js?v=208"></script>
+<script src="/static/js/app/10-schedules.js?v=208"></script>
+<script src="/static/js/app/11-projects.js?v=208"></script>
+<script src="/static/js/app/12-technotes.js?v=208"></script>
+<script src="/static/js/app/13-gcal.js?v=208"></script>
+<script src="/static/js/app/14-admin.js?v=208"></script>
+<script src="/static/js/app/15-lab.js?v=208"></script>
+<script src="/static/js/app/16-docs.js?v=208"></script>
+<script src="/static/js/app/17-eos.js?v=208"></script>
+<script src="/static/js/app/18-licenses.js?v=208"></script>
+<script src="/static/js/app/19-project-detail.js?v=208"></script>
+<script src="/static/js/app/20-san.js?v=208"></script>
+<script src="/static/js/app/21-team-report.js?v=208"></script>
+<script src="/static/js/app/22-racks.js?v=208"></script>
+<script src="/static/js/app/23-contracts.js?v=208"></script>
+<script src="/static/js/app/24-rack-print.js?v=208"></script>
+<script src="/static/js/app/25-vulns.js?v=208"></script>
+<script src="/static/js/app/26-testvm.js?v=208"></script>
+<script src="/static/js/app/99-boot.js?v=208"></script>
 </body>
 </html>

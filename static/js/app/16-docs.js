@@ -232,7 +232,7 @@ async function carDistribute(){
   if(s === '' || e === ''){ toast('첫 출발 때 km 와 마지막 도착 때 km 를 넣어주세요'); return; }
   try {
     _carData = await _apiSend('POST', `${_carBase()}/distribute`, {month: _carYM, start_km: Number(s), end_km: Number(e), keep_filled: $('car-keep').checked});
-    toast(_carData.used_history ? '거래처별 평소 거리 비율로 나눠 채웠습니다' : '참고할 예전 기록이 없어 똑같이 나눴습니다. 거리를 고쳐 두면 다음 달부터 그 비율을 씁니다');
+    toast(`줄마다 40~120km 사이로 나눠 채웠습니다${_carData.far_count ? ` (춘천 ${_carData.far_count}줄은 250~300km)` : ''}`);
     drawCarLog();
   } catch(err) { toast('자동 계산 실패: ' + err.message); }
 }

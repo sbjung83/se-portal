@@ -1,11 +1,12 @@
 """차량 운행 일지 (월 단위).
 
 일정(점검·기술지원)을 가져와 운행 줄을 만들고, 그 달 첫 출발 km 와 마지막 도착 km 만 넣으면
-거래처별 평소 거리 비율로 나눠 줄마다 출발·도착 km 를 채운다. 엑셀은 서버에 둔 양식
+줄마다 정해진 범위 안의 무작위 거리(보통 40~120km, 춘천 250~300km)로 나눠 출발·도착 km 를 채운다. 엑셀은 서버에 둔 양식
 (`data/doc_templates/car_log.xlsx`)에 써넣어 내려준다.
 """
 import io
 import os
+import random
 import re
 import uuid
 import zipfile
@@ -20,12 +21,16 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 import doc_fill
-from database import CarMonth, CarProfile, CarTrip, Engineer, Schedule, WorkPlan, get_db
+from database import CarMonth, CarProfile, CarTrip, Engineer, Schedule, Site, WorkPlan, get_db
 
 router = APIRouter(prefix="/api/engineers/{eng_id}/carlog", tags=["carlog"])
 
 TEMPLATE_PATH = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "doc_templates", "car_log.xlsx"))
 FIRST_ROW, LAST_ROW = 11, 296        # 양식에서 운행을 적는 줄
+# 자동 계산(distribute)의 줄당 거리 범위 (사용자 결정 2026-12-08: 평균 비율로 나누지 않고 범위 안 무작위).
+# 먼 곳 = 운행목적·비고 또는 같은 이름 사이트의 위치·이름에 그 지명이 들어 있으면. 늘리려면 FAR_KM 에 한 줄 추가.
+NORMAL_KM = (40, 120)
+FAR_KM = [("춘천", 250, 300)]
 XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
@@ -247,11 +252,53 @@ def delete_trip(eng_id: str, trip_id: str, db: Session = Depends(get_db)):
     return {"ok": True}
 
 
+def _far_sites(db: Session) -> dict:
+    """사이트 이름 → (지명, 최소, 최대): 위치나 이름에 FAR_KM 지명이 든 사이트 (동행 점검은 남의 사이트 이름이라 전체에서 찾음)."""
+    out = {}
+    for name, loc in db.query(Site.name, Site.location).all():
+        for place, lo, hi in FAR_KM:
+            if place in f"{name or ''} {loc or ''}":
+                out.setdefault((name or "").strip(), (place, lo, hi))
+    return out
+
+
+def km_range(t: CarTrip, far_sites: dict) -> tuple:
+    text = f"{t.purpose or ''} {t.note or ''}"
+    for place, lo, hi in FAR_KM:
+        if place in text:
+            return lo, hi
+    hit = far_sites.get((t.purpose or "").strip())
+    return (hit[1], hit[2]) if hit else NORMAL_KM
+
+
+def spread_km(ranges: list, total: int, rnd: random.Random = None) -> list:
+    """줄마다 (최소, 최대) 범위 안의 무작위 정수로, 합이 정확히 total 이 되게. 범위로 맞출 수 없으면 ValueError."""
+    rnd = rnd or random.Random()
+    lo, hi = sum(r[0] for r in ranges), sum(r[1] for r in ranges)
+    if not lo <= total <= hi:
+        raise ValueError(lo, hi)
+    alloc = [rnd.randint(a, b) for a, b in ranges]
+    diff = total - sum(alloc)
+    while diff:
+        sign = 1 if diff > 0 else -1
+        room = [(b - x) if sign > 0 else (x - a) for x, (a, b) in zip(alloc, ranges)]
+        cand = [i for i, r in enumerate(room) if r > 0]
+        # 여유가 있는 줄들에 무작위로 조금씩 — 한 줄에 몰리지 않게 한 번에 최대 (남은 차이 / 줄 수) 만큼
+        step_max = max(1, abs(diff) // len(cand))
+        for i in rnd.sample(cand, len(cand)):
+            if not diff:
+                break
+            step = min(room[i], abs(diff), rnd.randint(1, step_max))
+            alloc[i] += sign * step
+            diff -= sign * step
+    return alloc
+
+
 @router.post("/distribute")
 def distribute(eng_id: str, data: DistributeIn, db: Session = Depends(get_db)):
     """첫 출발 km 와 마지막 도착 km 사이의 거리를 운행 줄에 나눈다.
 
-    나누는 비율 = 그 거래처에 갔던 다른 달 운행의 평균 거리 (없으면 전체 평균, 그것도 없으면 똑같이)."""
+    줄마다 범위 안 무작위(NORMAL_KM, 춘천 등 FAR_KM)로 고르고 합이 전체 거리와 맞도록 범위 안에서 조정한다."""
     ym = _ym(data.month)
     trips = _trips(eng_id, ym, db)
     if not trips:
@@ -263,34 +310,24 @@ def distribute(eng_id: str, data: DistributeIn, db: Session = Depends(get_db)):
     remain = total - sum(t.km or 0 for t in trips if t not in targets)
     if not targets:
         raise HTTPException(400, detail="채울 빈 줄이 없습니다 ('넣어 둔 거리는 그대로' 를 끄면 전체를 다시 나눕니다)")
-    if remain < len(targets):
-        raise HTTPException(400, detail="이미 넣은 거리의 합이 전체 주행 거리보다 큽니다")
-    hist = {}
-    for t in db.query(CarTrip).filter(CarTrip.engineer_id == eng_id, CarTrip.km > 0).all():
-        if not t.trip_date.startswith(ym) or t not in targets:
-            hist.setdefault((t.purpose or "").strip(), []).append(t.km)
-    overall = [k for v in hist.values() for k in v]
-    base = sum(overall) / len(overall) if overall else 1.0
-    weights = [(sum(hist[p]) / len(hist[p])) if (p := (t.purpose or "").strip()) in hist else base for t in targets]
-    wsum = sum(weights)
-    exact = [remain * w / wsum for w in weights]
-    alloc = [max(1, int(x)) for x in exact]
-    diff = remain - sum(alloc)
-    order = sorted(range(len(targets)), key=lambda i: exact[i] - int(exact[i]), reverse=True)
-    i = 0
-    while diff != 0 and i < 100000:          # 나머지를 소수 부분이 큰 줄부터 1km 씩 맞춘다
-        j = order[i % len(order)]
-        if diff > 0:
-            alloc[j] += 1; diff -= 1
-        elif alloc[j] > 1:
-            alloc[j] -= 1; diff += 1
-        i += 1
+    far = _far_sites(db)
+    ranges = [km_range(t, far) for t in targets]
+    try:
+        alloc = spread_km(ranges, remain)
+    except ValueError as e:
+        lo, hi = e.args
+        n_far = sum(1 for r in ranges if r != NORMAL_KM)
+        what = f"줄 {len(targets)}개" + (f"(춘천 등 먼 곳 {n_far}개)" if n_far else "")
+        fix = "운행 줄을 더 넣거나 마지막 도착 km 를 확인하세요" if remain > hi else "운행 줄을 빼거나 마지막 도착 km 를 확인하세요"
+        raise HTTPException(400, detail=f"나눌 거리 {remain:,}km 를 {what}에 범위 안으로 나눌 수 없습니다 "
+                                        f"(보통 {NORMAL_KM[0]}~{NORMAL_KM[1]}km · 춘천 {FAR_KM[0][1]}~{FAR_KM[0][2]}km → "
+                                        f"{lo:,}~{hi:,}km 만 가능). {fix}") from None
     for t, km in zip(targets, alloc):
         t.km = km
     _month(eng_id, ym, db).start_km = data.start_km
     db.commit()
     out = _state(eng_id, ym, db)
-    out["used_history"] = bool(overall)
+    out["far_count"] = sum(1 for r in ranges if r != NORMAL_KM)
     return out
 
 
