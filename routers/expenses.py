@@ -139,14 +139,18 @@ class ItemNew(BaseModel):
 def add_item(eng_id: str, data: ItemNew, db: Session = Depends(get_db)):
     ym = _ym(data.month)
     r = _report(eng_id, ym, db, create=True)
-    n = len(_items(r, db))
+    items = _items(r, db)
+    n = len(items)
     if n >= MAX_ROWS:
         raise HTTPException(400, detail=f"양식에는 한 달에 {MAX_ROWS}줄까지 들어갑니다")
     day = (data.spend_date or "")[:10]
     if not day.startswith(ym):
+        # 목록이 날짜순이라 새 줄이 맨 아래에 생기도록: 이미 있는 줄 중 가장 늦은 날짜(없으면 오늘·그달 1일)
+        last = max((i.spend_date for i in items if (i.spend_date or "").startswith(ym)), default="")
         today = date.today().isoformat()
-        day = today if today.startswith(ym) else f"{ym}-01"
-    db.add(ExpenseItem(id=str(uuid.uuid4()), report_id=r.id, engineer_id=eng_id, spend_date=day, order_idx=n))
+        day = last or (today if today.startswith(ym) else f"{ym}-01")
+    order = max((i.order_idx or 0 for i in items), default=-1) + 1
+    db.add(ExpenseItem(id=str(uuid.uuid4()), report_id=r.id, engineer_id=eng_id, spend_date=day, order_idx=order))
     db.commit()
     return _state(eng_id, ym, db)
 

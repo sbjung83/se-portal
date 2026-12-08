@@ -374,7 +374,58 @@ async function renderExpenses(){
   catch(e) { $('ex-list').innerHTML = `<div class="empty" style="color:#dc2626">개인 경비를 불러오지 못했습니다 (${esc(e.message)})</div>`; return; }
   drawExpenses();
 }
+// 칸을 고칠 때는 표를 다시 그리지 않고 합계만 바꾼다(_exTotals) — 다시 그리면 Tab 으로 옮겨 간 칸이 사라지고
+// 한글 입력(조합)이 끊겨 영어로 바뀌었음. 날짜를 바꿔 순서가 바뀔 때만 다시 그리며, 그때도 입력 중인 칸·값·커서를 지킨다.
 function drawExpenses(){
+  const d = _exData, [, m] = d.month.split('-');
+  _exTotals();
+  $('ex-box-title').textContent = `${Number(m)}월 지출 내역`;
+  $('ex-sub').innerHTML = (d.items.length ? '칸을 고치면 바로 저장됩니다 · 날짜순으로 정렬됩니다' : '')
+    + (d.has_template ? '' : ' <span class="doc-warn">양식 파일이 서버에 없어 엑셀을 내려받을 수 없습니다</span>');
+  const a = document.activeElement, keep = a && a.dataset && a.dataset.exf && $('ex-list').contains(a)
+    ? {id: a.dataset.exid, f: a.dataset.exf, v: a.value, s: _exCaret(a)} : null;
+  const inp = (t, f, attrs) => `<input ${attrs} data-exid="${t.id}" data-exf="${f}" onchange="exEdit('${t.id}', '${f}', this.value)">`;
+  $('ex-list').innerHTML = !d.items.length ? `<div class="empty doc-empty">${Number(m)}월 지출 내역이 없습니다.<br><b>+ 지출 추가</b>를 눌러 주세요.</div>`
+    : `<table class="wr-tbl doc-tbl car-tbl"><colgroup><col style="width:150px"><col style="width:22%"><col style="width:15%"><col style="width:120px"><col style="width:120px"><col><col style="width:50px"></colgroup>
+      <thead><tr><th>날짜</th><th>거래처</th><th>지출내용</th><th class="r">법인카드</th><th class="r">현금(개인카드)</th><th>비고</th><th></th></tr></thead><tbody>${d.items.map(t => `
+      <tr>
+        <td>${inp(t, 'spend_date', `type="date" tabindex="-1" title="날짜는 눌러서 고침 (Tab 은 건너뜀)" value="${esc(t.spend_date)}" min="${d.month}-01" max="${d.month}-31"`)}</td>
+        <td>${inp(t, 'vendor', `type="text" value="${esc(t.vendor)}" placeholder="가게 이름"`)}</td>
+        <td>${inp(t, 'content', `type="text" value="${esc(t.content)}" list="ex-contents" placeholder="식대 외 2명"`)}</td>
+        <td>${inp(t, 'card_amount', `type="text" class="r" autocomplete="off" value="${t.card_amount ? _won(t.card_amount) : ''}" oninput="_exNum(this)"`)}</td>
+        <td>${inp(t, 'cash_amount', `type="text" class="r" autocomplete="off" value="${t.cash_amount ? _won(t.cash_amount) : ''}" oninput="_exNum(this)"`)}</td>
+        <td>${inp(t, 'note', `type="text" value="${esc(t.note)}" placeholder="작업 사이트 · 함께한 사람 (Enter = 다음 줄 추가)" onkeydown="_exEnter(event, this)"`)}</td>
+        <td class="c"><button class="icon-btn del" title="이 줄 삭제" tabindex="-1" onclick="exDel('${t.id}')">${ICO_DEL}</button></td>
+      </tr>`).join('')}</tbody>
+      <tfoot><tr class="ex-foot"><td colspan="3" style="text-align:right">합계</td><td class="r" id="ex-ft-card"></td><td class="r" id="ex-ft-cash"></td><td colspan="2">총계 <b id="ex-ft-total"></b>원</td></tr></tfoot></table>
+      <button type="button" class="btn btn-sm" style="margin:10px 12px" onclick="exAdd()">+ 지출 추가</button>`;
+  _exTotals();
+  if(keep){
+    const el = $('ex-list').querySelector(`[data-exid="${keep.id}"][data-exf="${keep.f}"]`);
+    if(el){ el.value = keep.v; el.focus(); if(keep.s !== null) try { el.setSelectionRange(keep.s, keep.s); } catch(e){} }
+  }
+}
+// 금액 칸은 type=number 도 inputmode=numeric 도 쓰지 않는다: Windows 크롬·엣지는 둘 다 입력기에 '숫자 칸'으로 알려
+// 한국어 입력기가 영어로 바뀌고 다음 칸(비고)에서도 그대로라 비고가 영어로 시작했음 → 평범한 글자 칸, 숫자만 남기고 천 단위 쉼표.
+// 같은 이유로 날짜 칸(type=date)은 Tab 순서에서 뺀다(비고 → Enter/Tab → 다음 줄 거래처)
+function _exNum(el){
+  const pos = el.selectionStart, before = el.value.slice(0, pos).replace(/[^\d]/g, '').length;
+  const digits = el.value.replace(/[^\d]/g, '').replace(/^0+(?=\d)/, '').slice(0, 12);
+  el.value = digits ? Number(digits).toLocaleString('ko-KR') : '';
+  let n = 0, p = 0;                                     // 커서를 같은 숫자 뒤로
+  while(p < el.value.length && n < before){ if(/\d/.test(el.value[p])) n++; p++; }
+  try { el.setSelectionRange(p, p); } catch(e){}
+}
+// 마지막 줄 비고에서 Enter = 새 줄 추가 (버튼이 위에 있어 스크롤을 다시 올려야 했음)
+function _exEnter(ev, el){
+  if(ev.key !== 'Enter' || ev.isComposing) return;
+  ev.preventDefault();
+  const rows = $('ex-list').querySelectorAll('tbody tr');
+  if(el.closest('tr') === rows[rows.length - 1]) exAdd();
+  else { const nx = el.closest('tr').nextElementSibling; nx && nx.querySelector('[data-exf=vendor]').focus(); }
+}
+function _exCaret(el){ try { return el.selectionStart; } catch(e){ return null; } }   // number·date 칸은 커서 위치가 없음
+function _exTotals(){
   const d = _exData, [y, m] = d.month.split('-');
   $('ex-month').textContent = `${y}년 ${Number(m)}월`;
   [['ex-title', d.title], ['ex-applicant', d.applicant], ['ex-card', d.card_no]].forEach(([id, v]) => { if(document.activeElement !== $(id)) $(id).value = v; });
@@ -383,41 +434,29 @@ function drawExpenses(){
     + item('법인카드', `${_won(d.card_total)}원`, '', d.card_total ? 'sm' : 'zero sm')
     + item('현금(개인카드)', `${_won(d.cash_total)}원`, '', d.cash_total ? 'sm' : 'zero sm')
     + item('총계', `${_won(d.total)}원`, '', 'total');
-  $('ex-box-title').textContent = `${Number(m)}월 지출 내역`;
-  $('ex-sub').innerHTML = (d.items.length ? '칸을 고치면 바로 저장됩니다 · 날짜순으로 정렬됩니다' : '')
-    + (d.has_template ? '' : ' <span class="doc-warn">양식 파일이 서버에 없어 엑셀을 내려받을 수 없습니다</span>');
-  $('ex-list').innerHTML = !d.items.length ? `<div class="empty doc-empty">${Number(m)}월 지출 내역이 없습니다.<br><b>+ 지출 추가</b>를 눌러 주세요.</div>`
-    : `<table class="wr-tbl doc-tbl car-tbl"><colgroup><col style="width:150px"><col style="width:22%"><col style="width:15%"><col style="width:120px"><col style="width:120px"><col><col style="width:50px"></colgroup>
-      <thead><tr><th>날짜</th><th>거래처</th><th>지출내용</th><th class="r">법인카드</th><th class="r">현금(개인카드)</th><th>비고</th><th></th></tr></thead><tbody>${d.items.map(t => `
-      <tr>
-        <td><input type="date" value="${esc(t.spend_date)}" min="${d.month}-01" max="${d.month}-31" onchange="exEdit('${t.id}', 'spend_date', this.value)"></td>
-        <td><input type="text" value="${esc(t.vendor)}" placeholder="가게 이름" onchange="exEdit('${t.id}', 'vendor', this.value)"></td>
-        <td><input type="text" value="${esc(t.content)}" list="ex-contents" placeholder="식대 외 2명" onchange="exEdit('${t.id}', 'content', this.value)"></td>
-        <td><input type="number" class="r" min="0" step="100" value="${t.card_amount || ''}" onchange="exEdit('${t.id}', 'card_amount', this.value)"></td>
-        <td><input type="number" class="r" min="0" step="100" value="${t.cash_amount || ''}" onchange="exEdit('${t.id}', 'cash_amount', this.value)"></td>
-        <td><input type="text" value="${esc(t.note)}" placeholder="작업 사이트 · 함께한 사람" onchange="exEdit('${t.id}', 'note', this.value)"></td>
-        <td class="c"><button class="icon-btn del" title="이 줄 삭제" onclick="exDel('${t.id}')">${ICO_DEL}</button></td>
-      </tr>`).join('')}</tbody>
-      <tfoot><tr class="ex-foot"><td colspan="3" style="text-align:right">합계</td><td class="r">${_won(d.card_total)}</td><td class="r">${_won(d.cash_total)}</td><td colspan="2">총계 <b>${_won(d.total)}</b>원</td></tr></tfoot></table>`;
+  if($('ex-ft-card')){ $('ex-ft-card').textContent = _won(d.card_total); $('ex-ft-cash').textContent = _won(d.cash_total); $('ex-ft-total').textContent = _won(d.total); }
 }
-async function _exCall(method, url, body){
-  try { _exData = await _apiSend(method, url, body); drawExpenses(); return true; }
+// rows = 표를 다시 그릴지 (추가·삭제·날짜 변경 = 순서가 바뀜). 아니면 합계만.
+async function _exCall(method, url, body, rows = true){
+  try { _exData = await _apiSend(method, url, body); rows ? drawExpenses() : _exTotals(); return true; }
   catch(e) { toast('저장 실패: ' + e.message); renderExpenses(); return false; }
 }
 function exSaveHeader(){
-  _exCall('PUT', `${_exBase()}/header`, {month: _exYM, title: $('ex-title').value, applicant: $('ex-applicant').value, card_no: $('ex-card').value})
+  _exCall('PUT', `${_exBase()}/header`, {month: _exYM, title: $('ex-title').value, applicant: $('ex-applicant').value, card_no: $('ex-card').value}, false)
     .then(ok => ok && toast('저장됨'));
 }
 async function exAdd(){
+  const before = new Set((_exData ? _exData.items : []).map(i => i.id));
+  if(document.activeElement) document.activeElement.blur();      // 고치던 칸을 먼저 저장
   if(await _exCall('POST', `${_exBase()}/items`, {month: _exYM})){
-    const rows = $('ex-list').querySelectorAll('tbody tr');
-    const last = [...rows].find(tr => !tr.querySelector('input[type=text]').value) || rows[rows.length - 1];
-    if(last) last.querySelector('input[type=text]').focus();
+    const nu = _exData.items.find(i => !before.has(i.id));
+    const el = nu && $('ex-list').querySelector(`[data-exid="${nu.id}"][data-exf="vendor"]`);
+    if(el){ el.scrollIntoView({block: 'nearest'}); el.focus(); }
   }
 }
 function exEdit(id, field, value){
-  const v = (field === 'card_amount' || field === 'cash_amount') ? Math.max(0, Math.round(Number(value) || 0)) : value;
-  _exCall('PATCH', `${_exBase()}/items/${id}`, {[field]: v});
+  const v = (field === 'card_amount' || field === 'cash_amount') ? Math.max(0, Math.round(Number(String(value).replace(/[^\d]/g, '')) || 0)) : value;
+  _exCall('PATCH', `${_exBase()}/items/${id}`, {[field]: v}, field === 'spend_date');
 }
 function exDel(id){
   if(!confirm('이 지출 줄을 삭제할까요?')) return;
