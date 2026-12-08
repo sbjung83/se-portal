@@ -37,9 +37,9 @@ router = APIRouter(prefix="/api/engineers/{eng_id}/testvms", tags=["testvm"])
 ACTIVE = ("만드는 중", "사용 중", "삭제 중")        # 한도·IP·이름을 차지하는 상태
 LAB_GROUP = "테스트 VM"
 TAG = "se-portal"
-STEP_NAMES = {"clone": "복제 준비", "cloning": "복제 중", "starting": "켜는 중", "booting": "부팅 중 · 접속 대기",
+STEP_NAMES = {"clone": "복제 준비", "cloning": "복제 중", "startwait": "켜기 순서 대기", "starting": "켜는 중", "booting": "부팅 중 · 접속 대기",
               "stopping": "끄는 중", "waitpeers": "세트의 다른 VM 삭제 대기", "destroying": "지우는 중", "": ""}
-STEP_LIMIT_MIN = {"clone": 5, "cloning": 10, "starting": 5, "stopping": 5, "waitpeers": 20, "destroying": 10}   # booting 은 OS 별 boot_min
+STEP_LIMIT_MIN = {"clone": 5, "cloning": 10, "startwait": 20, "starting": 5, "stopping": 5, "waitpeers": 20, "destroying": 10}   # booting 은 OS 별 boot_min
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,18}[a-z0-9]$|^[a-z0-9]$")
 
 DEFAULTS = {
@@ -522,7 +522,10 @@ def _step_create(db: Session, tv: TestVM, cfg: dict, pve):
                 raise proxmox.PveError("공유 디스크를 만들었는데 VM 설정에서 찾지 못했습니다")
             tv.shared_vols = json.dumps(vols)
         pve.resize(node, int(tv.ext_id), "scsi0", f"{os_disk_gb(tv, cfg)}G")
-        _set(tv, "starting", pve.start(node, int(tv.ext_id)))
+        _set(tv, "startwait")
+        _start_in_turn(db, tv, node, pve)
+    elif tv.step == "startwait":
+        _start_in_turn(db, tv, node, pve)
     elif tv.step == "starting":
         if _task_done(pve, tv, "시작"):
             _set(tv, "booting")
@@ -539,6 +542,19 @@ def _step_create(db: Session, tv: TestVM, cfg: dict, pve):
             _set(tv, "")
             _register_lab(db, tv)
             _log(db, tv.engineer_id, "VM 생성", tv)
+
+
+def _start_in_turn(db: Session, tv: TestVM, node: str, pve):
+    """세트는 한 대씩 켠다 — 앞 번호 VM 이 아직 켜지기 전(복제·켜기 대기·켜는 중)이면 기다린다.
+    같은 초에 두 대를 켜면 Proxmox 가 systemd scope 완료 신호를 못 받고 시작 작업이 멈춘 일이 있었다(2026-12-08 t-ha-test)."""
+    if tv.group_id:
+        before = [m for m in members(db, tv) if (m.group_idx or 0) < (tv.group_idx or 0) and m.status == "만드는 중"
+                  and m.step in ("clone", "cloning", "startwait", "starting")]
+        if before:
+            tv.error = f"{before[0].name} 이(가) 켜진 뒤에 켭니다 — 기다리는 중"
+            return
+    tv.error = ""
+    _set(tv, "starting", pve.start(node, int(tv.ext_id)))
 
 
 def _disk_params(db: Session, tv: TestVM, p: dict) -> Optional[dict]:

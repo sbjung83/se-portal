@@ -562,6 +562,36 @@ def test_cluster_set_member_waits_for_owner_disks(db, eng, cfg):
     assert {t.status for t in rows} == {"사용 중"} and rows[1].error == ""
 
 
+def test_cluster_set_starts_one_at_a_time(db, eng, cfg):
+    """세트는 한 대씩 켠다 — 같은 초에 켜면 Proxmox 시작 작업이 멈춘 일이 있었음."""
+    rows = testvm.request_set(db, eng.id, "pcs", "rocky9", "small", 3, [10])
+    pve = FakePve()
+    for _ in range(12):
+        testvm.tick(db, pve)
+        busy = [t for t in rows if t.step == "starting"]
+        assert len(busy) <= 1                               # 켜는 중은 늘 한 대 이하
+        for t in busy:
+            pve.pending.discard(t.task)
+        if all(t.status == "사용 중" for t in rows):
+            break
+    assert {t.status for t in rows} == {"사용 중"}
+    starts = [c[1] for c in pve.calls if c[0] == "start"]
+    assert starts == [int(t.ext_id) for t in rows]           # 1 → 2 → 3 순서
+    testvm.delete_vm(db, rows[0])                           # 한도(4대) 비우기
+    _run(db, pve, 10)
+    # 앞 VM 시작 작업이 안 끝나면 뒤 VM 은 '켜기 순서 대기'
+    rows2 = testvm.request_set(db, eng.id, "pcs2", "rocky9", "small", 2, [10])
+    for _ in range(4):
+        testvm.tick(db, pve)
+        if rows2[0].step == "starting":
+            pve.pending.add(rows2[0].task)
+    testvm.tick(db, pve)
+    assert rows2[0].step == "starting" and rows2[1].step == "startwait" and "켜진 뒤" in rows2[1].error
+    pve.pending.clear()
+    _run(db, pve, 8)
+    assert {t.status for t in rows2} == {"사용 중"} and rows2[1].error == ""
+
+
 def test_cluster_set_failure_cleans_whole_set(db, eng, cfg):
     rows = testvm.request_set(db, eng.id, "pcs", "rocky9", "small", 2, [10])
     pve = FakePve()
