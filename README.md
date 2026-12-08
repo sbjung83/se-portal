@@ -102,12 +102,13 @@
 ### 도구
 | 메뉴 | 설명 |
 |---|---|
-| **사내 테스트서버** | 테스트 서버의 접속 정보(계정·비밀번호)를 관리하고, 브라우저에서 바로 **SSH 터미널 / RDP 원격 데스크톱 / 웹 관리 화면**으로 접속합니다. **테스트 VM** 탭에서는 사내 Proxmox 에 Linux(Rocky 9·Ubuntu 24.04)·Windows 테스트 VM 을 만듭니다: [+ VM 만들기]에서 OS·크기·이름만 고르면 IP·비밀번호는 자동으로 정해지고, 1분 안팎(Windows 는 10분 안팎) 뒤 '사용 중'이 되면 서버 목록의 '테스트 VM' 분류에도 생겨 바로 SSH/RDP 로 접속합니다. 기본 기한 14일, [연장]으로 7일씩 두 번, 다 쓰면 [삭제](VM·디스크 모두 지움). 한 사람 3대(Windows 1대)·전체 10대까지. 관리자는 [설정]에서 Proxmox 연결·IP 범위·OS·크기·한도를 정합니다. 자세한 내용은 아래 참고. |
+| **사내 테스트서버** | 테스트 서버의 접속 정보(계정·비밀번호)를 관리하고, 브라우저에서 바로 **SSH 터미널 / RDP 원격 데스크톱 / 웹 관리 화면**으로 접속합니다. **테스트 VM** 탭에서는 사내 Proxmox 에 Linux(Rocky 9·Ubuntu 24.04)·Windows 테스트 VM 을 만듭니다: [+ VM 만들기]에서 OS·크기·이름(필요하면 OS 디스크 크기·데이터 디스크)을 고르면 IP·비밀번호는 자동으로 정해지고, 1분 안팎(Windows 는 10분 안팎) 뒤 '사용 중'이 되면 서버 목록의 '테스트 VM' 분류에도 생겨 바로 SSH/RDP 로 접속합니다. 기본 기한 14일, [연장]으로 7일씩 두 번, 다 쓰면 [삭제](VM·디스크 모두 지움). 한 사람 4대(Windows 1대)·전체 10대까지. **클러스터 세트**: VM 수를 2~3대로 고르면 `t-이름-1`, `t-이름-2` … 와 모든 VM 에 같이 붙는 **공유 디스크**(하나에 100GB, 합계 300GB까지)를 한 번에 만들어 Pacemaker(SBD)·GFS2·공유 LVM 같은 Linux 클러스터를 시험할 수 있습니다(연장·삭제는 세트 전체, fence_scsi·Windows 장애 조치 클러스터는 안 됨). 디스크는 저장소 특성상 늘 thin 입니다. 관리자는 [설정]에서 Proxmox 연결·IP 범위·OS·크기·한도를 정합니다. 슬랙에서도 `/testvm`(만들기 창)·`/testvm list`·`/testvm extend 이름`·`/testvm delete 이름` 으로 같은 일을 할 수 있고, 다 되면 슬랙 DM 으로 알려 줍니다(비밀번호는 슬랙에 보내지 않음 — 포털에서 보기). 처음 쓰는 사람은 같은 화면의 **사용법** 탭을 보세요. 자세한 내용은 아래 참고. |
 
 **사내 테스트서버 이용 시 알아 둘 점**
 - 원격 접속은 **입력이 30분 동안 없으면** 자동으로 끊깁니다.
 - 포털에서 로그아웃하거나, 비밀번호를 바꾸거나, 계정이 중지되면 1분 안에 끊깁니다.
 - 접속과 **비밀번호 보기·복사는 모두 기록**됩니다. 관리자는 모든 엔지니어의 기록을 볼 수 있습니다.
+- 슬랙 봇은 포털 계정과 연결된 사람만 씁니다: 슬랙 이메일이 포털 가입 이메일과 같으면 자동으로 연결되고, 다르면 계정 메뉴 '내 정보 수정'의 **슬랙 멤버 ID** 칸에 넣습니다.
 - 테스트 VM 은 포털이 만든 것만 포털이 지웁니다. 다른 VM 은 포털이 보지도 지우지도 못하게 Proxmox 권한을 나눠 두었습니다. 만들기·연장·삭제도 같은 기록에 남습니다.
 
 ### 관리자
@@ -196,6 +197,40 @@ sudo -u appuser /opt/se-portal/venv/bin/python -c \
 
 새 테이블과 DB 구조 변경(마이그레이션, `migrations/`)은 시작할 때 자동으로 적용됩니다. 지금 DB 버전은 `venv/bin/alembic current` 로 봅니다.
 
+## 테스트 VM 슬랙 봇 연결 (처음 한 번)
+슬랙 봇은 **Socket Mode** 로 동작합니다. 포털이 슬랙 쪽으로 연결을 여는 방식이라 방화벽에 들어오는 포트를 열거나 공개 주소를 만들 필요가 없습니다.
+1. https://api.slack.com/apps → **Create New App → From a manifest** → 워크스페이스를 고르고 아래 내용을 붙여 넣은 뒤 만듭니다(워크스페이스 관리자 승인이 필요할 수 있음).
+```yaml
+display_information:
+  name: SE Portal 테스트 VM
+  description: 사내 테스트 VM 만들기·목록·연장·삭제
+features:
+  bot_user:
+    display_name: testvm
+    always_online: false
+  app_home:
+    messages_tab_enabled: true
+    messages_tab_read_only_enabled: true
+  slash_commands:
+    - command: /testvm
+      description: 테스트 VM 만들기·목록·연장·삭제
+      usage_hint: "[list | extend 이름 | delete 이름 | help]"
+      should_escape: false
+oauth_config:
+  scopes:
+    bot: [commands, chat:write, users:read, users:read.email]
+settings:
+  interactivity:
+    is_enabled: true
+  socket_mode_enabled: true
+  org_deploy_enabled: false
+  token_rotation_enabled: false
+```
+2. **Basic Information → App-Level Tokens → Generate Token**: 이름 아무거나, 권한 `connections:write` → `xapp-…` 토큰.
+3. **Install App → Install to Workspace** → `xoxb-…` 봇 토큰.
+4. 포털(관리자) **사내 테스트서버 → 테스트 VM → [설정] → 슬랙 봇**에 두 토큰과 포털 주소를 넣고 '슬랙 봇 사용' 체크 → **슬랙 연결 시험**. '지금: 연결됨'이 보이면 끝입니다. 토큰은 암호화해서 DB 에만 저장되고 화면에는 다시 보이지 않습니다.
+5. 슬랙에서 `/testvm help`.
+
 ## 백업 (가장 중요)
 
 | 대상 | 내용 | 비고 |
@@ -245,6 +280,9 @@ cp -a /opt/se-portal/data/secret.key /opt/se-portal/data/doc_templates /opt/se-p
 
 | 날짜 | 내용 |
 |---|---|
+| 2026-12-08 | 개인 경비: 지출 추가 시 새 줄이 맨 아래에 생기도록, 칸 입력 후 Tab 이동·한글 입력이 끊기던 문제 수정, 금액 다음 비고가 영어로 시작하던 문제, 표 아래 추가 버튼·비고에서 Enter 로 다음 줄 |
+| 2026-12-08 | 테스트 VM 디스크·클러스터 세트: OS 디스크 크기·데이터 디스크 추가, VM 2~3대 + 공유 디스크 세트(함께 연장·삭제), 1인 한도 4대 |
+| 2026-12-08 | 테스트 VM 슬랙 봇: `/testvm` 만들기 창·목록·연장·삭제, 진행·완료를 슬랙 DM 으로, 내 정보에 슬랙 멤버 ID, 사내 테스트서버 '사용법' 탭(슬랙·포털 중 어디서 하는지 단계별 안내). Windows Server 2022 테스트 VM 사용 시작 |
 | 2026-12-07 | 사내 테스트서버에 '테스트 VM' 탭: 사내 Proxmox 에 Linux·Windows 테스트 VM 만들기·연장·삭제, 다 만들면 서버 목록에 자동 등록(SSH/RDP 접속) |
 | 2026-12-07 | 랙 실장도: 종류 '콘솔' 추가(TFT 콘솔·KVM 일체형 콘솔, 앞면 그림·포트 수 표시) |
 | 2026-12-06 | 자동 검사에 화면 점검 추가: GitHub Actions 가 실제 브라우저로 모든 메뉴와 주요 창을 열어 오류를 찾음 |

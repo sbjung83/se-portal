@@ -256,10 +256,18 @@ def test_testvm_tab_and_windows(page):
     page.evaluate("() => openTvAdd()")
     _settle(page)
     assert page.is_visible("#modal-tv-add")
+    page.select_option("#tv-count", "2")                   # 클러스터 세트: 공유 디스크 칸이 나오고 1줄 미리 들어감
+    assert page.is_visible("#tv-shared-row") and page.locator("#tv-shared tr").count() == 1
+    page.evaluate("() => tvAddDisk('data')")
+    assert "data1" in page.inner_text("#tv-data")
     page.evaluate("() => closeModal('modal-tv-add')")
     page.evaluate("() => openTvSettings()")
     _settle(page)
     assert page.is_visible("#modal-tv-settings") and page.input_value("#tvs-ip-from") == "10.10.10.70"
     page.evaluate("() => closeModal('modal-tv-settings')")
+    page.evaluate("() => labTab('help')")
+    _settle(page)
+    assert page.is_visible("#lab-pane-help") and not page.is_visible("#lab-pane-vms")
+    assert "일" in page.inner_text("#tvh-rules")
     page.evaluate("() => labTab('servers')")
     _check(page, "테스트 VM 탭")

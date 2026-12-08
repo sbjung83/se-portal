@@ -8,6 +8,7 @@ from database import init_db
 from routers import auth, sites, logs, dashboard, schedules, issues, site_checklist, projects, technotes, development, incidents, reports, gcal, entries, lab, remote, leaves, carlog, carrepair, expenses, eos, notify, licenses, vulns, sanconfig, team, racks, contracts, testvm
 from routers.auth import require_login, require_admin, require_lead
 import os, asyncio
+import slackbot
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -77,6 +78,8 @@ async def _testvm_loop():
         try:
             await asyncio.to_thread(testvm.tick)
             busy = await asyncio.to_thread(_testvm_busy)
+            await asyncio.to_thread(slackbot.ensure_running)     # 슬랙 봇 연결 켜기·끄기(설정·토큰이 바뀌면 다시 연결)
+            await asyncio.to_thread(slackbot.sync_now)           # 슬랙에서 만든 VM 의 진행 메시지 고치기
         except Exception:
             pass
         await asyncio.sleep(5 if busy else 30)

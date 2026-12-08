@@ -219,7 +219,8 @@ def change_password(data: PasswordIn, current=Depends(get_current_user), db: Ses
 # ── 내 정보 (부서·직급·이메일) ──
 def _profile_dict(user: User, eng_name: str):
     return {"username": user.username, "engineer_name": eng_name,
-            "dept": user.dept or "", "position": user.position or "", "email": user.email or ""}
+            "dept": user.dept or "", "position": user.position or "", "email": user.email or "",
+            "slack_id": user.slack_id or ""}
 
 
 @router.get("/profile")
@@ -232,6 +233,7 @@ class ProfileIn(BaseModel):
     dept:     str = ""
     position: str = ""
     email:    str = ""
+    slack_id: Optional[str] = None   # 테스트 VM 슬랙 봇용 멤버 ID (None = 그대로)
 
 
 @router.put("/profile")
@@ -247,6 +249,15 @@ def update_profile(data: ProfileIn, current=Depends(get_current_user), db: Sessi
         lp.dept = dept
     if not lp.position or lp.position == (user.position or ""):
         lp.position = position
+    if data.slack_id is not None:
+        from slackbot import clean_slack_id
+        try:
+            sid = clean_slack_id(data.slack_id)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        if sid and db.query(User).filter(User.slack_id == sid, User.id != user.id).first():
+            raise HTTPException(400, "이 슬랙 멤버 ID 는 다른 포털 계정에 연결되어 있습니다")
+        user.slack_id = sid
     user.dept, user.position, user.email = dept, position, email
     db.commit()
     return _profile_dict(user, current["engineer_name"])

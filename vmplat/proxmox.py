@@ -100,6 +100,9 @@ class Proxmox:
     def configure(self, node: str, vmid: int, **cfg):
         return self._call("PUT", f"/nodes/{node}/qemu/{vmid}/config", **cfg)
 
+    def config(self, node: str, vmid: int) -> dict:
+        return self._call("GET", f"/nodes/{node}/qemu/{vmid}/config") or {}
+
     def resize(self, node: str, vmid: int, disk: str, size: str):
         return self._call("PUT", f"/nodes/{node}/qemu/{vmid}/resize", disk=disk, size=size)
 

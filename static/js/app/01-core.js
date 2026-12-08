@@ -204,7 +204,7 @@ async function openProfile(){
   let p;
   try { p = await _apiSend('GET', '/api/auth/profile'); } catch(e){ toast('내 정보를 불러오지 못했습니다'); return; }
   $('pf-user').value = p.username; $('pf-name').value = p.engineer_name;
-  $('pf-dept').value = p.dept; $('pf-position').value = p.position; $('pf-email').value = p.email;
+  $('pf-dept').value = p.dept; $('pf-position').value = p.position; $('pf-email').value = p.email; $('pf-slack').value = p.slack_id || '';
   $('pf-err').textContent = '';
   openModal('modal-profile');
   $('pf-dept').focus();
@@ -213,7 +213,7 @@ async function saveProfile(){
   const dept=$('pf-dept').value.trim(), position=$('pf-position').value.trim(), email=$('pf-email').value.trim(), err=$('pf-err');
   if(!dept||!position||!email){err.textContent='부서, 직급, 이메일을 모두 입력해주세요';return}
   if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)){err.textContent='이메일 형식이 올바르지 않습니다';return}
-  try { await _apiSend('PUT','/api/auth/profile',{dept,position,email}); }
+  try { await _apiSend('PUT','/api/auth/profile',{dept,position,email,slack_id:$('pf-slack').value.trim()}); }
   catch(e){ err.textContent=e.message; return }
   closeModal('modal-profile');
   toast('내 정보를 저장했습니다');

@@ -1779,3 +1779,65 @@ th.act-h.r{text-align:right}
 .inc-parts select{width:100%;box-sizing:border-box;padding:4px 5px;border:1px solid var(--slate-300);border-radius:5px;font-size:12.5px;font-family:inherit;background:#fff}
 .inc-parts input[type=checkbox]{width:auto}
 @media (max-width:900px){.tvs-net{grid-template-columns:repeat(3,minmax(0,1fr))}}
+
+/* 테스트 VM 사용법 탭 (#lab-pane-help) — 기존 wr-box·wr-tbl·badge 위에 단계 목록과 작은 화면 그림만 */
+.tvh{font-size:13.5px;line-height:1.7;color:var(--text)}
+.tvh code{background:var(--slate-100);border:1px solid var(--line);padding:0 5px;font-size:12.5px}
+.tvh-lead{margin:2px 0 14px;color:var(--slate-600)}
+.tvh-two{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:12px}
+.tvh-place{border:1px solid var(--line);border-top:3px solid var(--c);padding:10px 14px}
+.tvh-place.s{--c:#9333ea}.tvh-place.p{--c:var(--blue-600)}
+.tvh-place ul{margin:4px 0 0;padding-left:18px}
+.tvh-pt{font-size:15px;font-weight:800;color:var(--c)}
+.tvh-pt span{font-size:12px;font-weight:500;color:var(--slate-500);margin-left:6px}
+.tvh-foot{padding:8px 12px;border-top:1px solid var(--line);font-size:12.5px;color:var(--slate-500)}
+.tvh-steps{list-style:none;margin:0;padding:0;counter-reset:tvh}
+.tvh-steps>li{counter-increment:tvh;padding:12px 14px 12px 50px;border-bottom:1px solid var(--line);position:relative}
+.tvh-steps>li:last-child{border-bottom:none}
+.tvh-steps>li::before{content:counter(tvh);position:absolute;left:14px;top:12px;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:12px;color:#fff;background:var(--c)}
+.tvh-steps>li.s{--c:#9333ea}.tvh-steps>li.p{--c:var(--blue-600)}
+.tvh-sh{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px;font-size:14px}
+.tvh p{margin:4px 0}
+.tvh-sub{margin:4px 0;padding-left:20px}
+.tvh-dim{color:var(--slate-500);font-size:12.5px}
+.tvh mark{background:#fde68a;padding:0 3px}
+.tvh-fork{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px;font-size:12.5px}
+.tvh-fork>div{padding:6px 10px;border:1px solid}
+.tvh-fork b{display:block}
+.tvh-fork .ok{background:#f0fdf4;border-color:#bbf7d0}.tvh-fork .ok b{color:var(--green-600)}
+.tvh-fork .no{background:#fffbeb;border-color:#fde68a}.tvh-fork .no b{color:var(--amber-700)}
+.tvh-mock{border:1px solid var(--line-strong);max-width:520px;margin:8px 0;background:#fff;font-size:12.5px}
+.tvh-mbar{background:var(--slate-100);border-bottom:1px solid var(--line);padding:3px 10px;font-size:11px;color:var(--slate-500)}
+.tvh-mbody{padding:8px 10px;display:flex;flex-direction:column;gap:4px}
+.tvh-input{margin:8px 10px;border:2px solid #9333ea;padding:5px 8px;display:flex;justify-content:space-between;font-family:Consolas,monospace}
+.tvh-input span+span{color:var(--slate-400);font-family:inherit;font-size:11px}
+.tvh-btns{display:flex;gap:6px;flex-wrap:wrap}
+.tvh-btns.col{flex-direction:column;align-items:flex-start;gap:3px}
+.tvh-btns.end{justify-content:flex-end;margin-top:4px}
+.tvh-btns span{border:1px solid var(--line-strong);padding:0 8px;background:#fff}
+.tvh-btns .pri{background:var(--accent);border-color:var(--accent);color:#fff}
+.tvh-btns .del{color:var(--red-600);border-color:#fecaca}
+.tvh-pm{display:grid;grid-template-columns:170px 1fr}
+.tvh-side{background:var(--sb-bg);color:var(--sb-text);padding:8px;display:flex;flex-direction:column;gap:6px;font-size:11.5px}
+.tvh-logo{font-weight:800;color:var(--sb-text-strong);letter-spacing:.05em}
+.tvh-card{display:flex;align-items:center;gap:6px;background:var(--sb-card);padding:4px 6px;outline:2px solid #fde68a}
+.tvh-card small{display:block;color:var(--sb-muted);font-size:10px;line-height:1.2}
+.tvh-av{width:20px;height:20px;border-radius:50%;background:var(--sb-avatar);display:grid;place-items:center;color:#fff;font-weight:700}
+.tvh-menu{background:#fff;color:var(--text);display:flex;flex-direction:column;padding:3px}
+.tvh-menu span{padding:1px 5px}.tvh-menu .lo{color:var(--red-600)}
+.tvh-main{padding:8px 10px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.tvh-main label{font-size:10.5px;font-weight:700;color:var(--slate-500)}
+.tvh-f{border:1px solid var(--line-strong);padding:1px 6px}
+.tvh-f.on{border:2px solid var(--accent);font-family:Consolas,monospace}
+.tvh-tbl td:first-child{white-space:nowrap}
+.tvh-rules{display:grid;grid-template-columns:repeat(4,1fr)}
+.tvh-rules>div{padding:10px 14px;border-right:1px solid var(--line)}
+.tvh-rules>div:last-child{border-right:none}
+.tvh-rules b{display:block;font-size:18px}
+.tvh-rules span{font-size:12px;color:var(--slate-500)}
+@media (max-width:900px){.tvh-two,.tvh-fork,.tvh-pm{grid-template-columns:1fr}.tvh-rules{grid-template-columns:1fr 1fr}}
+
+/* 테스트 VM 만들기 창: 디스크 목록 (사용 파트 표 inc-parts 그대로, 장치 이름 칸만 흐리게) */
+.tv-disks .tvd-dev{color:var(--slate-500);font-family:Consolas,monospace;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tv-disks tbody:empty{display:none}
+#tv-name-hint{text-transform:none}

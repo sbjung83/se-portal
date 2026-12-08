@@ -55,6 +55,7 @@ class User(Base):
     position    = Column(String, default="")       # 직급
     email       = Column(String, default="")
     approved    = Column(Boolean, default=True)    # 관리자 승인 여부. 가입 직후는 False(승인 대기) → 로그인 불가
+    slack_id    = Column(String, default="")       # 슬랙 멤버 ID(U…) — 테스트 VM 슬랙 봇이 포털 계정을 찾음(슬랙 이메일 = 포털 이메일이면 자동으로 채움)
     approved_at = Column(String, default="")       # 승인한 때 "YYYY-MM-DD HH:MM". 비어 있고 approved=False 면 승인 대기, 값이 있으면 사용 중지
     engineer    = relationship("Engineer")
 
@@ -424,6 +425,18 @@ class TestVM(Base):
     extend_count = Column(Integer, default=0)
     deleted_at   = Column(String, default="")
     lab_server_id = Column(String, default="")            # 자동 등록한 사내 테스트서버 줄 (삭제 때 함께 정리)
+    slack_channel = Column(String, default="")            # 슬랙에서 만든 VM: 진행 메시지 위치(DM 채널·ts)와 마지막으로 그린 상태
+    slack_ts      = Column(String, default="")
+    slack_state   = Column(String, default="")
+    # 디스크·클러스터 세트 (마이그레이션 0011) — 디스크 목록은 GB 숫자 JSON, 공유 디스크는 세트의 1번 VM 이 갖고 나머지가 붙여 씀
+    os_disk_gb    = Column(Integer, default=0)             # 0 = 예전 VM (크기의 disk_gb)
+    data_disks    = Column(String, default="")            # 이 VM 만의 데이터 디스크 "[50, 100]"
+    shared_disks  = Column(String, default="")            # 세트 공유 디스크 "[1, 50, 50]" (세트의 모든 VM 에 같은 값)
+    shared_vols   = Column(String, default="")            # 1번 VM: 만든 공유 디스크의 Proxmox 볼륨 이름 JSON (나머지 VM 이 이걸 붙임)
+    group_id      = Column(String, default="", index=True)  # 클러스터 세트 (없으면 단독 VM)
+    group_name    = Column(String, default="")            # 세트 이름 't-pcs' (VM 이름은 t-pcs-1, t-pcs-2 …)
+    group_idx     = Column(Integer, default=0)            # 세트 안 순번 1~ (1번 = 공유 디스크 주인, 지울 때 마지막)
+    vip           = Column(String, default="")            # 1번 VM: 클러스터 가상 IP 로 잡아 둔 IP
 
 class TestVMSettings(Base):
     """테스트 VM 설정 1건 (id='main', data = JSON — routers/testvm.py DEFAULTS). 관리자만 고친다."""

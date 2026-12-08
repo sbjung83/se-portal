@@ -47,6 +47,16 @@ class FakePve:
         v = self.vm(vmid)
         if "tags" in cfg:
             v["tags"] = cfg["tags"]
+        conf = v.setdefault("conf", {})
+        for k, val in cfg.items():           # 새 디스크 '저장소:GB' → Proxmox 처럼 vm-<번호>-disk-N 볼륨 이름으로
+            if k.startswith("scsi"):
+                head, _, rest = val.partition(",")
+                if head.split(":")[1].isdigit():
+                    head = f"{head.split(':')[0]}:vm-{vmid}-disk-{len(conf) + 1}"
+                conf[k] = head + ("," + rest if rest else "")
+
+    def config(self, node, vmid):
+        return dict(self.vm(vmid).get("conf", {}))
 
     def resize(self, node, vmid, disk, size):
         self.calls.append(("resize", vmid, size))
@@ -114,11 +124,11 @@ def test_name_rules(db, eng, cfg):
 
 
 def test_limits_per_user_and_total(db, eng, cfg):
-    for i in range(3):
+    for i in range(4):
         _req(db, eng, f"v{i}")
     with pytest.raises(HTTPException) as e:
-        _req(db, eng, "v3")
-    assert "3대" in e.value.detail
+        _req(db, eng, "v4x")
+    assert "4대" in e.value.detail
     c = testvm.load_settings(db); c["per_user"] = 10; c["total"] = 3; testvm.save_settings(db, c)
     with pytest.raises(HTTPException) as e:
         _req(db, eng, "v4")
@@ -126,9 +136,10 @@ def test_limits_per_user_and_total(db, eng, cfg):
 
 
 def test_windows_min_size_and_per_user(db, eng, cfg):
+    c = testvm.load_settings(db); c["os"][2]["enabled"] = False; testvm.save_settings(db, c)
     with pytest.raises(HTTPException):                     # 꺼져 있으면 못 고름
         _req(db, eng, "w1", "win2022", "medium")
-    c = testvm.load_settings(db); c["os"][2]["enabled"] = True; testvm.save_settings(db, c)
+    c["os"][2]["enabled"] = True; testvm.save_settings(db, c)
     with pytest.raises(HTTPException) as e:
         _req(db, eng, "w1", "win2022", "small")
     assert "medium" in e.value.detail
@@ -309,3 +320,290 @@ def test_ssh_ready_needs_password_login(db, eng, cfg, monkeypatch):
     _run(db, pve, 1)
     assert tv.status == "사용 중" and tv.error == ""
     assert pve.calls[1][2]["ciupgrade"] == 0                # 첫 부팅 전체 업데이트 끔
+
+
+# ── 슬랙 봇 (slackbot.py) — 가짜 슬랙 Web API 로 명령·창·버튼·진행 메시지 ──────────
+import slackbot                                    # noqa: E402
+from database import Engineer, User                # noqa: E402
+
+
+class FakeWeb:
+    def __init__(self, emails=None):
+        self.emails = emails or {}                 # 슬랙 ID → 슬랙 프로필 이메일
+        self.calls = []
+
+    def users_info(self, user):
+        self.calls.append(("users_info", user))
+        return {"user": {"profile": {"email": self.emails.get(user, "")}}}
+
+    def views_open(self, trigger_id, view):
+        self.calls.append(("views_open", view))
+
+    def chat_postMessage(self, **kw):
+        self.calls.append(("post", kw))
+        return {"channel": "D1", "ts": f"1.{len(self.calls)}"}
+
+    def chat_update(self, **kw):
+        self.calls.append(("update", kw))
+
+
+@pytest.fixture
+def slack_user(db, eng):
+    u = User(id="u1", username="tester", password="x", engineer_id=eng.id, email="Me@Corp.com", approved=True)
+    db.add(u); db.commit()
+    return u
+
+
+def _cmd(text="", uid="US1"):
+    return {"user_id": uid, "text": text, "trigger_id": "trg"}
+
+
+def _submit(name="db", os_key="rocky9", size="small", uid="US1"):
+    v = {"os": {"v": {"selected_option": {"value": os_key}}}, "size": {"v": {"selected_option": {"value": size}}},
+         "name": {"v": {"value": name}}, "memo": {"v": {"value": None}}}
+    return {"type": "view_submission", "user": {"id": uid}, "view": {"state": {"values": v}}}
+
+
+def test_slack_user_links_by_email_once(db, slack_user):
+    web = FakeWeb({"US1": "me@corp.com"})
+    assert slackbot.portal_user(db, web, "US1").id == "u1" and slack_user.slack_id == "US1"
+    assert slackbot.portal_user(db, web, "US1").id == "u1"
+    assert [c for c in web.calls if c[0] == "users_info"] == [("users_info", "US1")]    # 두 번째는 저장된 ID 로
+    assert slackbot.portal_user(db, FakeWeb({"US2": "other@corp.com"}), "US2") is None
+    slack_user.approved = False; db.commit()
+    assert slackbot.portal_user(db, web, "US1") is None                                 # 사용 중지 계정은 거부
+
+
+def test_slack_unlinked_and_help(db, slack_user, cfg):
+    r = slackbot.handle_command(db, FakeWeb(), _cmd("list", "UX"))
+    assert r["response_type"] == "ephemeral" and "연결되지 않은" in r["text"]
+    web = FakeWeb({"US1": "me@corp.com"})
+    assert "/testvm list" in slackbot.handle_command(db, web, _cmd("help"))["text"]
+    assert "모르는 명령" in slackbot.handle_command(db, web, _cmd("zap"))["text"]
+
+
+def test_slack_create_flow_and_progress_messages(db, eng, slack_user, cfg):
+    web = FakeWeb({"US1": "me@corp.com"})
+    assert slackbot.handle_command(db, web, _cmd("")) is None
+    view = web.calls[-1][1]
+    assert view["callback_id"] == "testvm_create" and [b["block_id"] for b in view["blocks"][:6]] == ["os", "size", "name", "osdisk", "data", "memo"]
+    assert slackbot.handle_submit(db, web, _submit("db")) is None
+    tv = db.query(TestVM).one()
+    assert (tv.name, tv.via, tv.slack_channel, tv.slack_ts) == ("t-db", "슬랙", "D1", tv.slack_ts) and tv.slack_ts
+    post = web.calls[-1][1]
+    assert post["channel"] == "US1" and "만드는 중" in post["text"]
+    dump = str(post)
+    assert secure_store.decrypt(tv.password) not in dump                          # 비밀번호는 슬랙에 안 씀
+    assert slackbot.sync(db, web) == 0                                              # 바뀐 것 없음
+    _run(db, FakePve())
+    assert tv.status == "사용 중"
+    n = len(web.calls)
+    assert slackbot.sync(db, web) == 1
+    kinds = [c[0] for c in web.calls[n:]]
+    assert kinds == ["update", "post"]                                              # 메시지 고침 + 완료 알림(스레드)
+    upd = web.calls[n][1]
+    assert "준비 완료" in upd["text"] and tv.ip in upd["text"]
+    assert {e.get("action_id") for e in upd["blocks"][1]["elements"]} >= {"tv_extend", "tv_delete"}
+    assert slackbot.sync(db, web) == 0
+
+
+def test_slack_submit_errors_go_to_the_field(db, slack_user, cfg):
+    web = FakeWeb({"US1": "me@corp.com"})
+    r = slackbot.handle_submit(db, web, _submit("Bad_Name!"))
+    assert r["response_action"] == "errors" and "이름" in r["errors"]["name"]
+    r = slackbot.handle_submit(db, web, _submit("w1", "win2022", "small"))
+    assert "size" in r["errors"]
+    assert db.query(TestVM).count() == 0
+
+
+def test_slack_list_extend_delete(db, eng, slack_user, cfg):
+    web = FakeWeb({"US1": "me@corp.com"})
+    tv = _req(db, eng, "db")
+    _run(db, FakePve())
+    r = slackbot.handle_command(db, web, _cmd("list"))
+    assert "t-db" in str(r["blocks"]) and "1/4" in r["blocks"][0]["text"]["text"]
+    r = slackbot.handle_command(db, web, _cmd("extend db"))
+    assert "연장했습니다" in r["text"] and tv.extend_count == 1
+    r = slackbot.handle_command(db, web, _cmd("delete t-db"))
+    btn = r["blocks"][1]["elements"][0]
+    assert btn["action_id"] == "tv_delete" and "confirm" in btn and tv.status == "사용 중"    # 확인 버튼만, 아직 안 지움
+    assert "없습니다" in slackbot.handle_command(db, web, _cmd("delete nope"))["text"]
+    msg = slackbot.handle_action(db, web, {"user": {"id": "US1"}, "actions": [{"action_id": "tv_delete", "value": tv.id}]})
+    assert "지우는 중" in msg and tv.status == "삭제 중"
+
+
+def test_slack_buttons_only_for_owner(db, eng, slack_user, cfg):
+    other = Engineer(id="e2", name="남"); db.add(other)
+    db.add(User(id="u2", username="o", password="x", engineer_id="e2", email="o@corp.com", approved=True, slack_id="US2"))
+    db.commit()
+    tv = _req(db, eng, "db")
+    _run(db, FakePve())
+    msg = slackbot.handle_action(db, FakeWeb(), {"user": {"id": "US2"}, "actions": [{"action_id": "tv_delete", "value": tv.id}]})
+    assert "내 VM 이 아닙니다" in msg and tv.status == "사용 중"
+    assert "없습니다" in slackbot.handle_command(db, FakeWeb(), _cmd("extend db", "US2"))["text"]
+
+
+def test_slack_settings_tokens_encrypted_and_hidden(db, eng, cfg, monkeypatch):
+    monkeypatch.setattr(testvm.proxmox, "cert_fingerprint", lambda pem: "AA:BB")
+    cur = testvm.load_settings(db)
+    with pytest.raises(HTTPException):
+        testvm._clean_settings({"slack": {"bot_token": "xapp-wrong"}}, cur)
+    with pytest.raises(HTTPException):
+        testvm._clean_settings({"slack": {"portal_url": "http://x"}}, cur)
+    out = testvm._clean_settings({"slack": {"enabled": True, "bot_token": "xoxb-1-abc", "app_token": "xapp-1-def",
+                                            "portal_url": "https://portal.example.com/"}}, cur)
+    assert out["slack"]["bot_token"].startswith("enc:") and out["slack"]["portal_url"] == "https://portal.example.com"
+    testvm.save_settings(db, out)
+    assert slackbot.tokens(testvm.load_settings(db)) == ("xoxb-1-abc", "xapp-1-def")
+    keep = testvm._clean_settings({"slack": {"bot_token": ""}}, testvm.load_settings(db))     # 빈 값 = 그대로
+    assert slackbot.tokens(keep)[0] == "xoxb-1-abc"
+    g = testvm.get_settings(eng.id, db, {"is_admin": True})
+    assert "xoxb" not in str(g) and "enc:" not in str(g["data"]["slack"]) and g["data"]["slack"]["bot_set"]
+
+
+def test_slack_member_id_rule():
+    assert slackbot.clean_slack_id(" U01ABCDEF ") == "U01ABCDEF" and slackbot.clean_slack_id("") == ""
+    for bad in ("u01abcdef", "@me", "C0123456"):
+        with pytest.raises(ValueError):
+            slackbot.clean_slack_id(bad)
+
+
+# ── 디스크 · 클러스터 세트 ──────────────────────────
+def _cfgcall(pve, vmid):
+    return next(c[2] for c in pve.calls if c[0] == "config" and c[1] == vmid)
+
+
+def test_os_disk_and_data_disks(db, eng, cfg):
+    with pytest.raises(HTTPException) as e:                 # 템플릿보다 작게는 못 만듦
+        testvm.request_vm(db, eng.id, "a", "rocky9", "small", os_disk=10)
+    assert e.value.detail.startswith("OS 디스크")
+    with pytest.raises(HTTPException) as e:
+        testvm.request_vm(db, eng.id, "a", "rocky9", "small", data_disks=[101])
+    assert e.value.detail.startswith("데이터 디스크")
+    with pytest.raises(HTTPException) as e:
+        testvm.request_vm(db, eng.id, "a", "rocky9", "small", data_disks=[100, 100, 100, 1])
+    assert "합계" in e.value.detail
+    with pytest.raises(HTTPException):
+        testvm.request_vm(db, eng.id, "w", "win2022", "medium", os_disk=40)   # Windows 는 60GB 이상
+    tv = testvm.request_vm(db, eng.id, "a", "rocky9", "small", os_disk=60, data_disks=[50, 100])
+    pve = FakePve()
+    _run(db, pve)
+    assert tv.status == "사용 중"
+    vmid = int(tv.ext_id)
+    c = _cfgcall(pve, vmid)
+    assert c["scsi1"].startswith("today_pool:50,") and "serial=data1" in c["scsi1"]
+    assert c["scsi2"].startswith("today_pool:100,") and "serial=data2" in c["scsi2"]
+    assert ("resize", vmid, "60G") in pve.calls
+    assert testvm.disk_text(tv, cfg) == "OS 60G · 데이터 50+100G"
+    old = _req(db, eng, "old")                              # 디스크를 안 고르면 크기의 기본값
+    _run(db, pve)
+    assert ("resize", int(old.ext_id), "40G") in pve.calls and "scsi1" not in _cfgcall(pve, int(old.ext_id))
+
+
+def test_cluster_set_rules(db, eng, cfg):
+    with pytest.raises(HTTPException) as e:
+        testvm.request_set(db, eng.id, "pcs", "rocky9", "small", 4, [10])
+    assert "2~3" in e.value.detail
+    with pytest.raises(HTTPException) as e:
+        testvm.request_set(db, eng.id, "pcs", "win2022", "medium", 2, [10])
+    assert "Linux" in e.value.detail
+    with pytest.raises(HTTPException) as e:
+        testvm.request_set(db, eng.id, "pcs", "rocky9", "small", 2, [])
+    assert "1개 이상" in e.value.detail
+    with pytest.raises(HTTPException) as e:
+        testvm.request_set(db, eng.id, "pcs", "rocky9", "small", 2, [100, 100, 100, 1])
+    assert e.value.detail.startswith("공유 디스크") and "합계" in e.value.detail
+    with pytest.raises(HTTPException):
+        testvm.request_set(db, eng.id, "a" * 19, "rocky9", "small", 2, [10])     # t-이름-1 이 20자를 넘음
+    _req(db, eng, "x1"); _req(db, eng, "x2")
+    with pytest.raises(HTTPException) as e:                 # 4대 한도: 2대 쓰는 중이면 3대 세트는 안 됨
+        testvm.request_set(db, eng.id, "pcs", "rocky9", "small", 3, [10])
+    assert "2대만" in e.value.detail
+    rows = testvm.request_set(db, eng.id, "pcs", "rocky9", "small", 2, [1, 50], vip=True)
+    assert [t.name for t in rows] == ["t-pcs-1", "t-pcs-2"] and rows[0].vip and not rows[1].vip
+    assert len({rows[0].ip, rows[1].ip, rows[0].vip, *(v.ip for v in db.query(TestVM).filter(TestVM.name.in_(["t-x1", "t-x2"])))}) == 5
+
+
+def test_cluster_set_shares_disks_and_deletes_owner_last(db, eng, cfg):
+    rows = testvm.request_set(db, eng.id, "pcs", "rocky9", "small", 3, [1, 50], data_disks=[20])
+    pve = FakePve()
+    _run(db, pve, 8)
+    assert all(t.status == "사용 중" for t in rows)
+    ids = [int(t.ext_id) for t in rows]
+    own = _cfgcall(pve, ids[0])
+    assert own["scsi1"].startswith("today_pool:1,") and "cache=none" in own["scsi1"] and "serial=shared1" in own["scsi1"]
+    vols = [f"today_pool:vm-{ids[0]}-disk-1", f"today_pool:vm-{ids[0]}-disk-2"]
+    for vmid in ids[1:]:                                    # 2·3번은 1번 볼륨을 같은 번호·serial 로 붙임
+        c = _cfgcall(pve, vmid)
+        assert c["scsi1"].startswith(vols[0] + ",") and "serial=shared1" in c["scsi1"]
+        assert c["scsi2"].startswith(vols[1] + ",") and "serial=shared2" in c["scsi2"]
+        assert c["scsi3"].startswith("today_pool:20,") and "serial=data1" in c["scsi3"]
+    testvm.extend_vm(db, rows[1])                           # 하나를 연장하면 세트 전체
+    assert {t.extend_count for t in rows} == {1} and len({t.expires_at for t in rows}) == 1
+    pve.calls.clear()
+    testvm.delete_vm(db, rows[2])                           # 하나를 지우면 세트 전체
+    assert {t.status for t in rows} == {"삭제 중"}
+    _run(db, pve, 10)
+    assert {t.status for t in rows} == {"삭제됨"}
+    order = [c[1] for c in pve.calls if c[0] == "destroy"]
+    assert sorted(order) == sorted(ids) and order[-1] == ids[0]     # 공유 디스크 주인(1번)이 마지막
+
+
+def test_cluster_set_member_waits_for_owner_disks(db, eng, cfg):
+    rows = testvm.request_set(db, eng.id, "pcs", "rocky9", "small", 2, [10])
+    pve = FakePve()
+    testvm.tick(db, pve)                                    # 둘 다 복제 시작
+    rows[0].step_at = rows[1].step_at                       # (같은 tick)
+    pve.pending.add(rows[0].task)                           # 1번 복제가 안 끝남 → 2번은 디스크를 못 붙이고 기다림
+    testvm.tick(db, pve)
+    assert rows[1].step == "cloning" and "기다리는" in rows[1].error
+    pve.pending.clear()
+    _run(db, pve, 6)
+    assert {t.status for t in rows} == {"사용 중"} and rows[1].error == ""
+
+
+def test_cluster_set_failure_cleans_whole_set(db, eng, cfg):
+    rows = testvm.request_set(db, eng.id, "pcs", "rocky9", "small", 2, [10])
+    pve = FakePve()
+    pve.fail_task = "start"
+    _run(db, pve, 10)
+    assert {t.status for t in rows} == {"실패"}
+    assert not [v for v in pve.vms_ if not v.get("template")]                 # 둘 다 지워짐
+    order = [c[1] for c in pve.calls if c[0] == "destroy"]
+    assert order[-1] == int(rows[0].ext_id)
+
+
+def test_cluster_owner_keeps_shared_disk_if_peer_delete_failed(db, eng, cfg):
+    rows = testvm.request_set(db, eng.id, "pcs", "rocky9", "small", 2, [10])
+    pve = FakePve()
+    _run(db, pve, 8)
+    pve.vm(int(rows[1].ext_id))["tags"] = ""                # 2번이 안전 확인에 걸려 삭제 실패
+    testvm.delete_vm(db, rows[0])
+    _run(db, pve, 6)
+    assert rows[1].status == "실패" and rows[0].status == "실패" and "공유 디스크" in rows[0].error
+    assert not any(c[0] == "destroy" for c in pve.calls)
+
+
+def test_create_api_set(db, eng, cfg):
+    r = testvm.create_vm(eng.id, testvm.VMIn(name="pcs", os_key="rocky9", size="small", count=2, shared_disks=[5], os_disk_gb=30), db)
+    assert [x["name"] for x in r["set"]] == ["t-pcs-1", "t-pcs-2"] and r["shared_disks"] == [5] and r["os_disk_gb"] == 30
+
+
+def test_slack_disks_and_set_messages(db, eng, slack_user, cfg):
+    web = FakeWeb({"US1": "me@corp.com"})
+    view = slackbot.create_view(cfg | {"disks": testvm.load_settings(db)["disks"]}, "")
+    assert {b.get("block_id") for b in view["blocks"]} >= {"osdisk", "data"}
+    p = _submit("d1")
+    p["view"]["state"]["values"].update(osdisk={"v": {"value": "60"}}, data={"v": {"value": "50, 100G"}})
+    assert slackbot.handle_submit(db, web, p) is None
+    tv = db.query(TestVM).filter(TestVM.name == "t-d1").one()
+    assert (tv.os_disk_gb, testvm.gb_list(tv.data_disks)) == (60, [50, 100])
+    for bad, field in (("abc", "data"), ("200", "data")):
+        p = _submit("d2"); p["view"]["state"]["values"]["data"] = {"v": {"value": bad}}
+        assert field in slackbot.handle_submit(db, web, p)["errors"]
+    p = _submit("d2"); p["view"]["state"]["values"]["osdisk"] = {"v": {"value": "5"}}
+    assert "osdisk" in slackbot.handle_submit(db, web, p)["errors"]
+    rows = testvm.request_set(db, eng.id, "pcs", "rocky9", "small", 2, [10], vip=True)
+    c = testvm.load_settings(db)
+    assert "세트 *t-pcs* 1번" in slackbot.vm_text(rows[0], c) and "공유 10G" in slackbot.vm_text(rows[0], c)
+    assert "세트" in slackbot._delete_button(rows[1])["confirm"]["text"]["text"]

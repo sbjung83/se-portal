@@ -38,26 +38,32 @@ ACTIVE = ("만드는 중", "사용 중", "삭제 중")        # 한도·IP·이�
 LAB_GROUP = "테스트 VM"
 TAG = "se-portal"
 STEP_NAMES = {"clone": "복제 준비", "cloning": "복제 중", "starting": "켜는 중", "booting": "부팅 중 · 접속 대기",
-              "stopping": "끄는 중", "destroying": "지우는 중", "": ""}
-STEP_LIMIT_MIN = {"clone": 5, "cloning": 10, "starting": 5, "stopping": 5, "destroying": 10}   # booting 은 OS 별 boot_min
+              "stopping": "끄는 중", "waitpeers": "세트의 다른 VM 삭제 대기", "destroying": "지우는 중", "": ""}
+STEP_LIMIT_MIN = {"clone": 5, "cloning": 10, "starting": 5, "stopping": 5, "waitpeers": 20, "destroying": 10}   # booting 은 OS 별 boot_min
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,18}[a-z0-9]$|^[a-z0-9]$")
 
 DEFAULTS = {
     "enabled": True,
     "proxmox": {"url": "https://10.10.10.101:8006", "account_id": "", "node": "pve01", "pool": "testvm",
-                "vmid_min": 7000, "vmid_max": 7999, "cert": ""},
+                "vmid_min": 7000, "vmid_max": 7999, "cert": "", "storage": "today_pool"},
     "net": {"ip_from": "10.10.10.70", "ip_to": "10.10.10.90", "prefix": 24, "gateway": "10.10.10.200", "dns": "8.8.8.8"},
     "os": [
-        {"key": "rocky9", "name": "Rocky Linux 9", "template": 9001, "user": "rocky", "conn": "SSH", "boot_min": 10, "min_size": "", "enabled": True},
-        {"key": "ubuntu24", "name": "Ubuntu 24.04", "template": 9002, "user": "ubuntu", "conn": "SSH", "boot_min": 10, "min_size": "", "enabled": True},
-        {"key": "win2022", "name": "Windows Server 2022", "template": 9003, "user": "Administrator", "conn": "RDP", "boot_min": 25, "min_size": "medium", "enabled": False},
+        {"key": "rocky9", "name": "Rocky Linux 9", "template": 9001, "user": "rocky", "conn": "SSH", "boot_min": 10, "min_size": "", "min_disk_gb": 20, "enabled": True},
+        {"key": "ubuntu24", "name": "Ubuntu 24.04", "template": 9002, "user": "ubuntu", "conn": "SSH", "boot_min": 10, "min_size": "", "min_disk_gb": 20, "enabled": True},
+        {"key": "win2022", "name": "Windows Server 2022", "template": 9004, "user": "Administrator", "conn": "RDP", "boot_min": 25, "min_size": "medium", "min_disk_gb": 60, "enabled": True},
     ],
     "sizes": [
         {"key": "small", "name": "small", "cores": 2, "mem_gb": 4, "disk_gb": 40},
         {"key": "medium", "name": "medium", "cores": 4, "mem_gb": 8, "disk_gb": 80},
     ],
     "days": 14, "extend_days": 7, "extend_max": 2,
-    "per_user": 3, "total": 10, "win_per_user": 1,
+    "per_user": 4, "total": 10, "win_per_user": 1,
+    # 디스크: OS 디스크 크기(템플릿보다 작게는 못 줄임 → OS 별 min_disk_gb), VM 마다 데이터 디스크, 클러스터 세트의 공유 디스크.
+    # Ceph(RBD)는 늘 thin — thick 선택은 Proxmox API 에 없다(기획서 12장).
+    "disks": {"os_max_gb": 200, "data_max_count": 4, "data_max_gb": 100, "data_total_gb": 300,
+              "shared_max_count": 6, "shared_max_gb": 100, "shared_total_gb": 300, "set_min": 2, "set_max": 3},
+    # 슬랙 봇(slackbot.py): 토큰은 secure_store 로 암호화한 값만 저장, 화면에는 '저장됨'만 보여 줌
+    "slack": {"enabled": False, "bot_token": "", "app_token": "", "portal_url": ""},
 }
 
 
@@ -98,6 +104,28 @@ def _os(cfg: dict, key: str) -> Optional[dict]:
 
 def _size(cfg: dict, key: str) -> Optional[dict]:
     return next((s for s in cfg["sizes"] if s["key"] == key), None)
+
+
+def gb_list(v) -> list:
+    """DB 의 디스크 목록 JSON → [GB, …] (예전 VM·빈 값은 [])."""
+    try:
+        return [int(x) for x in json.loads(v)] if v else []
+    except (ValueError, TypeError):
+        return []
+
+
+def os_disk_gb(tv: TestVM, cfg: dict) -> int:
+    return int(tv.os_disk_gb or (_size(cfg, tv.size) or {}).get("disk_gb") or 0)
+
+
+def disk_text(tv: TestVM, cfg: dict) -> str:
+    """'OS 40G · 데이터 50+100G · 공유 1+50+50G' (화면·슬랙·사내 테스트서버 메모)."""
+    out = [f"OS {os_disk_gb(tv, cfg)}G"]
+    for label, v in (("데이터", tv.data_disks), ("공유", tv.shared_disks)):
+        g = gb_list(v)
+        if g:
+            out.append(f"{label} {'+'.join(map(str, g))}G")
+    return " · ".join(out)
 
 
 def configured(cfg: dict) -> bool:
@@ -155,8 +183,11 @@ def login_ok(ip: str, user: str, pw: str) -> bool:
         return False
 
 
-def _pick_ip(db: Session, cfg: dict) -> str:
-    used = {v.ip for v in db.query(TestVM).filter(TestVM.status.in_(ACTIVE)).all() if v.ip}
+def _pick_ip(db: Session, cfg: dict, skip=()) -> str:
+    """빈 IP 하나. skip = 이번 요청에서 이미 고른 IP (세트·클러스터 IP)."""
+    used = set(skip)
+    for v in db.query(TestVM).filter(TestVM.status.in_(ACTIVE)).all():
+        used |= {v.ip, v.vip} - {"", None}
     for ip in _ip_list(cfg):
         if ip not in used and not ip_alive(ip):
             return ip
@@ -173,8 +204,7 @@ def _password() -> str:
 
 
 # ── 규칙 (포털·슬랙 공통) ─────────────────────────
-def request_vm(db: Session, eng_id: str, name: str, os_key: str, size: str, memo: str = "", via: str = "포털") -> TestVM:
-    cfg = load_settings(db)
+def _check_os(db: Session, cfg: dict, os_key: str, size: str):
     if not configured(cfg):
         raise HTTPException(400, "테스트 VM 기능이 아직 설정되지 않았습니다 (관리자 설정)")
     o = _os(cfg, os_key)
@@ -186,59 +216,158 @@ def request_vm(db: Session, eng_id: str, name: str, os_key: str, size: str, memo
     keys = [s["key"] for s in cfg["sizes"]]
     if o.get("min_size") in keys and keys.index(size) < keys.index(o["min_size"]):
         raise HTTPException(400, f"{o['name']} 은(는) {o['min_size']} 이상만 고를 수 있습니다")
+    return o, sz
+
+
+def _gbs(v, what: str) -> list:
+    try:
+        return [int(x) for x in (v or [])]
+    except (ValueError, TypeError):
+        raise HTTPException(400, f"{what} 크기는 GB 숫자로 넣으세요") from None
+
+
+def _check_disks(cfg: dict, o: dict, sz: dict, os_gb, data, shared=None):
+    """→ (OS 디스크 GB, 데이터 디스크 [GB], 공유 디스크 [GB]). 오류 글은 'OS 디스크'/'데이터 디스크'/'공유 디스크'로 시작(슬랙이 칸을 고름)."""
+    d = cfg["disks"]
+    lo = max(10, int(o.get("min_disk_gb") or 20))
+    os_gb = int(os_gb or 0) or max(lo, int(sz["disk_gb"]))
+    if not lo <= os_gb <= int(d["os_max_gb"]):
+        raise HTTPException(400, f"OS 디스크는 {lo}~{d['os_max_gb']}GB 로 넣으세요 ({o['name']} 템플릿보다 작게는 못 만듦)")
+    out = []
+    for what, key, v in (("데이터 디스크", "data", data), ("공유 디스크", "shared", shared)):
+        g = _gbs(v, what)
+        if len(g) > int(d[f"{key}_max_count"]):
+            raise HTTPException(400, f"{what}는 {d[f'{key}_max_count']}개까지입니다")
+        if any(not 1 <= x <= int(d[f"{key}_max_gb"]) for x in g):
+            raise HTTPException(400, f"{what}는 하나에 1~{d[f'{key}_max_gb']}GB 입니다")
+        if sum(g) > int(d[f"{key}_total_gb"]):
+            raise HTTPException(400, f"{what} 합계는 {d[f'{key}_total_gb']}GB 까지입니다 (지금 {sum(g)}GB)")
+        out.append(g)
+    return os_gb, out[0], out[1]
+
+
+def _clean_name(name: str, maxlen: int = 20) -> str:
     name = (name or "").strip().lower()
     if name.startswith("t-"):
         name = name[2:]
-    if not NAME_RE.match(name):
-        raise HTTPException(400, "이름은 영문 소문자·숫자·하이픈 1~20자 (하이픈으로 시작·끝 불가)")
-    full = "t-" + name
+    if not NAME_RE.match(name) or len(name) > maxlen:
+        raise HTTPException(400, f"이름은 영문 소문자·숫자·하이픈 1~{maxlen}자 (하이픈으로 시작·끝 불가)")
+    return name
+
+
+def _check_quota(db: Session, cfg: dict, eng_id: str, names: list, rdp: bool):
     active = db.query(TestVM).filter(TestVM.status.in_(ACTIVE)).all()
-    if any(v.name == full for v in active):
-        raise HTTPException(400, f"'{full}' 은(는) 이미 있는 이름입니다")
+    taken = {v.name for v in active} | {v.group_name for v in active if v.group_name}
+    for full in names:
+        if full in taken:
+            raise HTTPException(400, f"'{full}' 은(는) 이미 있는 이름입니다")
     mine = [v for v in active if v.engineer_id == eng_id]
-    if len(mine) >= cfg["per_user"]:
-        raise HTTPException(400, f"한 사람당 {cfg['per_user']}대까지입니다 — 다 쓴 VM 을 지운 뒤 만드세요")
-    if o.get("conn") == "RDP" and sum(1 for v in mine if v.conn == "RDP") >= cfg["win_per_user"]:
+    n = len(names)
+    if len(mine) + n > cfg["per_user"]:
+        left = max(0, cfg["per_user"] - len(mine))
+        raise HTTPException(400, f"한 사람당 {cfg['per_user']}대까지입니다 — 지금 {len(mine)}대 사용 중"
+                                 + (f", {left}대만 더 만들 수 있습니다" if n > 1 and left else " · 다 쓴 VM 을 지운 뒤 만드세요"))
+    if rdp and sum(1 for v in mine if v.conn == "RDP") >= cfg["win_per_user"]:
         raise HTTPException(400, f"Windows 는 한 사람당 {cfg['win_per_user']}대까지입니다")
-    if len(active) >= cfg["total"]:
-        raise HTTPException(400, f"전체 테스트 VM 이 {cfg['total']}대로 가득 찼습니다")
-    ip = _pick_ip(db, cfg)
-    tv = TestVM(id=str(uuid.uuid4()), engineer_id=eng_id, name=full, os_key=o["key"], os_name=o["name"], size=sz["key"],
-                platform="proxmox", ip=ip, username=o["user"], password=secure_store.encrypt(_password()),
-                conn=o.get("conn") or "SSH", status="만드는 중", step="clone", via=via, memo=(memo or "").strip()[:300],
-                created_at=_now(), step_at=_now(), extend_count=0,
-                expires_at=(date.today() + timedelta(days=int(cfg["days"]))).isoformat())
+    if len(active) + n > cfg["total"]:
+        raise HTTPException(400, f"전체 테스트 VM 이 {cfg['total']}대까지라 더 만들 수 없습니다 (지금 {len(active)}대)")
+
+
+def _new_tv(eng_id, full, o, sz, ip, os_gb, data, memo, via, cfg, **kw) -> TestVM:
+    return TestVM(id=str(uuid.uuid4()), engineer_id=eng_id, name=full, os_key=o["key"], os_name=o["name"], size=sz["key"],
+                  platform="proxmox", ip=ip, username=o["user"], password=secure_store.encrypt(_password()),
+                  conn=o.get("conn") or "SSH", status="만드는 중", step="clone", via=via, memo=(memo or "").strip()[:300],
+                  created_at=_now(), step_at=_now(), extend_count=0, os_disk_gb=os_gb,
+                  data_disks=json.dumps(data) if data else "",
+                  expires_at=(date.today() + timedelta(days=int(cfg["days"]))).isoformat(), **kw)
+
+
+def request_vm(db: Session, eng_id: str, name: str, os_key: str, size: str, memo: str = "", via: str = "포털",
+               os_disk: int = 0, data_disks=None) -> TestVM:
+    cfg = load_settings(db)
+    o, sz = _check_os(db, cfg, os_key, size)
+    full = "t-" + _clean_name(name)
+    os_gb, data, _ = _check_disks(cfg, o, sz, os_disk, data_disks)
+    _check_quota(db, cfg, eng_id, [full], o.get("conn") == "RDP")
+    tv = _new_tv(eng_id, full, o, sz, _pick_ip(db, cfg), os_gb, data, memo, via, cfg)
     db.add(tv)
     _log(db, eng_id, "VM 생성 요청", tv)
     db.commit()
     return tv
 
 
-def extend_vm(db: Session, tv: TestVM) -> TestVM:
+def request_set(db: Session, eng_id: str, name: str, os_key: str, size: str, count: int, shared_disks,
+                os_disk: int = 0, data_disks=None, vip: bool = False, memo: str = "", via: str = "포털") -> list:
+    """클러스터 세트: VM count 대(t-이름-1 …) + 모두에 붙는 공유 디스크. 1번 VM 이 공유 디스크를 만들어 갖고, 나머지는 붙여 쓴다."""
     cfg = load_settings(db)
-    if tv.status != "사용 중":
-        raise HTTPException(400, "사용 중인 VM 만 연장할 수 있습니다")
+    d = cfg["disks"]
+    o, sz = _check_os(db, cfg, os_key, size)
+    if o.get("conn") == "RDP":
+        raise HTTPException(400, "클러스터 세트는 Linux 만 만들 수 있습니다 (Windows 장애 조치 클러스터는 공유 디스크 방식으로 시험할 수 없음)")
+    count = int(count or 0)
+    if not int(d["set_min"]) <= count <= int(d["set_max"]):
+        raise HTTPException(400, f"세트의 VM 수는 {d['set_min']}~{d['set_max']}대입니다")
+    base = _clean_name(name, 18)
+    names = [f"t-{base}-{i}" for i in range(1, count + 1)]
+    os_gb, data, shared = _check_disks(cfg, o, sz, os_disk, data_disks, shared_disks)
+    if not shared:
+        raise HTTPException(400, "공유 디스크를 1개 이상 넣으세요")
+    _check_quota(db, cfg, eng_id, names, False)
+    if db.query(TestVM).filter(TestVM.status.in_(ACTIVE), TestVM.name == "t-" + base).count():
+        raise HTTPException(400, f"'t-{base}' 은(는) 이미 있는 VM 이름이라 세트 이름으로 쓸 수 없습니다")
+    ips = []
+    for _ in range(count + (1 if vip else 0)):
+        ips.append(_pick_ip(db, cfg, ips))
+    gid, rows = str(uuid.uuid4()), []
+    for i, full in enumerate(names, 1):
+        tv = _new_tv(eng_id, full, o, sz, ips[i - 1], os_gb, data, memo, via, cfg, group_id=gid, group_name="t-" + base,
+                     group_idx=i, shared_disks=json.dumps(shared), vip=ips[-1] if vip and i == 1 else "")
+        db.add(tv)
+        _log(db, eng_id, "VM 생성 요청", tv, f"{o['name']} · {sz['key']} · 세트 t-{base} {i}/{count}")
+        rows.append(tv)
+    db.commit()
+    return rows
+
+
+def members(db: Session, tv: TestVM) -> list:
+    """같은 세트의 VM (순번 순). 단독 VM 이면 [tv]."""
+    if not tv.group_id:
+        return [tv]
+    return db.query(TestVM).filter(TestVM.group_id == tv.group_id).order_by(TestVM.group_idx).all()
+
+
+def extend_vm(db: Session, tv: TestVM) -> TestVM:
+    """세트의 VM 이면 세트 전체를 같이 연장한다(기한이 같아야 함께 지워짐)."""
+    cfg = load_settings(db)
+    group = [m for m in members(db, tv) if m.status != "삭제됨"]
+    if any(m.status != "사용 중" for m in group):
+        raise HTTPException(400, "사용 중인 VM 만 연장할 수 있습니다" + (" (세트의 VM 이 모두 사용 중이어야 함)" if tv.group_id else ""))
     if (tv.extend_count or 0) >= cfg["extend_max"]:
         raise HTTPException(400, f"연장은 {cfg['extend_max']}번까지입니다 — 더 필요하면 새로 만드세요")
     base = max(date.fromisoformat(tv.expires_at), date.today()) if tv.expires_at else date.today()
-    tv.expires_at = (base + timedelta(days=int(cfg["extend_days"]))).isoformat()
-    tv.extend_count = (tv.extend_count or 0) + 1
-    _log(db, tv.engineer_id, "VM 연장", tv, f"{tv.expires_at} 까지")
+    until, n = (base + timedelta(days=int(cfg["extend_days"]))).isoformat(), (tv.extend_count or 0) + 1
+    for m in group:
+        m.expires_at, m.extend_count = until, n
+        _log(db, m.engineer_id, "VM 연장", m, f"{until} 까지")
     db.commit()
     return tv
 
 
 def delete_vm(db: Session, tv: TestVM, who: str = "") -> TestVM:
-    if tv.status == "만드는 중":
-        raise HTTPException(400, "만드는 중에는 지울 수 없습니다 — 끝난 뒤(또는 실패 뒤) 지우세요")
-    if tv.status in ("삭제 중", "삭제됨"):
-        return tv
-    if not tv.ext_id:                       # 플랫폼에 만들어진 것이 없음 (실패 정리 끝)
-        tv.status, tv.step, tv.deleted_at = "삭제됨", "", _now()
-        _drop_lab(db, tv)
-    else:
-        tv.status, tv.step, tv.step_at = "삭제 중", "", _now()
-    _log(db, tv.engineer_id, "VM 삭제", tv, who)
+    """세트의 VM 이면 세트 전체를 지운다(공유 디스크는 1번 VM 이 갖고 있어 1번을 마지막에 — _step_delete)."""
+    group = members(db, tv)
+    if any(m.status == "만드는 중" for m in group):
+        raise HTTPException(400, ("세트의 VM 이 아직 만드는 중입니다" if tv.group_id else "만드는 중에는 지울 수 없습니다")
+                            + " — 끝난 뒤(또는 실패 뒤) 지우세요")
+    for m in group:
+        if m.status in ("삭제 중", "삭제됨"):
+            continue
+        if not m.ext_id:                        # 플랫폼에 만들어진 것이 없음 (실패 정리 끝)
+            m.status, m.step, m.deleted_at = "삭제됨", "", _now()
+            _drop_lab(db, m)
+        else:
+            m.status, m.step, m.step_at = "삭제 중", "", _now()
+        _log(db, m.engineer_id, "VM 삭제", m, who)
     db.commit()
     return tv
 
@@ -251,8 +380,12 @@ def _log(db: Session, eng_id: str, kind: str, tv: TestVM, result: str = ""):
 
 # ── 사내 테스트서버 목록에 자동 등록 ───────────────
 def _register_lab(db: Session, tv: TestVM):
+    cfg = load_settings(db)
+    extra = f" · 세트 {tv.group_name} {tv.group_idx}번" if tv.group_id else ""
+    extra += f" · 클러스터 IP {tv.vip}" if tv.vip else ""
     srv = LabServer(id=str(uuid.uuid4()), engineer_id=tv.engineer_id, group_name=LAB_GROUP, name=tv.name, os=tv.os_name,
-                    address=tv.ip, memo=f"포털이 만든 테스트 VM · 기한 {tv.expires_at} (테스트 VM 탭에서 연장·삭제)", order_idx=0)
+                    address=tv.ip, order_idx=0,
+                    memo=f"포털이 만든 테스트 VM · {disk_text(tv, cfg)}{extra} · 기한 {tv.expires_at} (테스트 VM 탭에서 연장·삭제)")
     acc = LabAccount(id=str(uuid.uuid4()), label="", username=tv.username, password=tv.password, order_idx=0)
     srv.accounts = [acc]
     srv.conns = [LabConn(id=str(uuid.uuid4()), kind=tv.conn, label="", host=tv.ip, port=None, account_id=acc.id, order_idx=0)]
@@ -313,20 +446,22 @@ def _set(tv: TestVM, step: str, task: str = ""):
     tv.step, tv.task, tv.step_at = step, task, _now()
 
 
-def _fail(db: Session, tv: TestVM, msg: str):
-    """만들기 실패 → 플랫폼에 만들어진 것이 있으면 지우러 감(끝나면 상태 '실패'). 삭제 실패 → '실패'로 멈춤(사람이 확인)."""
+def _fail(db: Session, tv: TestVM, msg: str, cascade: bool = True):
+    """만들기 실패 → 플랫폼에 만들어진 것이 있으면 지우러 감(끝나면 상태 '실패'). 삭제 실패 → '실패'로 멈춤(사람이 확인).
+    세트는 하나라도 만들기에 실패하면 나머지도 함께 정리한다(반쪽 클러스터는 쓸 수 없음)."""
     if tv.status == "삭제 중":
         tv.status, tv.error = "실패", f"삭제 실패: {msg}"[:1000]
         _log(db, tv.engineer_id, "VM 삭제 실패", tv, msg[:200])
         return
     tv.error = msg[:1000]
     _log(db, tv.engineer_id, "VM 생성 실패", tv, msg[:200])
-    if tv.ext_id:
-        tv.status = "삭제 중"
-        _set(tv, "")
-    else:
-        tv.status = "실패"
-        _set(tv, "")
+    tv.status = "삭제 중" if tv.ext_id else "실패"
+    _set(tv, "")
+    if cascade and tv.group_id:
+        for m in members(db, tv):
+            if m.id != tv.id and m.status in ("만드는 중", "사용 중"):
+                m.ready_at = ""                 # 다 만든 VM 도 세트 실패로 정리 → 끝나면 '실패'
+                _fail(db, m, f"세트의 {tv.name} 이(가) 실패해 함께 정리: {msg}", cascade=False)
 
 
 def _timed_out(tv: TestVM, cfg: dict) -> bool:
@@ -368,12 +503,25 @@ def _step_create(db: Session, tv: TestVM, cfg: dict, pve):
     elif tv.step == "cloning":
         if not _task_done(pve, tv, "복제"):
             return
+        disks = _disk_params(db, tv, p)
+        if disks is None:                      # 세트의 2·3번: 1번 VM 이 공유 디스크를 만들 때까지 기다림
+            return
         n = cfg["net"]
+        desc = f"SE Portal 테스트 VM · {tv.created_at[:10]} · 기한 {tv.expires_at}"
+        if tv.group_id:
+            desc += f" · 세트 {tv.group_name} {tv.group_idx}번" + (" (공유 디스크 주인 — 마지막에 삭제)" if tv.group_idx == 1 else "")
         pve.configure(node, int(tv.ext_id), ciuser=tv.username, cipassword=secure_store.decrypt(tv.password),
                       ipconfig0=f"ip={tv.ip}/{n['prefix']},gw={n['gateway']}", nameserver=n["dns"],
                       cores=int(sz["cores"]), memory=int(sz["mem_gb"]) * 1024, tags=TAG, ciupgrade=0,
-                      description=f"SE Portal 테스트 VM · {tv.created_at[:10]} · 기한 {tv.expires_at}")
-        pve.resize(node, int(tv.ext_id), "scsi0", f"{int(sz['disk_gb'])}G")
+                      description=desc, **disks)
+        shared = gb_list(tv.shared_disks)
+        if tv.group_idx == 1 and shared:       # 만든 공유 디스크의 볼륨 이름 → 나머지 VM 이 붙임
+            conf = pve.config(node, int(tv.ext_id)) or {}
+            vols = [str(conf.get(f"scsi{i}") or "").split(",")[0] for i in range(1, len(shared) + 1)]
+            if not all(vols):
+                raise proxmox.PveError("공유 디스크를 만들었는데 VM 설정에서 찾지 못했습니다")
+            tv.shared_vols = json.dumps(vols)
+        pve.resize(node, int(tv.ext_id), "scsi0", f"{os_disk_gb(tv, cfg)}G")
         _set(tv, "starting", pve.start(node, int(tv.ext_id)))
     elif tv.step == "starting":
         if _task_done(pve, tv, "시작"):
@@ -391,6 +539,34 @@ def _step_create(db: Session, tv: TestVM, cfg: dict, pve):
             _set(tv, "")
             _register_lab(db, tv)
             _log(db, tv.engineer_id, "VM 생성", tv)
+
+
+def _disk_params(db: Session, tv: TestVM, p: dict) -> Optional[dict]:
+    """추가 디스크 설정 → {"scsi1": …}. scsi1~ 공유 디스크(세트 모든 VM 에서 같은 번호·serial), 그 뒤 데이터 디스크.
+    새 디스크는 '저장소:GB'(Proxmox 가 만듦, Ceph 라 thin), 공유 디스크는 1번 VM 의 볼륨을 그대로 붙인다(cache=none).
+    세트의 2·3번인데 1번이 아직 공유 디스크를 못 만들었으면 None(기다림)."""
+    st = p.get("storage") or "today_pool"
+    shared, out = gb_list(tv.shared_disks), {}
+    if shared and tv.group_idx != 1:
+        owner = next((m for m in members(db, tv) if m.group_idx == 1), None)
+        if not owner or owner.status not in ("만드는 중", "사용 중"):
+            raise proxmox.PveError("세트의 1번 VM 이 없어 공유 디스크를 붙일 수 없습니다")
+        try:
+            vols = json.loads(owner.shared_vols or "[]")
+        except ValueError:
+            vols = []
+        if len(vols) < len(shared):
+            tv.error = "1번 VM 이 공유 디스크를 만드는 중 — 기다리는 중"
+            return None
+        tv.error = ""
+        for i, vol in enumerate(vols[:len(shared)], 1):
+            out[f"scsi{i}"] = f"{vol},cache=none,discard=on,iothread=1,serial=shared{i}"
+    else:
+        for i, gb in enumerate(shared, 1):
+            out[f"scsi{i}"] = f"{st}:{gb},cache=none,discard=on,iothread=1,serial=shared{i}"
+    for j, gb in enumerate(gb_list(tv.data_disks), 1):
+        out[f"scsi{len(shared) + j}"] = f"{st}:{gb},discard=on,iothread=1,serial=data{j}"
+    return out
 
 
 def _safe_target(cfg: dict, tv: TestVM, vm: dict) -> Optional[str]:
@@ -414,7 +590,7 @@ def _step_delete(db: Session, tv: TestVM, cfg: dict, pve):
     if _timed_out(tv, cfg):
         raise proxmox.PveError(f"'{STEP_NAMES.get(tv.step, tv.step)}' 단계가 시간 안에 끝나지 않았습니다")
     node = tv.node or cfg["proxmox"]["node"]
-    if tv.step in ("", "stopping"):
+    if tv.step in ("", "stopping", "waitpeers"):
         if tv.step == "stopping" and not _task_done(pve, tv, "끄기"):
             return
         vm = pve.vm(int(tv.ext_id)) if (tv.ext_id or "").isdigit() else None
@@ -428,6 +604,16 @@ def _step_delete(db: Session, tv: TestVM, cfg: dict, pve):
                 return
             _set(tv, "stopping", pve.stop(node, int(tv.ext_id)))
             return
+        if tv.group_idx == 1 and tv.shared_vols:
+            # 공유 디스크 주인: 다른 VM 이 다 지워진 뒤에 지운다 (Proxmox 는 VM 을 지울 때 그 VM 번호의 디스크만 지움 →
+            # 2·3번을 먼저 지워도 공유 디스크는 남고, 1번을 지울 때 함께 지워진다)
+            peers = [m for m in members(db, tv) if m.id != tv.id]
+            if any(m.status == "실패" and (m.error or "").startswith("삭제 실패") for m in peers):
+                raise proxmox.PveError("세트의 다른 VM 삭제가 실패해 공유 디스크를 지우지 않았습니다 — 관리자 확인 필요")
+            if any(m.status in ("삭제 중", "만드는 중", "사용 중") for m in peers):
+                if tv.step != "waitpeers":
+                    _set(tv, "waitpeers")
+                return
         _set(tv, "destroying", pve.destroy(node, int(tv.ext_id)))
     elif tv.step == "destroying":
         if _task_done(pve, tv, "삭제"):
@@ -450,6 +636,11 @@ class VMIn(BaseModel):
     os_key: str
     size: str
     memo: str = ""
+    os_disk_gb: int = 0                 # 0 = 크기의 기본값
+    data_disks: list = []               # [GB, …] VM 마다
+    count: int = 1                      # 2 이상 = 클러스터 세트
+    shared_disks: list = []             # 세트 공유 디스크 [GB, …]
+    vip: bool = False                   # 세트: 클러스터 가상 IP 하나 더 잡아 둠
 
 
 def _vm_dict(tv: TestVM, owner: str = ""):
@@ -461,7 +652,9 @@ def _vm_dict(tv: TestVM, owner: str = ""):
             "step_name": STEP_NAMES.get(tv.step or "", tv.step), "error": tv.error or "", "via": tv.via, "memo": tv.memo or "",
             "created_at": tv.created_at, "ready_at": tv.ready_at, "expires_at": tv.expires_at, "days_left": left,
             "extend_count": tv.extend_count or 0, "deleted_at": tv.deleted_at, "ext_id": tv.ext_id,
-            "lab_server_id": tv.lab_server_id, "engineer_id": tv.engineer_id, "owner": owner}
+            "lab_server_id": tv.lab_server_id, "engineer_id": tv.engineer_id, "owner": owner,
+            "os_disk_gb": tv.os_disk_gb or 0, "data_disks": gb_list(tv.data_disks), "shared_disks": gb_list(tv.shared_disks),
+            "group_id": tv.group_id or "", "group_name": tv.group_name or "", "group_idx": tv.group_idx or 0, "vip": tv.vip or ""}
 
 
 def _get_vm(db: Session, vid: str, user: dict) -> TestVM:
@@ -480,20 +673,28 @@ def list_vms(eng_id: str, all: bool = False, done: bool = False, db: Session = D
         q = q.filter(TestVM.engineer_id == eng_id)
     if not done:
         q = q.filter(TestVM.status != "삭제됨")
-    rows = q.order_by(TestVM.created_at.desc()).limit(200).all()
+    rows = q.order_by(TestVM.created_at.desc(), TestVM.group_idx).limit(200).all()
     names = {e.id: e.name for e in db.query(Engineer).all()}
     active = db.query(TestVM).filter(TestVM.status.in_(ACTIVE)).all()
-    return {"configured": configured(cfg),
+    import slackbot
+    team = (slackbot.STATUS.get("error") or "").split(" · ")[0] if slackbot.STATUS.get("state") == "연결됨" else ""
+    return {"configured": configured(cfg), "slack": {"on": bool(team), "team": team},     # 사용법 탭의 워크스페이스 이름
             "vms": [_vm_dict(v, names.get(v.engineer_id, "")) for v in rows],
-            "options": {"os": [{k: o[k] for k in ("key", "name", "conn", "min_size")} for o in cfg["os"] if o.get("enabled")],
-                        "sizes": cfg["sizes"], "days": cfg["days"], "extend_days": cfg["extend_days"], "extend_max": cfg["extend_max"]},
+            "options": {"os": [{**{k: o[k] for k in ("key", "name", "conn", "min_size")}, "min_disk_gb": o.get("min_disk_gb", 20)}
+                               for o in cfg["os"] if o.get("enabled")],
+                        "sizes": cfg["sizes"], "days": cfg["days"], "extend_days": cfg["extend_days"], "extend_max": cfg["extend_max"],
+                        "disks": cfg["disks"]},
             "quota": {"mine": sum(1 for v in active if v.engineer_id == eng_id), "per_user": cfg["per_user"],
                       "used": len(active), "total": cfg["total"], "win_per_user": cfg["win_per_user"]}}
 
 
 @router.post("")
 def create_vm(eng_id: str, data: VMIn, db: Session = Depends(get_db)):
-    tv = request_vm(db, eng_id, data.name, data.os_key, data.size, data.memo, "포털")
+    if data.count > 1:
+        rows = request_set(db, eng_id, data.name, data.os_key, data.size, data.count, data.shared_disks,
+                           data.os_disk_gb, data.data_disks, data.vip, data.memo, "포털")
+        return {**_vm_dict(rows[0]), "set": [{"name": t.name, "ip": t.ip} for t in rows]}
+    tv = request_vm(db, eng_id, data.name, data.os_key, data.size, data.memo, "포털", data.os_disk_gb, data.data_disks)
     return _vm_dict(tv)
 
 
@@ -534,9 +735,13 @@ def _token_accounts(db: Session, eng_id: str):
 
 @router.get("/settings")
 def get_settings(eng_id: str, db: Session = Depends(get_db), user: dict = Depends(require_admin)):
+    import slackbot
     cfg = load_settings(db)
     pem = cfg["proxmox"].get("cert") or ""
-    return {"data": cfg, "accounts": _token_accounts(db, eng_id),
+    sl = cfg["slack"]
+    cfg["slack"] = {"enabled": bool(sl.get("enabled")), "portal_url": sl.get("portal_url", ""),
+                    "bot_set": bool(sl.get("bot_token")), "app_set": bool(sl.get("app_token"))}   # 토큰은 내려주지 않음
+    return {"data": cfg, "accounts": _token_accounts(db, eng_id), "slack_status": dict(slackbot.STATUS),
             "fingerprint": proxmox.cert_fingerprint(pem) if pem else "", "configured": configured(cfg)}
 
 
@@ -546,7 +751,7 @@ def _clean_settings(d: dict, cur: dict) -> dict:
         if "enabled" in d:
             out["enabled"] = bool(d["enabled"])
         p = d.get("proxmox") or {}
-        for k in ("url", "account_id", "node", "pool"):
+        for k in ("url", "account_id", "node", "pool", "storage"):
             if k in p:
                 out["proxmox"][k] = str(p[k]).strip()
         if not out["proxmox"]["url"].startswith("https://"):
@@ -570,6 +775,7 @@ def _clean_settings(d: dict, cur: dict) -> dict:
                 oss.append({"key": key, "name": str(o.get("name") or key).strip(), "template": int(o["template"]),
                             "user": str(o.get("user") or "").strip() or "admin", "conn": "RDP" if o.get("conn") == "RDP" else "SSH",
                             "boot_min": max(3, min(60, int(o.get("boot_min") or 10))), "min_size": str(o.get("min_size") or ""),
+                            "min_disk_gb": max(10, min(500, int(o.get("min_disk_gb") or 20))),
                             "enabled": bool(o.get("enabled"))})
             if len({o["key"] for o in oss}) != len(oss):
                 raise ValueError("OS 키가 겹칩니다")
@@ -578,6 +784,30 @@ def _clean_settings(d: dict, cur: dict) -> dict:
             out["sizes"] = [{"key": str(s["key"]).strip(), "name": str(s.get("name") or s["key"]).strip(),
                              "cores": max(1, min(32, int(s["cores"]))), "mem_gb": max(1, min(128, int(s["mem_gb"]))),
                              "disk_gb": max(10, min(500, int(s["disk_gb"])))} for s in d["sizes"]]
+        dk = d.get("disks") or {}
+        for k, lo, hi in (("os_max_gb", 20, 1000), ("data_max_count", 0, 8), ("data_max_gb", 1, 1000), ("data_total_gb", 1, 4000),
+                          ("shared_max_count", 1, 8), ("shared_max_gb", 1, 1000), ("shared_total_gb", 1, 4000),
+                          ("set_min", 2, 4), ("set_max", 2, 4)):
+            if k in dk:
+                out["disks"][k] = max(lo, min(hi, int(dk[k])))
+        if out["disks"]["set_max"] < out["disks"]["set_min"]:
+            raise ValueError("세트 VM 수는 최소 ≤ 최대")
+        sl = d.get("slack") or {}
+        if "enabled" in sl:
+            out["slack"]["enabled"] = bool(sl["enabled"])
+        if "portal_url" in sl:
+            u = str(sl["portal_url"] or "").strip().rstrip("/")
+            if u and not re.fullmatch(r"https://[A-Za-z0-9.\-]+(:\d+)?", u):
+                raise ValueError("포털 주소는 https://주소 형식 (예: https://portal.example.com)")
+            out["slack"]["portal_url"] = u
+        for k, pre in (("bot_token", "xoxb-"), ("app_token", "xapp-")):
+            v = str(sl.get(k) or "").strip()          # 빈 값 = 그대로 둠
+            if v:
+                if not v.startswith(pre) or len(v) > 300 or re.search(r"\s", v):
+                    raise ValueError(f"{'봇' if k == 'bot_token' else '앱'} 토큰은 {pre} 로 시작해야 합니다")
+                out["slack"][k] = secure_store.encrypt(v)
+            if sl.get(k + "_clear"):
+                out["slack"][k] = ""
         for k, lo, hi in (("days", 1, 90), ("extend_days", 1, 30), ("extend_max", 0, 10), ("per_user", 1, 20),
                           ("total", 1, 100), ("win_per_user", 0, 10)):
             if k in d:
@@ -614,3 +844,20 @@ def test_settings(eng_id: str, db: Session = Depends(get_db), user: dict = Depen
             "templates": [{"vmid": k, "name": v} for k, v in sorted(tpls.items())],
             "pool_vms": sum(1 for v in vms if v.get("pool") == cfg["proxmox"]["pool"] and not v.get("template")),
             "missing": [o["name"] for o in cfg["os"] if o.get("enabled") and int(o["template"]) not in tpls]}
+
+
+@router.post("/settings/slack-test")
+def slack_test(eng_id: str, db: Session = Depends(get_db), user: dict = Depends(require_admin)):
+    """저장된 봇 토큰으로 슬랙에 붙어 보고(auth.test), 바로 연결을 다시 맞춘다."""
+    import slackbot
+    bot, app = slackbot.tokens(load_settings(db))
+    if not bot or not app:
+        raise HTTPException(400, "봇 토큰(xoxb-)과 앱 토큰(xapp-)을 먼저 저장하세요")
+    try:
+        who = slackbot.check_token(bot)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(400, f"슬랙 연결 실패: {e}")
+    import os
+    if os.environ.get("SE_PORTAL_NO_BG") != "1":
+        threading.Thread(target=slackbot.ensure_running, daemon=True).start()
+    return {"ok": True, "who": who}
