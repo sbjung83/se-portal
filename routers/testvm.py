@@ -46,7 +46,8 @@ NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,18}[a-z0-9]$|^[a-z0-9]$")
 DEFAULTS = {
     "enabled": True,
     "proxmox": {"url": "https://10.10.10.101:8006", "account_id": "", "node": "pve01", "pool": "testvm",
-                "vmid_min": 7000, "vmid_max": 7999, "cert": "", "storage": "today_pool"},
+                "vmid_min": 7000, "vmid_max": 7999, "cert": "", "storage": "today_pool",
+                "nodes": ""},     # nodes = VM 을 만들 노드(쉼표), 비면 켜진 노드 모두 — node 는 템플릿이 있는 노드
     "net": {"ip_from": "10.10.10.70", "ip_to": "10.10.10.90", "prefix": 24, "gateway": "10.10.10.200", "dns": "8.8.8.8"},
     "os": [
         {"key": "rocky9", "name": "Rocky Linux 9", "template": 9001, "user": "rocky", "conn": "SSH", "boot_min": 10, "min_size": "", "min_disk_gb": 20, "enabled": True},
@@ -418,7 +419,7 @@ def add_shared_disk(db: Session, tv: TestVM, gb, who: str = "", pve=None) -> dic
         st = cfg["proxmox"].get("storage") or "today_pool"
         serial = f"shared{len(shared) + 1}"
         opts = f"cache=none,discard=on,iothread=1,serial={serial}"
-        node = owner.node or cfg["proxmox"]["node"]
+        node = _node(pve, owner, cfg)
         try:
             slot = _free_slot(pve.config(node, int(owner.ext_id)) or {})
             vol = _hotplug(pve, node, int(owner.ext_id), slot, f"{st}:{gb},{opts}")
@@ -433,7 +434,7 @@ def add_shared_disk(db: Session, tv: TestVM, gb, who: str = "", pve=None) -> dic
         for m in group:
             if m.id == owner.id:
                 continue
-            mnode = m.node or cfg["proxmox"]["node"]
+            mnode = _node(pve, m, cfg)
             try:
                 slot = _free_slot(pve.config(mnode, int(m.ext_id)) or {})
                 _hotplug(pve, mnode, int(m.ext_id), slot, f"{vol},{opts}")
@@ -493,7 +494,7 @@ def remove_shared_disk(db: Session, tv: TestVM, no, who: str = "", pve=None) -> 
         for m in group:                          # 1) 다른 VM 에서 떼기 (볼륨은 남음 — 주인이 아니라서)
             if m.id == owner.id:
                 continue
-            mnode = m.node or cfg["proxmox"]["node"]
+            mnode = _node(pve, m, cfg)
             try:
                 key = _slot_of(pve.config(mnode, int(m.ext_id)) or {}, vol)
                 if key:
@@ -509,7 +510,7 @@ def remove_shared_disk(db: Session, tv: TestVM, no, who: str = "", pve=None) -> 
                 m.shared_disks = json.dumps(g)
             _log(db, m.engineer_id, "공유 디스크 삭제", m, f"{serial} {gb}G 뗌")
             db.commit()
-        node = owner.node or cfg["proxmox"]["node"]     # 2) 1번 VM 에서 빼고 볼륨 삭제 (빼면 unusedN 으로 남음 → 그것도 지움)
+        node = _node(pve, owner, cfg)     # 2) 1번 VM 에서 빼고 볼륨 삭제 (빼면 unusedN 으로 남음 → 그것도 지움)
         try:
             key = _slot_of(pve.config(node, int(owner.ext_id)) or {}, vol)
             if key:
@@ -701,6 +702,42 @@ def _vmid_free(db: Session, cfg: dict, pve) -> int:
     raise proxmox.PveError("남은 VM 번호가 없습니다")
 
 
+def _pick_node(db: Session, tv: TestVM, cfg: dict, pve) -> str:
+    """만들 노드 고르기: 설정 '만들 노드'(비면 켜진 노드 모두) 중
+    ① 같은 세트 VM 이 적은 노드(세트는 노드를 나눠야 노드 장애 시험이 됨) ② 남은 메모리가 많은 노드(토큰이 노드 메모리를 못 보면 건너뜀)
+    ③ 포털 테스트 VM 메모리 합이 적은 노드 ④ 이름 순. 노드 목록을 못 읽으면 템플릿 노드."""
+    p = cfg["proxmox"]
+    want = [n.strip() for n in str(p.get("nodes") or "").split(",") if n.strip()]
+    online = pve.nodes_online()
+    cand = [n for n in online if not want or n in want]
+    if not cand:
+        if want and online:
+            raise proxmox.PveError(f"VM 을 만들 노드({', '.join(want)})가 모두 꺼져 있습니다")
+        return p["node"]
+    free = pve.nodes_free()
+    if not all(free.get(n, 0) > 0 for n in cand):
+        free = {}
+    load, same = dict.fromkeys(cand, 0), dict.fromkeys(cand, 0)
+    for v in db.query(TestVM).filter(TestVM.status.in_(ACTIVE), TestVM.id != tv.id).all():
+        if v.node in load:
+            sz = _size(cfg, v.size) or {}
+            load[v.node] += int(sz.get("mem_gb") or 0)
+            if tv.group_id and v.group_id == tv.group_id:
+                same[v.node] += 1
+    return min(cand, key=lambda n: (same[n], -free.get(n, 0), load[n], n))
+
+
+def _node(pve, tv: TestVM, cfg: dict) -> str:
+    """VM 이 지금 있는 노드 (사람이 옮겼을 수 있어 클러스터에서 다시 확인, 못 찾으면 기록값)."""
+    try:
+        vm = pve.vm(int(tv.ext_id)) if (tv.ext_id or "").isdigit() else None
+    except proxmox.PveError:
+        vm = None
+    if vm and vm.get("node") and vm["node"] != tv.node:
+        tv.node = vm["node"]
+    return tv.node or cfg["proxmox"]["node"]
+
+
 def _step_create(db: Session, tv: TestVM, cfg: dict, pve):
     p, o, sz = cfg["proxmox"], _os(cfg, tv.os_key), _size(cfg, tv.size)
     if not o or not sz:
@@ -710,8 +747,9 @@ def _step_create(db: Session, tv: TestVM, cfg: dict, pve):
     node = tv.node or p["node"]
     if tv.step == "clone":
         vmid = _vmid_free(db, cfg, pve)
-        upid = pve.clone(p["node"], int(o["template"]), vmid, tv.name, p["pool"])
-        tv.ext_id, tv.node = str(vmid), p["node"]
+        target = _pick_node(db, tv, cfg, pve)
+        upid = pve.clone(p["node"], int(o["template"]), vmid, tv.name, p["pool"], target=target)
+        tv.ext_id, tv.node = str(vmid), target
         _set(tv, "cloning", upid)
     elif tv.step == "cloning":
         if not _task_done(pve, tv, "복제"):
@@ -829,6 +867,8 @@ def _step_delete(db: Session, tv: TestVM, cfg: dict, pve):
         why = _safe_target(cfg, tv, vm)
         if why:
             raise proxmox.PveError(f"안전 확인에 걸려 지우지 않음: {why}")
+        if vm.get("node") and vm["node"] != node:    # 사람이 다른 노드로 옮긴 VM
+            node = tv.node = vm["node"]
         if vm.get("status") == "running":
             if tv.step == "stopping":          # 끄기 작업은 끝났는데 아직 켜져 있음 → 다음 tick 에 다시 확인
                 return
@@ -886,7 +926,8 @@ def _vm_dict(tv: TestVM, owner: str = ""):
             "extend_count": tv.extend_count or 0, "deleted_at": tv.deleted_at, "ext_id": tv.ext_id,
             "lab_server_id": tv.lab_server_id, "engineer_id": tv.engineer_id, "owner": owner,
             "os_disk_gb": tv.os_disk_gb or 0, "data_disks": gb_list(tv.data_disks), "shared_disks": gb_list(tv.shared_disks),
-            "group_id": tv.group_id or "", "group_name": tv.group_name or "", "group_idx": tv.group_idx or 0, "vip": tv.vip or ""}
+            "group_id": tv.group_id or "", "group_name": tv.group_name or "", "group_idx": tv.group_idx or 0, "vip": tv.vip or "",
+            "node": tv.node or ""}
 
 
 def _get_vm(db: Session, vid: str, user: dict) -> TestVM:
@@ -1006,7 +1047,7 @@ def _clean_settings(d: dict, cur: dict) -> dict:
         if "enabled" in d:
             out["enabled"] = bool(d["enabled"])
         p = d.get("proxmox") or {}
-        for k in ("url", "account_id", "node", "pool", "storage"):
+        for k in ("url", "account_id", "node", "pool", "storage", "nodes"):
             if k in p:
                 out["proxmox"][k] = str(p[k]).strip()
         if not out["proxmox"]["url"].startswith("https://"):

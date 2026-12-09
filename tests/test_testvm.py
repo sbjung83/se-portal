@@ -22,6 +22,8 @@ class FakePve:
                      {"vmid": 9003, "name": "tpl-win2022", "template": 1}]
         self.fail_task = None          # 이 이름의 작업은 실패로 끝남
         self.running = set()           # 아직 안 끝난 작업
+        self.nodes = ["pve01", "pve02", "pve03"]   # 켜진 노드
+        self.free = {}                 # 노드 남은 메모리 (빈 dict = 토큰이 못 봄)
 
     def _upid(self, what):
         self.n += 1
@@ -33,6 +35,12 @@ class FakePve:
     def vm(self, vmid):
         return next((v for v in self.vms_ if int(v["vmid"]) == int(vmid)), None)
 
+    def nodes_online(self):
+        return list(self.nodes)
+
+    def nodes_free(self):
+        return dict(self.free)
+
     def task(self, upid):
         if upid in self.running:
             return False, False, "running"
@@ -41,7 +49,7 @@ class FakePve:
 
     def clone(self, node, template, vmid, name, pool, target=""):
         self.calls.append(("clone", template, vmid, name, pool))
-        self.vms_.append({"vmid": vmid, "name": name, "pool": pool, "status": "stopped", "tags": ""})
+        self.vms_.append({"vmid": vmid, "name": name, "pool": pool, "status": "stopped", "tags": "", "node": target or node})
         return self._upid("clone")
 
     def configure(self, node, vmid, **cfg):
@@ -86,6 +94,7 @@ class FakePve:
 
     def destroy(self, node, vmid):
         self.calls.append(("destroy", vmid))
+        self.destroyed_on = getattr(self, "destroyed_on", []) + [(vmid, node)]
         self.vms_ = [v for v in self.vms_ if int(v["vmid"]) != int(vmid)]
         return self._upid("destroy")
 
@@ -932,3 +941,48 @@ def test_slack_diskrm_warns_then_deletes(db, eng, slack_user, cfg, monkeypatch):
     assert "shared2 (20GB)" in msg and testvm.gb_list(rows[0].shared_disks) == [10, 0]
     assert "마지막 공유 디스크" in slackbot.handle_action(db, web, {"user": {"id": "US1"}, "actions": [
         {"action_id": "tv_diskrm", "value": f"{rows[0].id}|1"}]})
+
+
+# ── 노드 고르기 ──────────────────────────────────────
+def test_set_members_spread_over_nodes(db, eng, cfg):
+    """세트는 VM 마다 다른 노드 (노드 장애 시험), 나중에 더한 VM 도 세트가 없는 노드로."""
+    pve = FakePve()
+    rows = _ready_set(db, eng, pve, count=2)
+    assert sorted(t.node for t in rows) == ["pve01", "pve02"]
+    assert {v["node"] for v in pve.vms_ if v.get("pool")} == {"pve01", "pve02"}   # 실제로 그 노드로 복제
+    new = testvm.add_to_set(db, rows[0])
+    _run(db, pve, 8)
+    assert new.status == "사용 중" and new.node == "pve03"
+    assert testvm._vm_dict(new)["node"] == "pve03"
+
+
+def test_single_vms_balance_and_node_setting(db, eng, cfg):
+    pve = FakePve()
+    a = _req(db, eng, "a"); _run(db, pve)
+    b = _req(db, eng, "b"); _run(db, pve)
+    assert (a.node, b.node) == ("pve01", "pve02")             # 테스트 VM 메모리 합이 적은 노드
+    pve.free = {"pve01": 90 << 30, "pve02": 10 << 30, "pve03": 20 << 30}
+    c = _req(db, eng, "c"); _run(db, pve)
+    assert c.node == "pve01"                                  # 남은 메모리가 보이면 그것이 먼저
+
+
+def test_node_setting_offline_and_unreadable(db, eng, cfg):
+    pve = FakePve()
+    cfg["proxmox"]["nodes"] = "pve03"; testvm.save_settings(db, cfg)
+    a = _req(db, eng, "a"); _run(db, pve)
+    assert a.node == "pve03"
+    pve.nodes = ["pve01", "pve02"]                            # 정한 노드가 꺼짐 → 실패 (다른 노드로 몰래 만들지 않음)
+    b = _req(db, eng, "b"); _run(db, pve)
+    assert b.status == "실패" and "pve03" in b.error
+    cfg["proxmox"]["nodes"] = ""; testvm.save_settings(db, cfg)
+    pve.nodes = []                                            # 노드 목록을 못 읽음 → 템플릿 노드
+    c = _req(db, eng, "c"); _run(db, pve)
+    assert c.status == "사용 중" and c.node == "pve01"
+
+
+def test_delete_follows_vm_moved_to_other_node(db, eng, cfg):
+    pve = FakePve()
+    a = _req(db, eng, "a"); _run(db, pve)
+    pve.vm(int(a.ext_id))["node"] = "pve03"                   # 사람이 옮김
+    testvm.delete_vm(db, a); _run(db, pve)
+    assert a.status == "삭제됨" and pve.destroyed_on == [(int(a.ext_id), "pve03")]

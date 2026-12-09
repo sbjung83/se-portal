@@ -90,6 +90,13 @@ class Proxmox:
         except PveError:
             return {}
 
+    def nodes_online(self) -> list:
+        """켜진 노드 이름 (클러스터 전체, 이름 순) — 못 읽으면 빈 목록."""
+        try:
+            return sorted(n["node"] for n in self._call("GET", "/nodes") if n.get("status") == "online")
+        except PveError:
+            return []
+
     # ── 바꾸기 ───────────────────────────────────
     def clone(self, node: str, template: int, vmid: int, name: str, pool: str, target: str = "") -> str:
         data = {"newid": vmid, "name": name, "pool": pool, "full": 0}

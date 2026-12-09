@@ -92,7 +92,7 @@ function drawTv(){
     <thead><tr><th>이름</th><th>OS · 크기</th><th>IP · 접속</th><th>상태</th><th>계정 / 비밀번호</th><th>기한</th>${all ? '<th>만든 사람</th>' : ''}<th class="act-h">관리</th></tr></thead>
     <tbody>${d.vms.map(v => `<tr>
       <td class="lab-name">${esc(v.name)}${v.group_id ? ` <span class="badge b-purple" title="클러스터 세트 — 연장·삭제는 세트 전체 (세트 삭제 버튼은 맨 앞 VM 줄에)">세트 ${esc(v.group_name)} · ${v.group_idx}번</span>` : ''}${v.memo ? `<div class="tv-sub">${esc(v.memo)}</div>` : ''}<div class="tv-sub">${esc(v.created_at.slice(0, 16))} · ${esc(v.via)}</div></td>
-      <td>${esc(v.os_name)}<div class="tv-sub">${esc(v.size)} · ${esc(_tvDisks(v))}</div>${_tvCanDisk(v) ? `<button class="btn btn-sm" style="margin-top:4px" title="세트의 공유 디스크 추가·삭제 (켜진 채로)" onclick="openTvDisk('${v.id}')">공유 디스크</button>` : ''}</td>
+      <td>${esc(v.os_name)}<div class="tv-sub">${esc(v.size)} · ${esc(_tvDisks(v))}</div>${v.node && v.status !== '삭제됨' ? `<div class="tv-sub" title="이 VM 이 있는 Proxmox 노드 — 세트는 VM 마다 다른 노드">노드 ${esc(v.node)}</div>` : ''}${_tvCanDisk(v) ? `<button class="btn btn-sm" style="margin-top:4px" title="세트의 공유 디스크 추가·삭제 (켜진 채로)" onclick="openTvDisk('${v.id}')">공유 디스크</button>` : ''}</td>
       <td><span class="lab-copy mono" title="눌러서 복사" onclick="labCopy(this)">${esc(v.ip || '-')}</span>${v.vip ? `<div class="tv-sub" title="클러스터 가상 IP 로 잡아 둔 IP (VM 에는 설정하지 않음)">클러스터 IP <span class="lab-copy mono" onclick="labCopy(this)">${esc(v.vip)}</span></div>` : ''}<div class="lab-gos">${go(v)}</div></td>
       <td>${st(v)}</td>
       <td>${acc(v)}</td>
@@ -342,7 +342,7 @@ async function openTvSettings(){
     <td><input data-k="disk_gb" type="number" value="${z.disk_gb}"></td></tr>`).join('');
   [['tvs-days', 'days'], ['tvs-ext-days', 'extend_days'], ['tvs-ext-max', 'extend_max'], ['tvs-per-user', 'per_user'], ['tvs-win', 'win_per_user'], ['tvs-total', 'total']]
     .forEach(([id, k]) => { $(id).value = s[k]; });
-  $('tvs-storage').value = p.storage || '';
+  $('tvs-storage').value = p.storage || ''; $('tvs-nodes').value = p.nodes || '';
   TVS_DISK.forEach(([id, k]) => { $(id).value = s.disks[k]; });
   const sl = s.slack || {};
   $('tvs-bot').value = ''; $('tvs-app').value = '';
@@ -377,7 +377,7 @@ function _tvsRows(tb){
 }
 function _tvsBody(){
   return {enabled: $('tvs-enabled').checked,
-    proxmox: {url: $('tvs-url').value.trim(), account_id: $('tvs-acc').value, node: $('tvs-node').value.trim(), pool: $('tvs-pool').value.trim(), storage: $('tvs-storage').value.trim()},
+    proxmox: {url: $('tvs-url').value.trim(), account_id: $('tvs-acc').value, node: $('tvs-node').value.trim(), pool: $('tvs-pool').value.trim(), storage: $('tvs-storage').value.trim(), nodes: $('tvs-nodes').value.trim()},
     disks: Object.fromEntries(TVS_DISK.map(([id, k]) => [k, Number($(id).value)])),
     net: {ip_from: $('tvs-ip-from').value.trim(), ip_to: $('tvs-ip-to').value.trim(), prefix: Number($('tvs-prefix').value), gateway: $('tvs-gw').value.trim(), dns: $('tvs-dns').value.trim()},
     os: _tvsRows('tvs-os'), sizes: _tvsRows('tvs-sizes').map(z => ({...z, name: z.key})),

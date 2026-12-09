@@ -686,6 +686,7 @@
               <ul class="tvh-sub">
                 <li>규칙: <span id="tvh-set">VM 2~3대</span> · Linux 만</li>
                 <li>이름 <code>pcs</code> → <code>t-pcs-1</code>, <code>t-pcs-2</code> … 로 만들어지고 IP 는 하나씩 자동</li>
+                <li>세트의 VM 은 <b>서로 다른 Proxmox 노드</b>에 나눠 만들어집니다(노드 이름은 목록의 OS · 크기 칸) — 노드 하나가 멈춰도 나머지 VM 은 살아 있음</li>
                 <li><b>공유 디스크</b>는 세트의 모든 VM 에 같은 이름으로 붙습니다: <code>/dev/disk/by-id/scsi-SQEMU_QEMU_HARDDISK_shared1</code> …(데이터 디스크는 <code>…_data1</code>)</li>
                 <li>슬랙은 <code>/testvm</code> 창의 <b>VM 수</b>·<b>공유 디스크</b>(GB 쉼표, 예 <code>1,50</code>)·<b>클러스터 IP</b> 칸, 포털은 테스트 VM 탭 [+ VM 만들기]. 슬랙 DM 에는 세트 메시지 하나로 VM 별 진행이 나옵니다</li>
                 <li>'클러스터 IP 1개 더 잡아 두기'를 켜면 Pacemaker 가상 IP 로 쓸 IP 를 하나 더 받아 둡니다(VM 에는 설정하지 않음)</li>
@@ -2010,6 +2011,7 @@
       <div class="form-row"><label>노드 (템플릿이 있는 곳)</label><input type="text" id="tvs-node"></div>
       <div class="form-row"><label>풀</label><input type="text" id="tvs-pool"></div>
     </div>
+    <div class="form-row"><label>VM 을 만들 노드 <span class="en-hint">쉼표로 여러 개, 비우면 켜진 노드 모두 — 세트는 VM 마다 다른 노드에 나눠 만듦</span></label><input type="text" id="tvs-nodes" placeholder="비우면 모든 노드"></div>
     <div class="tvs-test"><label class="nt-chk"><input type="checkbox" id="tvs-enabled"> <b>사용</b></label><button class="btn btn-sm" onclick="tvsTest()">연결 시험</button><span id="tvs-test-out" class="tv-note"></span></div>
     <div class="tvs-h">네트워크 <span class="en-hint">IP 를 줄 때마다 ping·ARP 로 다시 확인해 응답하는 IP 는 건너뜀</span></div>
     <div class="tvs-net">
@@ -2146,32 +2148,32 @@
 <div class="toast" id="toast"></div>
 
 <!-- 화면 스크립트: static/js/app/ 를 번호 순서대로 (일반 script — 전역 함수 공유, 99-boot 가 마지막). 바꾸면 v 를 함께 올린다 -->
-<script src="/static/js/app/01-core.js?v=216"></script>
-<script src="/static/js/app/02-dashboard.js?v=216"></script>
-<script src="/static/js/app/03-checklist.js?v=216"></script>
-<script src="/static/js/app/04-sites.js?v=216"></script>
-<script src="/static/js/app/05-svc-common.js?v=216"></script>
-<script src="/static/js/app/06-entry.js?v=216"></script>
-<script src="/static/js/app/07-incidents.js?v=216"></script>
-<script src="/static/js/app/08-svc-history.js?v=216"></script>
-<script src="/static/js/app/09-weekly.js?v=216"></script>
-<script src="/static/js/app/10-schedules.js?v=216"></script>
-<script src="/static/js/app/11-projects.js?v=216"></script>
-<script src="/static/js/app/12-technotes.js?v=216"></script>
-<script src="/static/js/app/13-gcal.js?v=216"></script>
-<script src="/static/js/app/14-admin.js?v=216"></script>
-<script src="/static/js/app/15-lab.js?v=216"></script>
-<script src="/static/js/app/16-docs.js?v=216"></script>
-<script src="/static/js/app/17-eos.js?v=216"></script>
-<script src="/static/js/app/18-licenses.js?v=216"></script>
-<script src="/static/js/app/19-project-detail.js?v=216"></script>
-<script src="/static/js/app/20-san.js?v=216"></script>
-<script src="/static/js/app/21-team-report.js?v=216"></script>
-<script src="/static/js/app/22-racks.js?v=216"></script>
-<script src="/static/js/app/23-contracts.js?v=216"></script>
-<script src="/static/js/app/24-rack-print.js?v=216"></script>
-<script src="/static/js/app/25-vulns.js?v=216"></script>
-<script src="/static/js/app/26-testvm.js?v=216"></script>
-<script src="/static/js/app/99-boot.js?v=216"></script>
+<script src="/static/js/app/01-core.js?v=217"></script>
+<script src="/static/js/app/02-dashboard.js?v=217"></script>
+<script src="/static/js/app/03-checklist.js?v=217"></script>
+<script src="/static/js/app/04-sites.js?v=217"></script>
+<script src="/static/js/app/05-svc-common.js?v=217"></script>
+<script src="/static/js/app/06-entry.js?v=217"></script>
+<script src="/static/js/app/07-incidents.js?v=217"></script>
+<script src="/static/js/app/08-svc-history.js?v=217"></script>
+<script src="/static/js/app/09-weekly.js?v=217"></script>
+<script src="/static/js/app/10-schedules.js?v=217"></script>
+<script src="/static/js/app/11-projects.js?v=217"></script>
+<script src="/static/js/app/12-technotes.js?v=217"></script>
+<script src="/static/js/app/13-gcal.js?v=217"></script>
+<script src="/static/js/app/14-admin.js?v=217"></script>
+<script src="/static/js/app/15-lab.js?v=217"></script>
+<script src="/static/js/app/16-docs.js?v=217"></script>
+<script src="/static/js/app/17-eos.js?v=217"></script>
+<script src="/static/js/app/18-licenses.js?v=217"></script>
+<script src="/static/js/app/19-project-detail.js?v=217"></script>
+<script src="/static/js/app/20-san.js?v=217"></script>
+<script src="/static/js/app/21-team-report.js?v=217"></script>
+<script src="/static/js/app/22-racks.js?v=217"></script>
+<script src="/static/js/app/23-contracts.js?v=217"></script>
+<script src="/static/js/app/24-rack-print.js?v=217"></script>
+<script src="/static/js/app/25-vulns.js?v=217"></script>
+<script src="/static/js/app/26-testvm.js?v=217"></script>
+<script src="/static/js/app/99-boot.js?v=217"></script>
 </body>
 </html>
