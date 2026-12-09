@@ -1846,3 +1846,7 @@ th.act-h.r{text-align:right}
 .sv-stat.sv-stat-m{min-width:0}
 .sv-stat-m .sv-site{width:auto}
 .sv-stat-m th.sv-year{width:120px}
+/* 아침 보안 권고 팝업 (25-vulns.js vulPopCheck) */
+.vp-note{font-size:13px;color:var(--slate-600);line-height:1.6;margin:0 0 12px}
+#vp-list .vul-site{font-size:12px;color:var(--slate-600);margin-top:2px}
+#vp-list .vul-site b{color:var(--slate-800);font-weight:600}

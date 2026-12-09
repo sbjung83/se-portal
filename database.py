@@ -519,6 +519,15 @@ class VulnCheck(Base):
     memo        = Column(Text, default="")
     checked_at  = Column(String, default="")         # "YYYY-MM-DD HH:MM:SS"
 
+class VulnIssue(Base):
+    """보안 권고 → 사이트 이슈 자동 등록 기록 (엔지니어·권고·사이트당 1줄). 이슈를 지워도 줄은 남아 다시 만들지 않는다."""
+    __tablename__ = "vuln_issues"
+    engineer_id = Column(String, primary_key=True)
+    advisory_id = Column(String, primary_key=True)
+    site_id     = Column(String, primary_key=True)
+    issue_id    = Column(String, default="")
+    created_at  = Column(String, default="")
+
 class VulnSource(Base):
     """보안 권고 출처별 마지막 가져오기 결과."""
     __tablename__ = "vuln_sources"

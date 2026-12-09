@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
 <title>SE Portal</title>
-<link rel="stylesheet" href="/static/css/style.css?v=133">
+<link rel="stylesheet" href="/static/css/style.css?v=134">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/9.1.2/marked.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/highlight.min.js"></script>
@@ -680,21 +680,26 @@
         </div>
 
         <div class="wr-box">
-          <div class="wr-box-head">클러스터 세트 <span class="wr-box-sub">VM 여러 대 + 공유 디스크 — 포털에서만 만듦 (슬랙에서는 목록·연장·삭제)</span></div>
+          <div class="wr-box-head">클러스터 세트 <span class="wr-box-sub">VM 여러 대 + 공유 디스크 — 슬랙·포털 모두</span></div>
           <ol class="tvh-steps">
-            <li class="p"><div class="tvh-sh"><span class="badge b-blue">포털에서</span><b>테스트 VM 탭 → [+ VM 만들기] → VM 수를 '2대/3대 클러스터 세트'로</b></div>
+            <li class="p"><div class="tvh-sh"><span class="badge b-purple">슬랙에서</span><span class="badge b-blue">포털에서</span><b>만들기 창에서 VM 수를 '2대/3대 클러스터 세트'로 + 공유 디스크</b></div>
               <ul class="tvh-sub">
                 <li>규칙: <span id="tvh-set">VM 2~3대</span> · Linux 만</li>
                 <li>이름 <code>pcs</code> → <code>t-pcs-1</code>, <code>t-pcs-2</code> … 로 만들어지고 IP 는 하나씩 자동</li>
                 <li><b>공유 디스크</b>는 세트의 모든 VM 에 같은 이름으로 붙습니다: <code>/dev/disk/by-id/scsi-SQEMU_QEMU_HARDDISK_shared1</code> …(데이터 디스크는 <code>…_data1</code>)</li>
+                <li>슬랙은 <code>/testvm</code> 창의 <b>VM 수</b>·<b>공유 디스크</b>(GB 쉼표, 예 <code>1,50</code>)·<b>클러스터 IP</b> 칸, 포털은 테스트 VM 탭 [+ VM 만들기]. 슬랙 DM 에는 세트 메시지 하나로 VM 별 진행이 나옵니다</li>
                 <li>'클러스터 IP 1개 더 잡아 두기'를 켜면 Pacemaker 가상 IP 로 쓸 IP 를 하나 더 받아 둡니다(VM 에는 설정하지 않음)</li>
               </ul>
               <div class="tvh-fork">
                 <div class="ok"><b>되는 시험</b>Pacemaker + SBD 펜싱, GFS2·OCFS2, LVM 공유(lvmlockd), Oracle ASM</div>
                 <div class="no"><b>안 되는 시험</b>fence_scsi, Windows 장애 조치 클러스터 — SCSI-3 예약(PR)이 필요한데 지원하지 않음</div>
               </div></li>
-            <li class="p"><div class="tvh-sh"><span class="badge b-blue">포털에서</span><b>연장·삭제는 세트 전체가 함께</b></div>
-              <p>세트의 아무 VM 에서 [연장]·삭제를 눌러도 세트 전체가 연장·삭제됩니다. 하나가 만들다 실패하면 세트 전체를 정리합니다.</p></li>
+            <li class="p"><div class="tvh-sh"><span class="badge b-purple">슬랙에서</span><span class="badge b-blue">포털에서</span><b>연장·삭제는 세트 전체가 함께</b></div>
+              <p>[연장]은 세트의 아무 VM 에서 눌러도 세트 전체가 연장됩니다. 삭제는 포털 1번 VM 줄·슬랙 세트 메시지의 [세트 삭제] 하나뿐이고, 누르면 다른 VM 을 먼저 지운 뒤 1번 VM 과 공유 디스크를 마지막에 지웁니다. 처음 만들 때 하나가 실패하면 세트 전체를 정리합니다.</p></li>
+            <li class="p"><div class="tvh-sh"><span class="badge b-purple">슬랙에서</span><span class="badge b-blue">포털에서</span><b>쓰던 세트에 VM 추가</b></div>
+              <p>2대로 시험하다 3대로 늘리려면 포털 1번 VM 줄의 [VM 추가], 슬랙은 세트 메시지의 [VM 추가] 또는 <code>/testvm add 세트이름</code>. 같은 OS·크기·기한으로 다음 번호 VM 을 만들고 <b>지금 쓰는 공유 디스크를 그대로</b> 붙입니다(데이터 유지). 새 VM 에서는 공유 디스크에 mkfs·pvcreate 를 하지 말고 클러스터에 넣은 뒤 마운트하세요 — GFS2 는 기존 노드에서 <code>gfs2_jadd -j 1 마운트경로</code> 로 저널을 하나 늘려야 세 번째 노드가 마운트합니다. 추가한 VM 이 실패하면 그 VM 만 정리합니다.</p></li>
+            <li class="p"><div class="tvh-sh"><span class="badge b-purple">슬랙에서</span><span class="badge b-blue">포털에서</span><b>쓰던 세트에 공유 디스크 추가·삭제</b></div>
+              <p>포털은 1번 VM 줄 OS·크기 칸의 [공유 디스크], 슬랙은 세트 메시지의 [공유 디스크 추가] 또는 <code>/testvm disk 세트이름 GB</code>. VM 을 끄지 않고 켜진 채로 모든 VM 에 같은 디스크가 붙고, 다음 번호 이름(<code>…_shared2</code> …)으로 보입니다. 기존 디스크·데이터는 그대로입니다. <b>삭제</b>는 같은 창(포털)이나 <code>/testvm diskrm 세트이름 shared2</code>(슬랙) — 경고를 확인하면 모든 VM 에서 떼고 디스크를 지웁니다(데이터 복구 불가, 먼저 VM 안에서 마운트 해제·클러스터 자원에서 빼기). 남은 디스크 이름은 그대로, 마지막 하나는 지울 수 없습니다(세트 삭제).</p></li>
           </ol>
         </div>
 
@@ -703,7 +708,10 @@
           <table class="wr-tbl tvh-tbl"><thead><tr><th>하고 싶은 일</th><th><span class="badge b-purple">슬랙에서</span></th><th><span class="badge b-blue">포털에서</span> (테스트 VM 탭)</th></tr></thead><tbody>
             <tr><td>내 VM 보기</td><td><code>/testvm list</code></td><td>목록</td></tr>
             <tr><td>기한 늘리기</td><td>메시지의 [연장] 또는 <code>/testvm extend 이름</code></td><td>그 줄의 [연장]</td></tr>
-            <tr><td>지우기</td><td>메시지의 [삭제] → 확인 창에서 [삭제], 또는 <code>/testvm delete 이름</code></td><td>그 줄의 휴지통 버튼</td></tr>
+            <tr><td>세트에 VM 추가</td><td>세트 메시지의 [VM 추가] 또는 <code>/testvm add 세트이름</code></td><td>1번 VM 줄의 [VM 추가]</td></tr>
+            <tr><td>세트에 공유 디스크 추가</td><td>세트 메시지의 [공유 디스크 추가] 또는 <code>/testvm disk 세트이름 GB</code></td><td>1번 VM 줄의 [공유 디스크]</td></tr>
+            <tr><td>세트의 공유 디스크 삭제</td><td><code>/testvm diskrm 세트이름 shared2</code> → 경고 확인 후 [삭제]</td><td>1번 VM 줄의 [공유 디스크] → 그 디스크 줄의 [삭제]</td></tr>
+            <tr><td>지우기</td><td>메시지의 [삭제] → 확인 창에서 [삭제], 또는 <code>/testvm delete 이름</code></td><td>그 줄의 휴지통 버튼 (세트는 1번 VM 줄의 [세트 삭제])</td></tr>
             <tr><td>사용법 보기</td><td><code>/testvm help</code></td><td>이 '사용법' 탭</td></tr>
           </tbody></table>
           <div class="tvh-foot">지우면 VM 과 디스크가 모두 사라지고 되돌릴 수 없습니다. 필요한 파일은 먼저 옮겨 두세요.</div>
@@ -1870,6 +1878,14 @@
     <div class="form-actions"><button class="btn" onclick="closeModal('modal-vuln')">취소</button><button class="btn btn-primary" onclick="saveVuln()">저장</button></div>
   </div>
 </div>
+<div class="overlay" id="modal-vuln-pop">
+  <div class="modal" style="width:min(900px,95vw)">
+    <div class="modal-head"><div class="modal-title" id="vp-title">확인할 보안 권고</div><button class="btn btn-sm" onclick="closeModal('modal-vuln-pop')">✕</button></div>
+    <div class="vp-note">내 장비에 해당하는 최근 30일 보안 권고 중 아직 확인하지 않은 것입니다. 줄을 눌러 <b>확인 상태</b>(해당 없음 · 조치 필요 · 조치 완료)를 정하면 목록에서 빠지고, 남은 것이 있으면 내일 아침 9시에 다시 알려 드립니다. 해당 사이트의 <b>사이트 이슈</b>에도 자동으로 등록되어 있습니다.</div>
+    <div id="vp-list"></div>
+    <div class="form-actions"><button class="btn" onclick="closeModal('modal-vuln-pop')">닫기</button><button class="btn btn-primary" onclick="vulPopGo()">보안 권고 화면으로</button></div>
+  </div>
+</div>
 <div class="overlay" id="modal-lic-diff">
   <div class="modal" style="width:min(860px,94vw)">
     <div class="modal-head"><div class="modal-title" id="ld-title">바뀐 부분</div><button class="btn btn-sm" onclick="closeModal('modal-lic-diff')">✕</button></div>
@@ -1952,6 +1968,30 @@
     <div class="form-actions">
       <button class="btn" onclick="closeModal('modal-tv-add')">취소</button>
       <button class="btn btn-primary" id="tv-add-save" onclick="saveTvAdd()">만들기</button>
+    </div>
+  </div>
+</div>
+
+<!-- 테스트 VM: 쓰던 세트의 공유 디스크 추가·삭제 -->
+<div class="overlay" id="modal-tv-disk">
+  <div class="modal" style="width:min(560px,94vw)">
+    <div class="modal-head"><div class="modal-title" id="tvd-title">공유 디스크</div><button class="btn btn-sm" onclick="closeModal('modal-tv-disk')">✕</button></div>
+    <div class="form-row"><label>지금 공유 디스크</label>
+      <table class="wr-tbl doc-tbl inc-parts tv-disks">
+        <colgroup><col style="width:90px"><col style="width:80px"><col><col style="width:64px"></colgroup>
+        <thead><tr><th>이름</th><th>크기</th><th>VM 안에서 보이는 이름</th><th></th></tr></thead>
+        <tbody id="tvd-list"></tbody>
+      </table><div class="tv-sub" id="tvd-vms" style="margin-top:4px"></div></div>
+    <div class="grid2" id="tvd-add-row">
+      <div class="form-row"><label>추가할 크기 (GB) <span class="en-hint" id="tvd-hint"></span></label><input type="number" id="tvd-gb" min="1" step="1"></div>
+      <div class="form-row"><label>VM 안에서 보이는 이름</label><div id="tvd-name" class="mono" style="font-size:12px;padding-top:8px"></div></div>
+    </div>
+    <div class="cp-note" id="tvd-full" style="display:none;margin:0 0 8px"></div>
+    <div class="cp-note" style="margin:0 0 4px"><b>추가</b>: 1번 VM 이 새 디스크를 만들고 세트의 모든 VM 에 같은 디스크로 붙입니다(켜진 채로, 기존 디스크·데이터 그대로).<br>
+      <b>삭제</b>: 세트의 모든 VM 에서 떼고 디스크를 지웁니다 — <b>데이터는 되돌릴 수 없습니다.</b> 지우기 전에 VM 안에서 마운트를 풀고 클러스터 자원·VG 에서 빼 두세요. 남은 디스크의 이름(…_shared 번호)은 바뀌지 않습니다.</div>
+    <div class="form-actions">
+      <button class="btn" onclick="closeModal('modal-tv-disk')">닫기</button>
+      <button class="btn btn-primary" id="tvd-save" onclick="saveTvDisk()">추가</button>
     </div>
   </div>
 </div>
@@ -2106,32 +2146,32 @@
 <div class="toast" id="toast"></div>
 
 <!-- 화면 스크립트: static/js/app/ 를 번호 순서대로 (일반 script — 전역 함수 공유, 99-boot 가 마지막). 바꾸면 v 를 함께 올린다 -->
-<script src="/static/js/app/01-core.js?v=210"></script>
-<script src="/static/js/app/02-dashboard.js?v=210"></script>
-<script src="/static/js/app/03-checklist.js?v=210"></script>
-<script src="/static/js/app/04-sites.js?v=210"></script>
-<script src="/static/js/app/05-svc-common.js?v=210"></script>
-<script src="/static/js/app/06-entry.js?v=210"></script>
-<script src="/static/js/app/07-incidents.js?v=210"></script>
-<script src="/static/js/app/08-svc-history.js?v=210"></script>
-<script src="/static/js/app/09-weekly.js?v=210"></script>
-<script src="/static/js/app/10-schedules.js?v=210"></script>
-<script src="/static/js/app/11-projects.js?v=210"></script>
-<script src="/static/js/app/12-technotes.js?v=210"></script>
-<script src="/static/js/app/13-gcal.js?v=210"></script>
-<script src="/static/js/app/14-admin.js?v=210"></script>
-<script src="/static/js/app/15-lab.js?v=210"></script>
-<script src="/static/js/app/16-docs.js?v=210"></script>
-<script src="/static/js/app/17-eos.js?v=210"></script>
-<script src="/static/js/app/18-licenses.js?v=210"></script>
-<script src="/static/js/app/19-project-detail.js?v=210"></script>
-<script src="/static/js/app/20-san.js?v=210"></script>
-<script src="/static/js/app/21-team-report.js?v=210"></script>
-<script src="/static/js/app/22-racks.js?v=210"></script>
-<script src="/static/js/app/23-contracts.js?v=210"></script>
-<script src="/static/js/app/24-rack-print.js?v=210"></script>
-<script src="/static/js/app/25-vulns.js?v=210"></script>
-<script src="/static/js/app/26-testvm.js?v=210"></script>
-<script src="/static/js/app/99-boot.js?v=210"></script>
+<script src="/static/js/app/01-core.js?v=216"></script>
+<script src="/static/js/app/02-dashboard.js?v=216"></script>
+<script src="/static/js/app/03-checklist.js?v=216"></script>
+<script src="/static/js/app/04-sites.js?v=216"></script>
+<script src="/static/js/app/05-svc-common.js?v=216"></script>
+<script src="/static/js/app/06-entry.js?v=216"></script>
+<script src="/static/js/app/07-incidents.js?v=216"></script>
+<script src="/static/js/app/08-svc-history.js?v=216"></script>
+<script src="/static/js/app/09-weekly.js?v=216"></script>
+<script src="/static/js/app/10-schedules.js?v=216"></script>
+<script src="/static/js/app/11-projects.js?v=216"></script>
+<script src="/static/js/app/12-technotes.js?v=216"></script>
+<script src="/static/js/app/13-gcal.js?v=216"></script>
+<script src="/static/js/app/14-admin.js?v=216"></script>
+<script src="/static/js/app/15-lab.js?v=216"></script>
+<script src="/static/js/app/16-docs.js?v=216"></script>
+<script src="/static/js/app/17-eos.js?v=216"></script>
+<script src="/static/js/app/18-licenses.js?v=216"></script>
+<script src="/static/js/app/19-project-detail.js?v=216"></script>
+<script src="/static/js/app/20-san.js?v=216"></script>
+<script src="/static/js/app/21-team-report.js?v=216"></script>
+<script src="/static/js/app/22-racks.js?v=216"></script>
+<script src="/static/js/app/23-contracts.js?v=216"></script>
+<script src="/static/js/app/24-rack-print.js?v=216"></script>
+<script src="/static/js/app/25-vulns.js?v=216"></script>
+<script src="/static/js/app/26-testvm.js?v=216"></script>
+<script src="/static/js/app/99-boot.js?v=216"></script>
 </body>
 </html>

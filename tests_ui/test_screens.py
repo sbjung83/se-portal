@@ -265,6 +265,20 @@ def test_service_history_year_tab(page):
     _check(page, "서비스 지원 이력 연간 탭")
 
 
+def test_vuln_morning_popup(page):
+    """아침 보안 권고 팝업: 빈 DB 라 API 는 빈 목록 → 그림만 가짜 자료로 확인, 보안 권고 화면으로 이동."""
+    r = page.evaluate("async () => (await _apiSend('GET', `/api/engineers/${ENG_ID}/vulns/pending`)).items.length")
+    assert r == 0
+    page.evaluate("""() => { _vulPop = {items: [{id: 'vmware:X', source: 'vmware', ext_id: 'VMSA-X', title: '시험 권고', published: '2026-12-01',
+        severity: 'critical', exploited: true, sites: [{id: 's', name: '가나병원', devices: ['esx01', 'esx02']}]}]};
+        vulPopDraw(); openModal('modal-vuln-pop'); }""")
+    assert "확인할 보안 권고 1건" in page.inner_text("#vp-title") and "가나병원" in page.inner_text("#vp-list")
+    page.evaluate("() => vulPopGo()")
+    _settle(page)
+    assert page.locator("#page-vulns.active").count() == 1
+    _check(page, "아침 보안 권고 팝업")
+
+
 def test_testvm_tab_and_windows(page):
     """사내 테스트서버 > 테스트 VM 탭·만들기 창·관리자 설정 창 (Proxmox 연결 없이 빈 상태로)."""
     page.evaluate("p => _navTo(p)", "lab")
@@ -284,6 +298,12 @@ def test_testvm_tab_and_windows(page):
     _settle(page)
     assert page.is_visible("#modal-tv-settings") and page.input_value("#tvs-ip-from") == "10.10.10.70"
     page.evaluate("() => closeModal('modal-tv-settings')")
+    # 쓰던 세트에 공유 디스크 추가 창 (화면에만 넣은 가짜 세트 VM)
+    page.evaluate("""() => { _tvData.vms.push({id: 'fake1', name: 't-pcs-1', group_id: 'g', group_name: 't-pcs', group_idx: 1,
+        status: '사용 중', engineer_id: ENG_ID, shared_disks: [10]}); openTvDisk('fake1'); }""")
+    _settle(page)
+    assert page.is_visible("#modal-tv-disk") and "shared2" in page.inner_text("#tvd-name")
+    page.evaluate("() => { closeModal('modal-tv-disk'); _tvData.vms.pop(); }")
     page.evaluate("() => labTab('help')")
     _settle(page)
     assert page.is_visible("#lab-pane-help") and not page.is_visible("#lab-pane-vms")

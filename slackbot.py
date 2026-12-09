@@ -3,13 +3,16 @@
 포털이 슬랙으로 '나가는' 웹소켓 연결만 쓴다(들어오는 포트·공개 주소 필요 없음, 요청 서명 검증도 연결 자체가 대신함).
 규칙은 모두 routers/testvm.py 의 request_vm·extend_vm·delete_vm 을 그대로 부른다 — 슬랙은 입구가 하나 더 생긴 것뿐.
 
-  /testvm                 → 만들기 창(OS·크기·이름·메모)
-  /testvm list            → 내 VM 목록 + [연장][삭제] 버튼 (나에게만 보임)
+  /testvm                 → 만들기 창(OS·크기·이름·VM 수·디스크·공유 디스크·메모) — VM 수 2~3 = 클러스터 세트(request_set)
+  /testvm list            → 내 VM 목록 + [연장][VM 추가][삭제] 버튼 (나에게만 보임, 세트는 한 덩어리)
   /testvm extend 이름      → 연장
+  /testvm add 세트이름      → 쓰던 세트에 VM 한 대 더(add_to_set — 공유 디스크·데이터 그대로)
+  /testvm disk 세트이름 GB  → 쓰던 세트에 공유 디스크 하나 더(add_shared_disk — 켜진 채로, 세트 메시지 버튼은 크기 창)
+  /testvm diskrm 세트이름 shared2 → 경고 + [삭제](확인 창) → remove_shared_disk (모든 VM 에서 떼고 지움, 데이터 영구 삭제)
   /testvm delete 이름      → [삭제] 확인 버튼
   /testvm help
 
-슬랙에서 만든 VM 은 요청자 DM 에 진행 메시지 하나를 올리고(test_vms.slack_channel·slack_ts), 상태가 바뀔 때마다
+슬랙에서 만든 VM 은 요청자 DM 에 진행 메시지 하나를 올리고(세트는 1번 VM 에 세트 메시지 하나 — set_text, 나중에 더한 VM 은 자기 메시지)(test_vms.slack_channel·slack_ts), 상태가 바뀔 때마다
 같은 메시지를 고친다(sync — app.py _testvm_loop 가 tick 다음에 부름). 비밀번호는 슬랙에 쓰지 않는다(포털 '비밀번호 보기').
 슬랙 사용자 ↔ 포털 계정: users.slack_id, 없으면 슬랙 프로필 이메일 = 포털 이메일(승인된 계정)로 자동 연결.
 
@@ -37,8 +40,11 @@ HELP = ("*테스트 VM 봇*\n"
         "• `/testvm` — 새 VM 만들기 (OS·크기·디스크·이름 고르는 창)\n"
         "• `/testvm list` — 내 VM 목록 · 연장 · 삭제\n"
         "• `/testvm extend 이름` — 기한 연장\n"
+        "• `/testvm add 세트이름` — 쓰던 클러스터 세트에 VM 한 대 더 (공유 디스크·데이터 그대로)\n"
+        "• `/testvm disk 세트이름 GB` — 쓰던 세트에 공유 디스크 하나 더 (VM 을 끄지 않고 모두에 붙임)\n"
+        "• `/testvm diskrm 세트이름 shared2` — 세트의 공유 디스크 삭제 (경고 확인 후, 데이터 복구 불가)\n"
         "• `/testvm delete 이름` — 삭제 (확인 버튼)\n"
-        "클러스터 세트(VM 2~3대 + 공유 디스크)는 포털에서 만들고, 슬랙에서는 목록·연장·삭제만 됩니다 (세트는 함께 연장·삭제).\n"
+        "클러스터 세트: 만들기 창에서 *VM 수* 2·3대 + *공유 디스크* (Linux 만). 세트는 함께 연장·삭제됩니다.\n"
         "비밀번호는 슬랙에 보내지 않습니다 — 포털 '사내 테스트서버 → 테스트 VM' 에서 보기·접속하세요.")
 
 
@@ -115,6 +121,151 @@ def vm_text(tv: TestVM, cfg: dict) -> str:
     return f"{head}\n삭제했습니다{' (' + tv.deleted_at[:16] + ')' if tv.deleted_at else ''}"
 
 
+def is_set_head(tv: TestVM) -> bool:
+    """세트 메시지로 보여 줄 VM — 세트의 1번(나중에 더한 VM 은 자기 메시지)."""
+    return bool(tv.group_id) and tv.group_idx == 1
+
+
+def _group(db, head: TestVM) -> list:
+    rows = testvm.members(db, head)
+    live = [m for m in rows if m.status != "삭제됨"]
+    return live or rows
+
+
+def _set_state(rows: list) -> str:
+    """세트 전체 상태 하나 (처음 만든 VM 기준 — 나중에 더한 VM 은 자기 메시지로 알림)."""
+    st = {m.status for m in rows if not testvm._added_later(None, m)} or {m.status for m in rows}
+    for s in ("만드는 중", "삭제 중", "실패", "사용 중"):
+        if s in st:
+            return s
+    return "삭제됨"
+
+
+def set_text(db, head: TestVM, cfg: dict) -> str:
+    rows = _group(db, head)
+    st = _set_state(rows)
+    out = [f"{EMOJI.get(st, '•')} 클러스터 세트 *{head.group_name}* ({len([m for m in rows if m.status != '삭제됨']) or len(rows)}대) — "
+           f"{head.os_name} · {head.size} · {testvm.disk_text(head, cfg)}"]
+    for m in rows:
+        if m.status == "만드는 중":
+            info = f"만드는 중 · {testvm.STEP_NAMES.get(m.step or '', m.step or '')} · IP {m.ip}"
+        elif m.status == "사용 중":
+            info = f"`{m.ip}` · 계정 `{m.username}`"
+        elif m.status == "실패":
+            info = f"실패 — {(m.error or '')[:150]}"
+        else:
+            info = m.status
+        out.append(f"{EMOJI.get(m.status, '•')} {m.name} {info}")
+    if head.vip:
+        out.append(f"클러스터 IP `{head.vip}` (VM 에는 설정하지 않음)")
+    if st == "만드는 중":
+        out.append("한 대씩 켭니다 · 보통 세트 전체 2~4분")
+    elif st == "사용 중":
+        left = (date.fromisoformat(head.expires_at) - date.today()).days if head.expires_at else None
+        dd = "" if left is None else (" · 오늘 기한" if left == 0 else f" · D-{left}" if left > 0 else f" · 기한 {-left}일 지남")
+        out.append(f"공유 디스크는 VM 안 `/dev/disk/by-id/scsi-SQEMU_QEMU_HARDDISK_shared1` … · "
+                   f"기한 {_day(head.expires_at)}{dd} (연장 {head.extend_count or 0}/{cfg['extend_max']}) · 비밀번호는 포털에서")
+    elif st == "실패":
+        out.append("세트를 만들지 못해 만든 VM 을 모두 정리했습니다. 다시 만들어 보세요")
+    elif st == "삭제됨":
+        out.append("세트를 모두 삭제했습니다 (공유 디스크 포함)")
+    return "\n".join(out)
+
+
+def set_buttons(db, head: TestVM, cfg: dict) -> list:
+    rows = _group(db, head)
+    st, out, url = _set_state(rows), [], _portal(cfg)
+    if url and st in ("사용 중", "만드는 중"):
+        out.append({"type": "button", "text": {"type": "plain_text", "text": "포털에서 접속·비밀번호"}, "url": url + "/#lab"})
+    if st == "사용 중" and all(m.status == "사용 중" for m in rows):
+        if (head.extend_count or 0) < cfg["extend_max"]:
+            out.append({"type": "button", "action_id": "tv_extend", "value": head.id,
+                        "text": {"type": "plain_text", "text": f"{cfg['extend_days']}일 연장"}})
+        if len(rows) < int(cfg["disks"]["set_max"]):
+            out.append(_add_button(head, rows))
+        sh = [g for g in testvm.gb_list(head.shared_disks) if g]
+        if len(sh) < int(cfg["disks"]["shared_max_count"]) and sum(sh) < int(cfg["disks"]["shared_total_gb"]):
+            out.append({"type": "button", "action_id": "tv_disk", "value": head.id,
+                        "text": {"type": "plain_text", "text": "공유 디스크 추가"}})
+    if st in ("사용 중", "실패") and not any(m.status == "만드는 중" for m in rows):
+        out.append(_delete_button(head))
+    return out
+
+
+def _add_button(head: TestVM, rows: list) -> dict:
+    nxt = f"{head.group_name}-{max(m.group_idx or 0 for m in rows) + 1}"
+    return {"type": "button", "action_id": "tv_add", "value": head.id, "text": {"type": "plain_text", "text": "VM 추가"},
+            "confirm": {"title": {"type": "plain_text", "text": "세트에 VM 추가"},
+                        "text": {"type": "mrkdwn", "text":
+                                 f"세트 *{head.group_name}* 에 *{nxt}* 를 추가할까요?\n"
+                                 "• OS·크기·데이터 디스크·기한은 세트와 같게\n"
+                                 "• 공유 디스크는 지금 쓰는 것을 그대로 붙임 — 데이터 그대로\n"
+                                 "• 새 VM 에서 공유 디스크에 mkfs·pvcreate 금지, 클러스터에 넣은 뒤 마운트 (GFS2 는 기존 노드에서 `gfs2_jadd`)\n"
+                                 "• 새 VM 이 실패하면 그 VM 만 정리"},
+                        "confirm": {"type": "plain_text", "text": "추가"}, "deny": {"type": "plain_text", "text": "취소"}}}
+
+
+def disk_view(head: TestVM, cfg: dict) -> dict:
+    d, sh = cfg["disks"], testvm.gb_list(head.shared_disks)
+    top = min(int(d["shared_max_gb"]), int(d["shared_total_gb"]) - sum(sh))   # 0 = 지운 디스크라 합계에 안 들어감
+    now = " · ".join(f"shared{i} {g}GB" for i, g in enumerate(sh, 1) if g)
+    return {"type": "modal", "callback_id": "testvm_disk", "private_metadata": head.id,
+            "title": {"type": "plain_text", "text": "공유 디스크 추가"},
+            "submit": {"type": "plain_text", "text": "추가"}, "close": {"type": "plain_text", "text": "취소"},
+            "blocks": [
+                {"type": "section", "text": {"type": "mrkdwn", "text": f"세트 *{head.group_name}* · 지금 {now}"}},
+                {"type": "input", "block_id": "gb", "label": {"type": "plain_text", "text": "크기 (GB)"},
+                 "hint": {"type": "plain_text", "text": f"1~{top}GB · VM 안 이름 /dev/disk/by-id/scsi-SQEMU_QEMU_HARDDISK_shared{len(sh) + 1}"},
+                 "element": {"type": "number_input", "action_id": "v", "is_decimal_allowed": False, "min_value": "1", "max_value": str(max(1, top))}},
+                {"type": "context", "elements": [{"type": "mrkdwn", "text":
+                    "VM 을 끄지 않고 세트의 모든 VM 에 같은 디스크로 붙입니다. 기존 디스크·데이터는 그대로, 떼어 내기는 없음(세트 삭제 때 함께 지워짐)."}]},
+            ]}
+
+
+def diskrm_blocks(head: TestVM, no: int, gb: int, names: list) -> list:
+    warn = (f"⚠️ *공유 디스크 shared{no} ({gb}GB) 삭제* — 세트 *{head.group_name}*\n"
+            f"• {', '.join(names)} 모두에서 떼고 디스크를 지웁니다\n"
+            "• *데이터는 영구 삭제되며 되돌릴 수 없습니다*\n"
+            "• VM 안에서 아직 쓰고 있으면(마운트·클러스터 자원·LVM VG·SBD 장치) 서비스·클러스터가 깨질 수 있습니다 — 먼저 풀어 두세요\n"
+            "• 남은 공유 디스크의 이름(…_shared 번호)은 바뀌지 않습니다")
+    btn = {"type": "button", "action_id": "tv_diskrm", "value": f"{head.id}|{no}", "style": "danger",
+           "text": {"type": "plain_text", "text": f"shared{no} 삭제"},
+           "confirm": {"title": {"type": "plain_text", "text": "공유 디스크 삭제"},
+                       "text": {"type": "mrkdwn", "text": f"정말 *shared{no} ({gb}GB)* 를 지울까요? 데이터는 되돌릴 수 없습니다."},
+                       "confirm": {"type": "plain_text", "text": "삭제"}, "deny": {"type": "plain_text", "text": "취소"}}}
+    return [{"type": "section", "text": {"type": "mrkdwn", "text": warn}}, {"type": "actions", "elements": [btn]}]
+
+
+def disk_add(db, web, u, tv: TestVM, gb) -> str:
+    """공유 디스크 추가 (명령·창 공통) → 결과 글."""
+    try:
+        r = testvm.add_shared_disk(db, tv, gb, "슬랙")
+    except HTTPException as e:
+        return f"공유 디스크를 추가하지 못했습니다: {e.detail}"
+    return f"💽 세트 {tv.group_name} — {r['serial']} ({r['gb']}GB) 를 {', '.join(r['vms'])} 에 붙였습니다 (켜진 채로)"
+
+
+def msg_text(db, tv: TestVM, cfg: dict) -> str:
+    return set_text(db, tv, cfg) if is_set_head(tv) else vm_text(tv, cfg)
+
+
+def msg_blocks(db, tv: TestVM, cfg: dict) -> list:
+    if not is_set_head(tv):
+        return vm_blocks(tv, cfg)
+    b = [{"type": "section", "text": {"type": "mrkdwn", "text": set_text(db, tv, cfg)}}]
+    btn = set_buttons(db, tv, cfg)
+    if btn:
+        b.append({"type": "actions", "block_id": f"set-{tv.id}", "elements": btn})
+    return b
+
+
+def msg_key(db, tv: TestVM) -> str:
+    if not is_set_head(tv):
+        return state_key(tv)
+    rows = _group(db, tv)
+    return _set_state(rows) + "#" + "#".join(f"{m.name}:{state_key(m)}" for m in rows) + "#disk:" + (tv.shared_disks or "")
+
+
 def vm_buttons(tv: TestVM, cfg: dict) -> list:
     out = []
     url = _portal(cfg)
@@ -170,15 +321,28 @@ def create_view(cfg: dict, quota: str) -> dict:
              "hint": {"type": "plain_text", "text": "영문 소문자·숫자·하이픈 20자 — 호스트 이름이 됩니다"},
              "element": {"type": "plain_text_input", "action_id": "v", "max_length": 22,
                          "placeholder": {"type": "plain_text", "text": "예: db-test"}}},
+            {"type": "input", "block_id": "count", "label": {"type": "plain_text", "text": "VM 수"},
+             "hint": {"type": "plain_text", "text": "2·3대 = 클러스터 세트 (Linux 만, 이름 18자) — t-이름-1, t-이름-2 … 와 모두에 붙는 공유 디스크"},
+             "element": {"type": "static_select", "action_id": "v", "initial_option": opt("1대 (단독 VM)", "1"),
+                         "options": [opt("1대 (단독 VM)", "1")] + [opt(f"{n}대 클러스터 세트", str(n)) for n in
+                                     range(int(cfg["disks"]["set_min"]), int(cfg["disks"]["set_max"]) + 1)]}},
             {"type": "input", "block_id": "osdisk", "optional": True, "label": {"type": "plain_text", "text": "OS 디스크 (GB)"},
              "hint": {"type": "plain_text", "text": f"비우면 크기의 기본값 · 최대 {cfg['disks']['os_max_gb']}GB (Windows 는 60GB 이상)"},
              "element": {"type": "number_input", "action_id": "v", "is_decimal_allowed": False,
                          "min_value": "10", "max_value": str(cfg["disks"]["os_max_gb"])}},
             {"type": "input", "block_id": "data", "optional": True, "label": {"type": "plain_text", "text": "데이터 디스크 (GB, 쉼표로 여러 개)"},
              "hint": {"type": "plain_text", "text": f"예: 50,100 · {cfg['disks']['data_max_count']}개까지, 하나에 {cfg['disks']['data_max_gb']}GB, "
-                                                    f"합계 {cfg['disks']['data_total_gb']}GB · 클러스터 세트(공유 디스크)는 포털에서"},
+                                                    f"합계 {cfg['disks']['data_total_gb']}GB · 세트는 VM 마다 따로"},
              "element": {"type": "plain_text_input", "action_id": "v", "max_length": 40,
                          "placeholder": {"type": "plain_text", "text": "비우면 없음"}}},
+            {"type": "input", "block_id": "shared", "optional": True, "label": {"type": "plain_text", "text": "공유 디스크 (GB, 쉼표로 여러 개) — 세트만"},
+             "hint": {"type": "plain_text", "text": f"예: 1,50 · {cfg['disks']['shared_max_count']}개까지, 하나에 {cfg['disks']['shared_max_gb']}GB, "
+                                                    f"합계 {cfg['disks']['shared_total_gb']}GB · 세트의 모든 VM 에 같은 디스크로 붙음"},
+             "element": {"type": "plain_text_input", "action_id": "v", "max_length": 40,
+                         "placeholder": {"type": "plain_text", "text": "VM 수 2대 이상일 때 1개 이상"}}},
+            {"type": "input", "block_id": "vip", "optional": True, "label": {"type": "plain_text", "text": "클러스터 IP"},
+             "element": {"type": "checkboxes", "action_id": "v", "options": [
+                 {"text": {"type": "plain_text", "text": "가상 IP 1개 더 잡아 두기 (세트만, VM 에는 설정 안 함)"}, "value": "1"}]}},
             {"type": "input", "block_id": "memo", "optional": True, "label": {"type": "plain_text", "text": "메모"},
              "element": {"type": "plain_text_input", "action_id": "v", "max_length": 300}},
             {"type": "context", "elements": [{"type": "mrkdwn", "text":
@@ -203,7 +367,9 @@ def list_blocks(db, eng_id: str, cfg: dict) -> list:
         return [head, {"type": "section", "text": {"type": "mrkdwn", "text": "만든 VM 이 없습니다. `/testvm` 으로 만드세요."}}]
     out = [head]
     for tv in rows:
-        out += [{"type": "divider"}] + vm_blocks(tv, cfg)
+        if tv.group_id and not is_set_head(tv):
+            continue                             # 세트는 1번 VM 자리에 한 덩어리로
+        out += [{"type": "divider"}] + msg_blocks(db, tv, cfg)
     return out[:50]
 
 
@@ -212,6 +378,17 @@ def _find(db, eng_id: str, name: str):
     name = name if name.startswith("t-") else "t-" + name
     return (db.query(TestVM).filter(TestVM.engineer_id == eng_id, TestVM.name == name, TestVM.status != "삭제됨")
             .order_by(TestVM.created_at.desc()).first())
+
+
+def _find_set(db, eng_id: str, name: str):
+    """세트 이름(t-ha-test) 또는 세트 VM 이름(t-ha-test-2) → 그 세트의 1번 VM."""
+    name = (name or "").strip().lower()
+    name = name if name.startswith("t-") else "t-" + name
+    q = db.query(TestVM).filter(TestVM.engineer_id == eng_id, TestVM.status != "삭제됨", TestVM.group_id != "", TestVM.group_id.isnot(None))
+    tv = q.filter((TestVM.group_name == name) | (TestVM.name == name)).order_by(TestVM.created_at.desc()).first()
+    if not tv:
+        return None
+    return next((m for m in testvm.members(db, tv) if m.group_idx == 1), tv)
 
 
 def _eph(text: str, blocks=None) -> dict:
@@ -242,6 +419,34 @@ def handle_command(db, web, p: dict):
         return None
     if cmd in ("list", "ls", "목록"):
         return _eph("내 테스트 VM", list_blocks(db, u.engineer_id, cfg))
+    if cmd in ("add", "추가"):
+        if not arg:
+            return _eph("세트 이름을 같이 쓰세요 — 예: `/testvm add ha-test`")
+        tv = _find_set(db, u.engineer_id, arg)
+        if not tv:
+            return _eph(f"`{arg}` 이라는 내 클러스터 세트가 없습니다 — `/testvm list`")
+        return _eph(add_vm(db, web, u, tv))
+    if cmd in ("disk", "디스크"):
+        gb = words[2] if len(words) > 2 else ""
+        if not arg or not gb.upper().rstrip("GB").isdigit():
+            return _eph("세트 이름과 크기(GB)를 같이 쓰세요 — 예: `/testvm disk ha-test 50`")
+        tv = _find_set(db, u.engineer_id, arg)
+        if not tv:
+            return _eph(f"`{arg}` 이라는 내 클러스터 세트가 없습니다 — `/testvm list`")
+        return _eph(disk_add(db, web, u, tv, int(gb.upper().rstrip("GB"))))
+    if cmd in ("diskrm", "디스크삭제"):
+        what = (words[2] if len(words) > 2 else "").lower().replace("shared", "")
+        if not arg or not what.isdigit():
+            return _eph("세트 이름과 지울 공유 디스크를 같이 쓰세요 — 예: `/testvm diskrm ha-test shared2`")
+        head = _find_set(db, u.engineer_id, arg)
+        if not head:
+            return _eph(f"`{arg}` 이라는 내 클러스터 세트가 없습니다 — `/testvm list`")
+        sh, no = testvm.gb_list(head.shared_disks), int(what)
+        if not 1 <= no <= len(sh) or not sh[no - 1]:
+            have = ", ".join(f"shared{i}" for i, g in enumerate(sh, 1) if g)
+            return _eph(f"세트 {head.group_name} 에 shared{no} 가 없습니다 (지금: {have})")
+        names = [m.name for m in testvm.members(db, head) if m.status != "삭제됨"]
+        return _eph(f"shared{no} 삭제 확인", diskrm_blocks(head, no, sh[no - 1], names))
     if cmd in ("extend", "연장", "delete", "rm", "삭제"):
         if not arg:
             return _eph(f"VM 이름을 같이 쓰세요 — 예: `/testvm {cmd} db-test`")
@@ -263,36 +468,101 @@ def _vals(view: dict) -> dict:
     out = {}
     for bid, acts in ((view.get("state") or {}).get("values") or {}).items():
         v = acts.get("v") or {}
-        out[bid] = (v.get("selected_option") or {}).get("value") if "selected_option" in v else (v.get("value") or "")
+        if "selected_options" in v:              # 체크박스
+            out[bid] = [o.get("value") for o in v.get("selected_options") or []]
+        else:
+            out[bid] = (v.get("selected_option") or {}).get("value") if "selected_option" in v else (v.get("value") or "")
     return out
 
 
-ERR_BLOCK = (("OS 디스크", "osdisk"), ("데이터 디스크", "data"), ("이름", "name"), ("크기", "size"), ("이상만", "size"), ("OS", "os"))
+ERR_BLOCK = (("Linux 만", "count"), ("OS 디스크", "osdisk"), ("데이터 디스크", "data"), ("공유 디스크", "shared"), ("이름", "name"), ("크기", "size"),
+             ("이상만", "size"), ("세트", "count"), ("한 사람당", "count"), ("OS", "os"))
 
 
-def handle_submit(db, web, p: dict):
-    """만들기 창 제출 → None(창 닫힘) 또는 {"response_action": "errors", ...}."""
-    u = portal_user(db, web, (p.get("user") or {}).get("id", ""))
-    if not u:
-        return {"response_action": "errors", "errors": {"name": "포털 계정과 연결되지 않은 슬랙 사용자입니다 (/testvm help)"}}
-    v = _vals(p.get("view") or {})
-    data = [x for x in re.split(r"[\s,]+", (v.get("data") or "").upper().replace("GB", "").replace("G", "")) if x]
-    if any(not x.isdigit() for x in data):
-        return {"response_action": "errors", "errors": {"data": "GB 숫자를 쉼표로 이어 쓰세요 (예: 50,100)"}}
+def _gb_field(v: str):
+    """'50, 100GB' → [50, 100] / 숫자가 아니면 None."""
+    xs = [x for x in re.split(r"[\s,]+", (v or "").upper().replace("GB", "").replace("G", "")) if x]
+    return [int(x) for x in xs] if all(x.isdigit() for x in xs) else None
+
+
+def _post(db, web, u, tv: TestVM, cfg: dict):
+    """요청자 DM 에 진행 메시지 → 이 VM(세트면 1번)에 메시지 자리 저장."""
     try:
-        tv = testvm.request_vm(db, u.engineer_id, v.get("name", ""), v.get("os", ""), v.get("size", ""), v.get("memo", ""), "슬랙",
-                               int(v.get("osdisk") or 0), [int(x) for x in data])
-    except HTTPException as e:
-        blk = next((b for w, b in ERR_BLOCK if w in str(e.detail)), "name")
-        return {"response_action": "errors", "errors": {blk: str(e.detail)[:150]}}
-    cfg = testvm.load_settings(db)
-    try:
-        r = web.chat_postMessage(channel=u.slack_id, text=vm_text(tv, cfg), blocks=vm_blocks(tv, cfg))
-        tv.slack_channel, tv.slack_ts, tv.slack_state = r["channel"], r["ts"], state_key(tv)
+        r = web.chat_postMessage(channel=u.slack_id, text=msg_text(db, tv, cfg), blocks=msg_blocks(db, tv, cfg))
+        tv.slack_channel, tv.slack_ts, tv.slack_state = r["channel"], r["ts"], msg_key(db, tv)
         db.commit()
     except Exception as e:                      # noqa: BLE001 — 메시지가 실패해도 VM 은 만들어진다
         log.warning("진행 메시지 실패: %s", e)
+
+
+def handle_submit(db, web, p: dict):
+    """만들기 창 제출 → None(창 닫힘) 또는 {"response_action": "errors", ...}. 공유 디스크 창(testvm_disk)도 여기로."""
+    u = portal_user(db, web, (p.get("user") or {}).get("id", ""))
+    view = p.get("view") or {}
+    if view.get("callback_id") == "testvm_disk":
+        return _disk_submit(db, web, u, view)
+    if not u:
+        return {"response_action": "errors", "errors": {"name": "포털 계정과 연결되지 않은 슬랙 사용자입니다 (/testvm help)"}}
+    v = _vals(view)
+    data, shared = _gb_field(v.get("data")), _gb_field(v.get("shared"))
+    if data is None:
+        return {"response_action": "errors", "errors": {"data": "GB 숫자를 쉼표로 이어 쓰세요 (예: 50,100)"}}
+    if shared is None:
+        return {"response_action": "errors", "errors": {"shared": "GB 숫자를 쉼표로 이어 쓰세요 (예: 1,50)"}}
+    count = int(v.get("count") or 1)
+    vip = "1" in (v.get("vip") or [])
+    if count < 2 and (shared or vip):
+        return {"response_action": "errors", "errors": {"count": "공유 디스크·클러스터 IP 는 VM 수 2대 이상(클러스터 세트)일 때만 씁니다"}}
+    try:
+        if count >= 2:
+            tv = testvm.request_set(db, u.engineer_id, v.get("name", ""), v.get("os", ""), v.get("size", ""), count, shared,
+                                    int(v.get("osdisk") or 0), data, vip, v.get("memo", ""), "슬랙")[0]
+        else:
+            tv = testvm.request_vm(db, u.engineer_id, v.get("name", ""), v.get("os", ""), v.get("size", ""), v.get("memo", ""), "슬랙",
+                                   int(v.get("osdisk") or 0), data)
+    except HTTPException as e:
+        blk = next((b for w, b in ERR_BLOCK if w in str(e.detail)), "name")
+        return {"response_action": "errors", "errors": {blk: str(e.detail)[:150]}}
+    _post(db, web, u, tv, testvm.load_settings(db))
     return None
+
+
+def _disk_submit(db, web, u, view: dict):
+    if not u:
+        return {"response_action": "errors", "errors": {"gb": "포털 계정과 연결되지 않은 슬랙 사용자입니다"}}
+    tv = db.get(TestVM, view.get("private_metadata") or "")
+    if not tv or tv.engineer_id != u.engineer_id:
+        return {"response_action": "errors", "errors": {"gb": "내 세트가 아닙니다"}}
+    gb = _vals(view).get("gb") or ""
+    try:
+        r = testvm.add_shared_disk(db, tv, int(gb), "슬랙")
+    except (ValueError, TypeError):
+        return {"response_action": "errors", "errors": {"gb": "GB 숫자로 넣으세요"}}
+    except HTTPException as e:
+        if e.status_code == 400:                 # 규칙 오류 — 창에 그대로
+            return {"response_action": "errors", "errors": {"gb": str(e.detail)[:150]}}
+        msg = f"⚠️ 공유 디스크 추가 중 문제: {e.detail}"
+    else:
+        msg = f"💽 세트 {tv.group_name} — {r['serial']} ({r['gb']}GB) 를 {', '.join(r['vms'])} 에 붙였습니다 (켜진 채로)"
+    head = next((m for m in testvm.members(db, tv) if m.group_idx == 1), tv)
+    try:                                         # 결과는 세트 메시지 스레드(없으면 DM)
+        if head.slack_ts:
+            web.chat_postMessage(channel=head.slack_channel, thread_ts=head.slack_ts, text=msg)
+        else:
+            web.chat_postMessage(channel=u.slack_id, text=msg)
+    except Exception as e:                       # noqa: BLE001
+        log.warning("공유 디스크 결과 메시지 실패: %s", e)
+    return None
+
+
+def add_vm(db, web, u, tv: TestVM) -> str:
+    """세트에 VM 추가 (명령·버튼 공통) → 결과 글. 새 VM 은 자기 진행 메시지를 받는다."""
+    try:
+        new = testvm.add_to_set(db, tv, via="슬랙")
+    except HTTPException as e:
+        return f"추가하지 못했습니다: {e.detail}"
+    _post(db, web, u, new, testvm.load_settings(db))
+    return f"➕ 세트 {new.group_name} 에 {new.name} (IP {new.ip}) 를 만드는 중입니다 — 공유 디스크는 지금 것을 그대로 붙입니다"
 
 
 def handle_action(db, web, p: dict):
@@ -302,7 +572,20 @@ def handle_action(db, web, p: dict):
         return NOT_LINKED
     out = []
     for a in p.get("actions") or []:
-        tv = db.get(TestVM, a.get("value") or "")
+        val = a.get("value") or ""
+        if a.get("action_id") == "tv_diskrm":
+            vid, _, no = val.partition("|")
+            tv = db.get(TestVM, vid)
+            if not tv or tv.engineer_id != u.engineer_id:
+                out.append("내 VM 이 아닙니다")
+                continue
+            try:
+                r = testvm.remove_shared_disk(db, tv, no, "슬랙")
+                out.append(f"🗑️ 세트 {tv.group_name} — {r['serial']} ({r['gb']}GB) 를 {', '.join(r['vms'])} 에서 떼고 지웠습니다")
+            except HTTPException as e:
+                out.append(f"공유 디스크를 지우지 못했습니다: {e.detail}")
+            continue
+        tv = db.get(TestVM, val)
         if not tv or tv.engineer_id != u.engineer_id:
             out.append("내 VM 이 아닙니다")
             continue
@@ -310,6 +593,13 @@ def handle_action(db, web, p: dict):
             if a.get("action_id") == "tv_extend":
                 testvm.extend_vm(db, tv)
                 out.append(f"✅ {tv.group_name + ' 세트' if tv.group_id else tv.name} — {_day(tv.expires_at)} 까지 연장했습니다")
+            elif a.get("action_id") == "tv_disk":
+                head = next((m for m in testvm.members(db, tv) if m.group_idx == 1), tv)
+                web.views_open(trigger_id=p.get("trigger_id"), view=disk_view(head, testvm.load_settings(db)))
+                continue
+            elif a.get("action_id") == "tv_add":
+                out.append(add_vm(db, web, u, tv))
+                continue
             elif a.get("action_id") == "tv_delete":
                 testvm.delete_vm(db, tv, "슬랙")
                 out.append(f"🗑️ {tv.group_name + ' 세트 전체' if tv.group_id else tv.name} — 지우는 중입니다")
@@ -328,19 +618,27 @@ def sync(db, web) -> int:
     cfg = testvm.load_settings(db)
     n = 0
     for tv in db.query(TestVM).filter(TestVM.slack_ts != "", TestVM.slack_ts.isnot(None)).all():
-        k = state_key(tv)
+        k = msg_key(db, tv)
         if k == (tv.slack_state or ""):
             continue
+        head = is_set_head(tv)
+        now = k.split("#")[0].split("|")[0]
+        was = (tv.slack_state or "").split("#")[0].split("|")[0]
         try:
-            web.chat_update(channel=tv.slack_channel, ts=tv.slack_ts, text=vm_text(tv, cfg), blocks=vm_blocks(tv, cfg))
-            if tv.status in ("사용 중", "실패") and (tv.slack_state or "").split("|")[0] == "만드는 중":
+            web.chat_update(channel=tv.slack_channel, ts=tv.slack_ts, text=msg_text(db, tv, cfg), blocks=msg_blocks(db, tv, cfg))
+            if now in ("사용 중", "실패") and was == "만드는 중":
                 # 다 됐을 때는 새 글로도 알려 핸드폰 알림이 뜨게(메시지 고치기는 알림이 안 옴)
-                web.chat_postMessage(channel=tv.slack_channel, thread_ts=tv.slack_ts, reply_broadcast=False,
-                                     text=f"{EMOJI[tv.status]} {tv.name} {'준비 완료 · IP ' + tv.ip if tv.status == '사용 중' else '만들기 실패'}")
+                if head:
+                    rows = _group(db, tv)
+                    txt = (f"✅ 세트 {tv.group_name} 준비 완료 · " + ", ".join(f"{m.name} {m.ip}" for m in rows if m.status == "사용 중")
+                           if now == "사용 중" else f"❌ 세트 {tv.group_name} 만들기 실패")
+                else:
+                    txt = f"{EMOJI[tv.status]} {tv.name} {'준비 완료 · IP ' + tv.ip if tv.status == '사용 중' else '만들기 실패'}"
+                web.chat_postMessage(channel=tv.slack_channel, thread_ts=tv.slack_ts, reply_broadcast=False, text=txt)
         except Exception as e:                  # noqa: BLE001
             log.warning("진행 메시지 고치기 실패 %s: %s", tv.name, e)
         tv.slack_state = k
-        if tv.status == "삭제됨":
+        if now == "삭제됨":
             tv.slack_ts = ""                     # 끝 — 더 고치지 않음
         n += 1
     db.commit()

@@ -103,6 +103,10 @@ class Proxmox:
     def config(self, node: str, vmid: int) -> dict:
         return self._call("GET", f"/nodes/{node}/qemu/{vmid}/config") or {}
 
+    def pending(self, node: str, vmid: int) -> list:
+        """적용 대기 중인 설정(핫플러그가 안 돼 재시작해야 적용되는 것)."""
+        return [p for p in (self._call("GET", f"/nodes/{node}/qemu/{vmid}/pending") or []) if "pending" in p or p.get("delete")]
+
     def resize(self, node: str, vmid: int, disk: str, size: str):
         return self._call("PUT", f"/nodes/{node}/qemu/{vmid}/resize", disk=disk, size=size)
 

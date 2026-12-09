@@ -68,6 +68,10 @@ async def _vuln_loop():
                 await asyncio.to_thread(vulns.refresh_all)
         except Exception:
             pass
+        try:      # 확인할 권고 → 해당 사이트에 이슈 자동 등록 (새 권고·새 장비 모두 1시간 안에 반영)
+            await asyncio.to_thread(vulns.sync_issues_all)
+        except Exception:
+            pass
         await asyncio.sleep(3600)
 
 async def _testvm_loop():

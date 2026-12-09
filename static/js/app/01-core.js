@@ -294,6 +294,7 @@ function initApp(){
   _dashHead();
   // 새로고침해도 보던 화면으로: 주소 끝 #페이지 (없거나 권한 없는 화면이면 대시보드)
   _navTo(_navFromHash() || 'dashboard', true);
+  setTimeout(vulPopCheck, 1500);   // 아침 보안 권고 팝업 (25-vulns.js, 9시 이후 하루 한 번)
 }
 // 주소의 #페이지 → 열 수 있는 메뉴면 그 이름
 function _navFromHash(){

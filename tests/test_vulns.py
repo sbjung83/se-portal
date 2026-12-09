@@ -138,3 +138,63 @@ def test_korean_titles_and_summary():
     assert "공격 결과: 임의 코드·명령 실행 (root·SYSTEM 권한)" in lines
     assert "필요한 조치: 지원이 끝난 제품입니다. 아직 쓰고 있다면 네트워크에서 분리하세요." in lines
     assert lines[-2] == "원문 (영어): X OS Command Injection Vulnerability"
+
+
+def _vmsa(db, ext_id, title, pub, severity="critical"):
+    vulns._save(db, "vmware", [{"ext_id": ext_id, "title": title, "url": "https://example.com/" + ext_id, "published": pub,
+                                "updated": "", "severity": severity, "cves": ["CVE-2026-1"], "text": title, "summary": ""}],
+                pub + " 00:00:00")
+    db.commit()
+
+
+def test_site_issues_auto_and_status_follow_check(db, eng, make_site):
+    """확인할 권고 → 해당 장비가 있는 사이트마다 이슈 1건, 확인 상태 저장 → 이슈 상태, 지운 이슈는 다시 안 만듦."""
+    a, b, c = make_site("가나병원"), make_site("다라은행"), make_site("마바전자")
+    _dev(db, a, "esx01", os="ESXi 8.0"); _dev(db, a, "esx02", os="ESXi 8.0")
+    _dev(db, b, "esx11", os="ESXi 7.0"); _dev(db, c, "db01", os="Rocky Linux 9")
+    today = datetime.now().strftime("%Y-%m-%d")
+    _vmsa(db, "VMSA-1", "VMware ESXi 업데이트", today)
+    _vmsa(db, "VMSA-0", "VMware ESXi old", "2020-01-01")          # 30일 밖 → 이슈 없음
+    assert vulns.sync_issues(db, eng.id) == 2
+    iss = db.query(database.Issue).filter(database.Issue.engineer_id == eng.id).all()
+    by = {i.site_id: i for i in iss}
+    assert set(by) == {a.id, b.id}
+    ia = by[a.id]
+    assert ia.severity == "긴급" and ia.status == "오픈" and ia.title.startswith("[보안 권고]")
+    assert "esx01" in ia.body and "esx02" in ia.body and "esx11" not in ia.body and "example.com/VMSA-1" in ia.body
+    assert vulns.sync_issues(db, eng.id) == 0                       # 두 번 만들지 않음
+    # 팝업 목록 = 같은 기준, 사이트별 장비
+    p = vulns.list_pending(eng.id, db)
+    assert [x["ext_id"] for x in p["items"]] == ["VMSA-1"]
+    assert sorted((s["name"], len(s["devices"])) for s in p["items"][0]["sites"]) == [("가나병원", 2), ("다라은행", 1)]
+    # 확인 상태 → 이슈 상태
+    adv = "vmware:VMSA-1"
+    vulns.set_check(eng.id, adv, vulns.CheckIn(status="조치 필요"), db)
+    assert {i.status for i in iss} == {"처리중"}
+    vulns.set_check(eng.id, adv, vulns.CheckIn(status="조치 완료"), db)
+    assert {i.status for i in iss} == {"완료"}
+    assert vulns.list_pending(eng.id, db)["items"] == []          # 확인하면 팝업에서 빠짐
+    vulns.set_check(eng.id, adv, vulns.CheckIn(status=""), db)    # 미확인으로 되돌리면 다시 오픈
+    assert {i.status for i in iss} == {"오픈"}
+    # 사용자가 지운 이슈는 다시 만들지 않음, 새로 해당 장비가 생긴 사이트는 새로 만듦
+    db.delete(by[b.id]); db.commit()
+    _dev(db, c, "esx21", os="VMware ESXi 8.0U2")
+    assert vulns.sync_issues(db, eng.id) == 1
+    assert db.query(database.Issue).filter(database.Issue.site_id == c.id).count() == 1
+    vulns.set_check(eng.id, adv, vulns.CheckIn(status="해당 없음"), db)   # 지운 이슈가 있어도 오류 없음
+    assert db.get(database.Issue, ia.id).status == "완료"
+
+
+def test_site_issues_not_for_checked_or_other_engineer(db, eng, make_site):
+    s = make_site()
+    _dev(db, s, "esx01", os="ESXi 8.0")
+    today = datetime.now().strftime("%Y-%m-%d")
+    _vmsa(db, "VMSA-2", "VMware ESXi 업데이트", today, severity="medium")
+    vulns.set_check(eng.id, "vmware:VMSA-2", vulns.CheckIn(status="해당 없음"), db)   # 이미 확인 → 이슈 없음
+    assert vulns.sync_issues(db, eng.id) == 0
+    _vmsa(db, "VMSA-3", "VMware ESXi 다른 업데이트", today, severity="medium")
+    other = database.Engineer(id=str(uuid.uuid4()), name="다른사람")
+    db.add(other); db.commit()
+    assert vulns.sync_issues(db, other.id) == 0                     # 장비가 없는 엔지니어
+    assert vulns.sync_issues(db, eng.id) == 1
+    assert db.query(database.Issue).one().severity == "보통"

@@ -72,16 +72,27 @@ function drawTv(){
   const acts = v => {
     const mine = v.engineer_id === ENG_ID || IS_ADMIN;
     const canExt = v.status === '사용 중' && v.extend_count < d.options.extend_max;
-    const canDel = mine && (v.status === '사용 중' || v.status === '실패');
+    // 세트는 삭제 버튼 하나 — 남아 있는 VM 중 번호가 가장 앞인 줄에만 '세트 삭제' (서버도 세트 전체를 지움)
+    const set = v.group_id ? d.vms.filter(x => x.group_id === v.group_id && x.status !== '삭제됨') : null;
+    const canDel = mine && (set
+      ? v.group_idx === Math.min(...set.map(x => x.group_idx)) && !set.some(x => x.status === '만드는 중')
+        && set.some(x => x.status === '사용 중' || x.status === '실패')
+      : (v.status === '사용 중' || v.status === '실패'));
+    const del = !canDel ? '' : set
+      ? `<button class="btn btn-sm btn-danger" title="${esc(set.map(x => x.name).join(', '))} 와 공유 디스크를 함께 삭제" onclick="tvDelete('${v.id}')">세트 삭제</button>`
+      : `<button class="icon-btn del" title="삭제" onclick="tvDelete('${v.id}')">${ICO_DEL}</button>`;
+    // 쓰던 세트에 VM 한 대 더 (1번 줄, 모두 사용 중이고 세트 최대 수 전)
+    const canAdd = mine && set && canDel && set.every(x => x.status === '사용 중') && set.length < d.options.disks.set_max;
     return `${canExt && mine ? `<button class="btn btn-sm" title="${d.options.extend_days}일 연장" onclick="tvExtend('${v.id}')">연장</button>` : ''}
-      ${canDel ? `<button class="icon-btn del" title="삭제" onclick="tvDelete('${v.id}')">${ICO_DEL}</button>` : ''}`;
+      ${canAdd ? `<button class="btn btn-sm" title="세트에 VM 한 대 추가 — 공유 디스크(지금 데이터 그대로)를 붙임" onclick="tvAddToSet('${v.id}')">VM 추가</button>` : ''}
+      ${del}`;
   };
   el.innerHTML = `<table class="lab-tbl">
-    <colgroup><col style="width:15%"><col style="width:17%"><col style="width:10%"><col style="width:13%"><col><col style="width:8%">${all ? '<col style="width:8%">' : ''}<col style="width:96px"></colgroup>
+    <colgroup><col style="width:15%"><col style="width:17%"><col style="width:10%"><col style="width:13%"><col><col style="width:8%">${all ? '<col style="width:8%">' : ''}<col style="width:220px"></colgroup>
     <thead><tr><th>이름</th><th>OS · 크기</th><th>IP · 접속</th><th>상태</th><th>계정 / 비밀번호</th><th>기한</th>${all ? '<th>만든 사람</th>' : ''}<th class="act-h">관리</th></tr></thead>
     <tbody>${d.vms.map(v => `<tr>
-      <td class="lab-name">${esc(v.name)}${v.group_id ? ` <span class="badge b-purple" title="클러스터 세트 — 연장·삭제는 세트 전체">세트 ${esc(v.group_name)} · ${v.group_idx}번</span>` : ''}${v.memo ? `<div class="tv-sub">${esc(v.memo)}</div>` : ''}<div class="tv-sub">${esc(v.created_at.slice(0, 16))} · ${esc(v.via)}</div></td>
-      <td>${esc(v.os_name)}<div class="tv-sub">${esc(v.size)} · ${esc(_tvDisks(v))}</div></td>
+      <td class="lab-name">${esc(v.name)}${v.group_id ? ` <span class="badge b-purple" title="클러스터 세트 — 연장·삭제는 세트 전체 (세트 삭제 버튼은 맨 앞 VM 줄에)">세트 ${esc(v.group_name)} · ${v.group_idx}번</span>` : ''}${v.memo ? `<div class="tv-sub">${esc(v.memo)}</div>` : ''}<div class="tv-sub">${esc(v.created_at.slice(0, 16))} · ${esc(v.via)}</div></td>
+      <td>${esc(v.os_name)}<div class="tv-sub">${esc(v.size)} · ${esc(_tvDisks(v))}</div>${_tvCanDisk(v) ? `<button class="btn btn-sm" style="margin-top:4px" title="세트의 공유 디스크 추가·삭제 (켜진 채로)" onclick="openTvDisk('${v.id}')">공유 디스크</button>` : ''}</td>
       <td><span class="lab-copy mono" title="눌러서 복사" onclick="labCopy(this)">${esc(v.ip || '-')}</span>${v.vip ? `<div class="tv-sub" title="클러스터 가상 IP 로 잡아 둔 IP (VM 에는 설정하지 않음)">클러스터 IP <span class="lab-copy mono" onclick="labCopy(this)">${esc(v.vip)}</span></div>` : ''}<div class="lab-gos">${go(v)}</div></td>
       <td>${st(v)}</td>
       <td>${acc(v)}</td>
@@ -95,7 +106,8 @@ function _tvDisks(v){
   const sz = (_tvData.options.sizes.find(z => z.key === v.size) || {}).disk_gb;
   const out = [`OS ${v.os_disk_gb || sz || '?'}G`];
   if(v.data_disks.length) out.push(`데이터 ${v.data_disks.join('+')}G`);
-  if(v.shared_disks.length) out.push(`공유 ${v.shared_disks.join('+')}G`);
+  const sh = v.shared_disks.filter(g => g);
+  if(sh.length) out.push(`공유 ${sh.join('+')}G`);
   return out.join(' · ');
 }
 
@@ -119,6 +131,80 @@ async function tvExtend(id){
   catch(e){ toast(e.message); return; }
   tvLoad();
 }
+// 쓰던 세트에 공유 디스크 추가 — 1번 줄, 세트가 모두 사용 중일 때
+function _tvSetOf(v){ return _tvData.vms.filter(x => x.group_id === v.group_id && x.status !== '삭제됨'); }
+// 공유 디스크 목록의 0 = 지운 디스크(번호만 남김 — 남은 디스크의 VM 안 이름이 안 바뀌게)
+function _tvCanDisk(v){
+  if(!v.group_id || v.group_idx !== 1 || !(v.engineer_id === ENG_ID || IS_ADMIN)) return false;
+  return _tvSetOf(v).every(x => x.status === '사용 중');
+}
+let _tvDiskId = null;
+function openTvDisk(id){
+  _tvDiskId = id;
+  _tvShDraw();
+  $('tvd-gb').value = '';
+  openModal('modal-tv-disk');
+}
+function _tvShDraw(){
+  const v = _tvData.vms.find(x => x.id === _tvDiskId), dk = _tvData.options.disks;
+  if(!v) return;
+  const live = v.shared_disks.map((g, i) => [i + 1, g]).filter(x => x[1]);
+  const used = live.reduce((a, x) => a + x[1], 0), top = Math.min(dk.shared_max_gb, dk.shared_total_gb - used);
+  $('tvd-title').textContent = `공유 디스크 — 세트 ${v.group_name}`;
+  $('tvd-vms').textContent = `${_tvSetOf(v).map(x => x.name).join(', ')} 에 붙어 있음`;
+  $('tvd-list').innerHTML = live.map(([n, g]) => `<tr><td class="mono">shared${n}</td><td>${g}GB</td>
+      <td class="mono" style="font-size:12px">…_HARDDISK_shared${n}</td>
+      <td class="c">${live.length > 1 ? `<button class="icon-btn del" title="shared${n} 삭제" onclick="tvDiskRemove(${n}, ${g})">${ICO_DEL}</button>` : ''}</td></tr>`).join('');
+  const full = live.length >= dk.shared_max_count ? `공유 디스크는 ${dk.shared_max_count}개까지라 더 추가할 수 없습니다`
+    : top < 1 ? `공유 디스크 합계 ${dk.shared_total_gb}GB 를 다 써서 더 추가할 수 없습니다` : '';
+  $('tvd-full').style.display = full ? '' : 'none';
+  $('tvd-full').textContent = full;
+  $('tvd-add-row').style.display = full ? 'none' : '';
+  $('tvd-save').style.display = full ? 'none' : '';
+  $('tvd-hint').textContent = `1~${top}GB`;
+  $('tvd-gb').max = top;
+  $('tvd-name').textContent = `/dev/disk/by-id/scsi-SQEMU_QEMU_HARDDISK_shared${v.shared_disks.length + 1}`;
+}
+async function tvDiskRemove(n, gb){
+  const v = _tvData.vms.find(x => x.id === _tvDiskId);
+  if(!confirm(`⚠ 공유 디스크 shared${n} (${gb}GB) 를 지울까요?\n\n`
+    + `· 세트 ${v.group_name} 의 모든 VM (${_tvSetOf(v).map(x => x.name).join(', ')}) 에서 떼고 디스크를 지웁니다.\n`
+    + `· 디스크에 들어 있는 데이터는 영구 삭제되며 되돌릴 수 없습니다.\n`
+    + `· VM 안에서 아직 쓰고 있으면(마운트, 클러스터 자원, LVM VG, SBD 장치 등) 서비스·클러스터가 깨질 수 있습니다 — 먼저 풀어 두세요.\n`
+    + `· 남은 공유 디스크의 이름은 바뀌지 않습니다.`)) return;
+  try {
+    const r = await _apiSend('DELETE', `/api/engineers/${ENG_ID}/testvms/${_tvDiskId}/shared-disk/${n}`);
+    toast(`${r.serial} (${r.gb}GB) 를 지웠습니다`);
+  } catch(e){ toast(e.message); }
+  await tvLoad();
+  _tvShDraw();
+}
+async function saveTvDisk(){
+  const gb = parseInt($('tvd-gb').value, 10);
+  if(!gb){ toast('크기(GB)를 넣으세요'); return; }
+  const b = $('tvd-save'); b.disabled = true; b.textContent = '붙이는 중…';
+  try {
+    const r = await _apiSend('POST', `/api/engineers/${ENG_ID}/testvms/${_tvDiskId}/shared-disk`, {gb});
+    closeModal('modal-tv-disk');
+    toast(`${r.serial} (${r.gb}GB) 를 ${r.vms.join(', ')} 에 붙였습니다`);
+  } catch(e){ toast(e.message); }
+  finally { b.disabled = false; b.textContent = '추가'; tvLoad(); }
+}
+
+async function tvAddToSet(id){
+  const v = _tvData.vms.find(x => x.id === id);
+  const set = _tvData.vms.filter(x => x.group_id === v.group_id && x.status !== '삭제됨');
+  const next = `${v.group_name}-${Math.max(...set.map(x => x.group_idx)) + 1}`;
+  if(!confirm(`세트 ${v.group_name} 에 ${next} 를 추가할까요?\n\n`
+    + `· OS·크기·데이터 디스크·기한은 세트와 같게 만듭니다.\n`
+    + `· 공유 디스크는 지금 쓰는 것을 그대로 붙입니다 — 들어 있는 데이터는 그대로 보입니다.\n`
+    + `· 새 VM 에서 공유 디스크에 mkfs·pvcreate 를 하지 말고, 클러스터에 넣은 뒤 마운트하세요 (GFS2 는 기존 노드에서 gfs2_jadd 로 저널 추가).\n`
+    + `· 새 VM 만들기가 실패하면 그 VM 만 정리하고, 쓰던 세트는 그대로 둡니다.`)) return;
+  try { await _apiSend('POST', `/api/engineers/${ENG_ID}/testvms/${id}/add`); } catch(e){ toast(e.message); return; }
+  toast(`${next} 를 만드는 중입니다`);
+  tvLoad();
+}
+
 async function tvDelete(id){
   const v = _tvData.vms.find(x => x.id === id);
   const set = v.group_id ? _tvData.vms.filter(x => x.group_id === v.group_id && x.status !== '삭제됨') : [];

@@ -34,6 +34,7 @@ from vmplat import proxmox
 
 router = APIRouter(prefix="/api/engineers/{eng_id}/testvms", tags=["testvm"])
 
+ADDED = "세트에 추가"                                  # add_to_set 으로 더한 VM 의 via 끝
 ACTIVE = ("만드는 중", "사용 중", "삭제 중")        # 한도·IP·이름을 차지하는 상태
 LAB_GROUP = "테스트 VM"
 TAG = "se-portal"
@@ -122,7 +123,7 @@ def disk_text(tv: TestVM, cfg: dict) -> str:
     """'OS 40G · 데이터 50+100G · 공유 1+50+50G' (화면·슬랙·사내 테스트서버 메모)."""
     out = [f"OS {os_disk_gb(tv, cfg)}G"]
     for label, v in (("데이터", tv.data_disks), ("공유", tv.shared_disks)):
-        g = gb_list(v)
+        g = [x for x in gb_list(v) if x]          # 0 = 지운 공유 디스크(자리·번호만 남김)
         if g:
             out.append(f"{label} {'+'.join(map(str, g))}G")
     return " · ".join(out)
@@ -329,6 +330,216 @@ def request_set(db: Session, eng_id: str, name: str, os_key: str, size: str, cou
     return rows
 
 
+def add_to_set(db: Session, tv: TestVM, memo: str = "", via: str = "포털") -> TestVM:
+    """쓰던 세트에 VM 한 대 더(t-이름-N). OS·크기·디스크·기한은 세트(1번 VM) 그대로, 공유 디스크는 1번 VM 의 볼륨을
+    그대로 붙인다 → 지금까지 쓴 데이터가 그대로 보인다(새로 만들거나 지우지 않음). 실패하면 이 VM 만 정리(_fail)."""
+    if not tv.group_id:
+        raise HTTPException(400, "클러스터 세트의 VM 에만 추가할 수 있습니다")
+    cfg = load_settings(db)
+    group = [m for m in members(db, tv) if m.status != "삭제됨"]
+    owner = next((m for m in group if m.group_idx == 1), None)
+    if not owner or any(m.status != "사용 중" for m in group):
+        raise HTTPException(400, "세트의 VM 이 모두 '사용 중'일 때만 추가할 수 있습니다")
+    if len(group) >= int(cfg["disks"]["set_max"]):
+        raise HTTPException(400, f"세트는 {cfg['disks']['set_max']}대까지입니다")
+    try:
+        vols = json.loads(owner.shared_vols or "[]")
+    except ValueError:
+        vols = []
+    if len(vols) < len(gb_list(owner.shared_disks)):
+        raise HTTPException(400, "1번 VM 의 공유 디스크 정보를 찾지 못했습니다 — 관리자 확인 필요")
+    o, sz = _check_os(db, cfg, owner.os_key, owner.size)
+    idx = max(m.group_idx or 0 for m in members(db, tv)) + 1
+    full = f"{owner.group_name}-{idx}"
+    _check_quota(db, cfg, owner.engineer_id, [full], False)
+    new = _new_tv(owner.engineer_id, full, o, sz, _pick_ip(db, cfg), owner.os_disk_gb or os_disk_gb(owner, cfg),
+                  gb_list(owner.data_disks), memo or owner.memo, f"{via} · {ADDED}", cfg, group_id=owner.group_id,
+                  group_name=owner.group_name, group_idx=idx, shared_disks=owner.shared_disks, vip="")
+    new.expires_at, new.extend_count = owner.expires_at, owner.extend_count or 0
+    db.add(new)
+    _log(db, owner.engineer_id, "VM 생성 요청", new, f"{o['name']} · {sz['key']} · 세트 {owner.group_name} 에 추가 ({idx}번)")
+    db.commit()
+    return new
+
+
+_disk_lock = threading.Lock()
+
+
+def _free_slot(conf: dict) -> str:
+    for i in range(1, 31):
+        if f"scsi{i}" not in conf:
+            return f"scsi{i}"
+    raise proxmox.PveError("빈 SCSI 자리가 없습니다")
+
+
+def _hotplug(pve, node: str, vmid: int, slot: str, value: str) -> str:
+    """켜진 VM 에 디스크를 붙이고(핫플러그) 붙은 볼륨 이름을 돌려준다. 재시작해야 적용되는 상태면 오류."""
+    pve.configure(node, vmid, **{slot: value})
+    conf = pve.config(node, vmid) or {}
+    vol = str(conf.get(slot) or "").split(",")[0]
+    if not vol:
+        if any(p.get("key") == slot for p in pve.pending(node, vmid)):
+            raise proxmox.PveError("켜진 채로 붙지 않아 '재시작 후 적용' 상태입니다 (VM hotplug 설정 확인)")
+        raise proxmox.PveError("디스크를 붙였는데 VM 설정에서 찾지 못했습니다")
+    return vol
+
+
+def add_shared_disk(db: Session, tv: TestVM, gb, who: str = "", pve=None) -> dict:
+    """쓰던 세트에 공유 디스크 하나 더 — 1번 VM 이 만들어 갖고(세트 삭제 때 함께 지워짐), 나머지 VM 에 같은 볼륨·serial 로 붙인다.
+    VM 은 켜진 채(핫플러그), 기존 디스크·데이터는 건드리지 않는다. 다른 VM 에 붙이다 실패하면 지우지 않고 그 VM 에 오류만 남김."""
+    if not tv.group_id:
+        raise HTTPException(400, "클러스터 세트의 VM 에만 공유 디스크를 추가할 수 있습니다")
+    cfg = load_settings(db)
+    d = cfg["disks"]
+    with _disk_lock:
+        group = [m for m in members(db, tv) if m.status != "삭제됨"]
+        owner = next((m for m in group if m.group_idx == 1), None)
+        if not owner or any(m.status != "사용 중" for m in group):
+            raise HTTPException(400, "세트의 VM 이 모두 '사용 중'일 때만 추가할 수 있습니다")
+        try:
+            gb = int(gb)
+        except (TypeError, ValueError):
+            raise HTTPException(400, "공유 디스크 크기는 GB 숫자로 넣으세요") from None
+        shared = gb_list(owner.shared_disks)
+        try:
+            vols = json.loads(owner.shared_vols or "[]")
+        except ValueError:
+            vols = []
+        if len(vols) != len(shared):
+            raise HTTPException(400, "1번 VM 의 공유 디스크 정보가 맞지 않습니다 — 관리자 확인 필요")
+        live = [g for g in shared if g]
+        if len(live) + 1 > int(d["shared_max_count"]):
+            raise HTTPException(400, f"공유 디스크는 {d['shared_max_count']}개까지입니다 (지금 {len(live)}개)")
+        if not 1 <= gb <= int(d["shared_max_gb"]):
+            raise HTTPException(400, f"공유 디스크는 하나에 1~{d['shared_max_gb']}GB 입니다")
+        if sum(shared) + gb > int(d["shared_total_gb"]):
+            raise HTTPException(400, f"공유 디스크 합계는 {d['shared_total_gb']}GB 까지입니다 (지금 {sum(shared)}GB)")
+        pve = pve or platform(db, cfg)
+        st = cfg["proxmox"].get("storage") or "today_pool"
+        serial = f"shared{len(shared) + 1}"
+        opts = f"cache=none,discard=on,iothread=1,serial={serial}"
+        node = owner.node or cfg["proxmox"]["node"]
+        try:
+            slot = _free_slot(pve.config(node, int(owner.ext_id)) or {})
+            vol = _hotplug(pve, node, int(owner.ext_id), slot, f"{st}:{gb},{opts}")
+        except proxmox.PveError as e:
+            _log(db, owner.engineer_id, "공유 디스크 추가 실패", owner, f"{gb}G · {e}"[:200])
+            db.commit()
+            raise HTTPException(502, f"1번 VM 에 공유 디스크를 만들지 못했습니다: {e}") from None
+        owner.shared_disks, owner.shared_vols = json.dumps(shared + [gb]), json.dumps(vols + [vol])
+        _log(db, owner.engineer_id, "공유 디스크 추가", owner, f"{serial} {gb}G{' · ' + who if who else ''}")
+        db.commit()
+        failed = []
+        for m in group:
+            if m.id == owner.id:
+                continue
+            mnode = m.node or cfg["proxmox"]["node"]
+            try:
+                slot = _free_slot(pve.config(mnode, int(m.ext_id)) or {})
+                _hotplug(pve, mnode, int(m.ext_id), slot, f"{vol},{opts}")
+                m.shared_disks = json.dumps(gb_list(m.shared_disks) + [gb])
+                _log(db, m.engineer_id, "공유 디스크 추가", m, f"{serial} {gb}G (1번 VM 볼륨)")
+            except proxmox.PveError as e:
+                m.error = f"공유 디스크 {serial} 를 붙이지 못함: {e}"[:1000]
+                _log(db, m.engineer_id, "공유 디스크 추가 실패", m, f"{serial} · {e}"[:200])
+                failed.append(m.name)
+            db.commit()
+        if failed:
+            raise HTTPException(502, f"{owner.name} 에 {serial} ({gb}GB) 를 만들었지만 {', '.join(failed)} 에 붙이지 못했습니다 — "
+                                     "VM 은 그대로 두었습니다(관리자 확인 필요)")
+        return {"serial": serial, "gb": gb, "vms": [m.name for m in group]}
+
+
+def _slot_of(conf: dict, vol: str, prefix: str = "scsi") -> Optional[str]:
+    for k, v in conf.items():
+        if k.startswith(prefix) and str(v).split(",")[0] == vol:
+            return k
+    return None
+
+
+def _unplug(pve, node: str, vmid: int, key: str):
+    """켜진 VM 에서 디스크 줄을 뺀다(핫언플러그). 재시작해야 빠지는 상태면 오류."""
+    pve.configure(node, vmid, delete=key)
+    if key in (pve.config(node, vmid) or {}):
+        if any(p.get("key") == key for p in pve.pending(node, vmid)):
+            raise proxmox.PveError("켜진 채로 빠지지 않아 '재시작 후 적용' 상태입니다 — VM 안에서 쓰는 중인지 확인")
+        raise proxmox.PveError("디스크를 빼지 못했습니다")
+
+
+def remove_shared_disk(db: Session, tv: TestVM, no, who: str = "", pve=None) -> dict:
+    """세트의 공유 디스크 shared<no> 를 지운다 — 데이터 영구 삭제. 다른 VM 에서 먼저 떼고(볼륨은 그대로),
+    모두 떼어지면 1번 VM 에서 빼고 볼륨까지 지운다. 하나라도 못 떼면 볼륨은 지우지 않는다.
+    남은 디스크의 번호(VM 안 이름 …_sharedN)는 바뀌지 않게 목록 자리에 0 을 남긴다."""
+    if not tv.group_id:
+        raise HTTPException(400, "클러스터 세트의 VM 만 공유 디스크가 있습니다")
+    cfg = load_settings(db)
+    with _disk_lock:
+        group = [m for m in members(db, tv) if m.status != "삭제됨"]
+        owner = next((m for m in group if m.group_idx == 1), None)
+        if not owner or any(m.status != "사용 중" for m in group):
+            raise HTTPException(400, "세트의 VM 이 모두 '사용 중'일 때만 지울 수 있습니다")
+        shared = gb_list(owner.shared_disks)
+        try:
+            vols = json.loads(owner.shared_vols or "[]")
+            no = int(str(no).lower().replace("shared", ""))
+        except (ValueError, TypeError):
+            raise HTTPException(400, "지울 공유 디스크를 shared1 처럼 고르세요") from None
+        if not 1 <= no <= len(shared) or not shared[no - 1] or len(vols) != len(shared) or not vols[no - 1]:
+            raise HTTPException(400, f"shared{no} 라는 공유 디스크가 없습니다")
+        if sum(1 for g in shared if g) <= 1:
+            raise HTTPException(400, "마지막 공유 디스크는 지울 수 없습니다 — 필요 없으면 세트를 지우세요")
+        pve = pve or platform(db, cfg)
+        vol, gb, serial = vols[no - 1], shared[no - 1], f"shared{no}"
+        for m in group:                          # 1) 다른 VM 에서 떼기 (볼륨은 남음 — 주인이 아니라서)
+            if m.id == owner.id:
+                continue
+            mnode = m.node or cfg["proxmox"]["node"]
+            try:
+                key = _slot_of(pve.config(mnode, int(m.ext_id)) or {}, vol)
+                if key:
+                    _unplug(pve, mnode, int(m.ext_id), key)
+            except proxmox.PveError as e:
+                m.error = f"공유 디스크 {serial} 를 떼지 못함: {e}"[:1000]
+                _log(db, m.engineer_id, "공유 디스크 삭제 실패", m, f"{serial} · {e}"[:200])
+                db.commit()
+                raise HTTPException(502, f"{m.name} 에서 {serial} 를 떼지 못해 디스크를 지우지 않았습니다: {e}") from None
+            g = gb_list(m.shared_disks)
+            if len(g) >= no:
+                g[no - 1] = 0
+                m.shared_disks = json.dumps(g)
+            _log(db, m.engineer_id, "공유 디스크 삭제", m, f"{serial} {gb}G 뗌")
+            db.commit()
+        node = owner.node or cfg["proxmox"]["node"]     # 2) 1번 VM 에서 빼고 볼륨 삭제 (빼면 unusedN 으로 남음 → 그것도 지움)
+        try:
+            key = _slot_of(pve.config(node, int(owner.ext_id)) or {}, vol)
+            if key:
+                _unplug(pve, node, int(owner.ext_id), key)
+            ukey = _slot_of(pve.config(node, int(owner.ext_id)) or {}, vol, "unused")
+            if ukey:
+                pve.configure(node, int(owner.ext_id), delete=ukey)
+        except proxmox.PveError as e:
+            owner.error = f"공유 디스크 {serial} 를 지우지 못함: {e}"[:1000]
+            _log(db, owner.engineer_id, "공유 디스크 삭제 실패", owner, f"{serial} · {e}"[:200])
+            db.commit()
+            raise HTTPException(502, f"다른 VM 에서는 뗐지만 1번 VM 에서 {serial} 를 지우지 못했습니다(관리자 확인 필요): {e}") from None
+        shared[no - 1], vols[no - 1] = 0, ""
+        owner.shared_disks, owner.shared_vols = json.dumps(shared), json.dumps(vols)
+        _log(db, owner.engineer_id, "공유 디스크 삭제", owner, f"{serial} {gb}G 삭제{' · ' + who if who else ''}")
+        db.commit()
+        return {"serial": serial, "gb": gb, "vms": [m.name for m in group]}
+
+
+def _detach_added(db: Session, tv: TestVM):
+    """나중에 더하다 실패한 VM 은 세트에서 뗀다 — 남아 있으면 세트 연장·추가가 '모두 사용 중' 조건에 막힘."""
+    if tv.group_id and _added_later(db, tv):
+        tv.group_id, tv.group_idx = "", 0
+
+
+def _added_later(db: Session, tv: TestVM) -> bool:
+    """세트를 다 만든 뒤 add_to_set 으로 더한 VM (via 끝에 ADDED — 목록의 '포털 · 세트에 추가')."""
+    return bool(tv.group_id) and (tv.via or "").endswith(ADDED)
+
+
 def members(db: Session, tv: TestVM) -> list:
     """같은 세트의 VM (순번 순). 단독 VM 이면 [tv]."""
     if not tv.group_id:
@@ -457,7 +668,9 @@ def _fail(db: Session, tv: TestVM, msg: str, cascade: bool = True):
     _log(db, tv.engineer_id, "VM 생성 실패", tv, msg[:200])
     tv.status = "삭제 중" if tv.ext_id else "실패"
     _set(tv, "")
-    if cascade and tv.group_id:
+    if tv.status == "실패":
+        _detach_added(db, tv)
+    if cascade and tv.group_id and not _added_later(db, tv):   # 나중에 더한 VM 은 그것만 정리(쓰던 세트·데이터는 그대로)
         for m in members(db, tv):
             if m.id != tv.id and m.status in ("만드는 중", "사용 중"):
                 m.ready_at = ""                 # 다 만든 VM 도 세트 실패로 정리 → 끝나면 '실패'
@@ -576,7 +789,8 @@ def _disk_params(db: Session, tv: TestVM, p: dict) -> Optional[dict]:
             return None
         tv.error = ""
         for i, vol in enumerate(vols[:len(shared)], 1):
-            out[f"scsi{i}"] = f"{vol},cache=none,discard=on,iothread=1,serial=shared{i}"
+            if shared[i - 1] and vol:             # 지운 공유 디스크는 건너뜀 — 남은 디스크 번호(serial)는 그대로
+                out[f"scsi{i}"] = f"{vol},cache=none,discard=on,iothread=1,serial=shared{i}"
     else:
         for i, gb in enumerate(shared, 1):
             out[f"scsi{i}"] = f"{st}:{gb},cache=none,discard=on,iothread=1,serial=shared{i}"
@@ -640,6 +854,8 @@ def _finish_delete(db: Session, tv: TestVM):
     failed = bool(tv.error) and not tv.ready_at        # 만들다 실패해 정리한 것
     tv.status = "실패" if failed else "삭제됨"
     tv.deleted_at = _now()
+    if failed:
+        _detach_added(db, tv)
     _set(tv, "")
     _drop_lab(db, tv)
     if not failed:
@@ -712,6 +928,29 @@ def create_vm(eng_id: str, data: VMIn, db: Session = Depends(get_db)):
         return {**_vm_dict(rows[0]), "set": [{"name": t.name, "ip": t.ip} for t in rows]}
     tv = request_vm(db, eng_id, data.name, data.os_key, data.size, data.memo, "포털", data.os_disk_gb, data.data_disks)
     return _vm_dict(tv)
+
+
+@router.post("/{vid}/add")
+def add_vm(eng_id: str, vid: str, db: Session = Depends(get_db), user: dict = Depends(get_current_user)):
+    return _vm_dict(add_to_set(db, _get_vm(db, vid, user)))
+
+
+class DiskIn(BaseModel):
+    gb: int
+
+
+@router.delete("/{vid}/shared-disk/{no}")
+def shared_disk_remove(eng_id: str, vid: str, no: int, db: Session = Depends(get_db), user: dict = Depends(get_current_user)):
+    tv = _get_vm(db, vid, user)
+    who = "" if tv.engineer_id == user["engineer_id"] else f"관리자 {user.get('username', '')}"
+    return remove_shared_disk(db, tv, no, who)
+
+
+@router.post("/{vid}/shared-disk")
+def shared_disk(eng_id: str, vid: str, data: DiskIn, db: Session = Depends(get_db), user: dict = Depends(get_current_user)):
+    tv = _get_vm(db, vid, user)
+    who = "" if tv.engineer_id == user["engineer_id"] else f"관리자 {user.get('username', '')}"
+    return add_shared_disk(db, tv, data.gb, who)
 
 
 @router.post("/{vid}/extend")

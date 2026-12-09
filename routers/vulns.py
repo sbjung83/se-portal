@@ -12,6 +12,7 @@ app.py _vuln_loop 가 1시간마다 refresh_due()(마지막 시도 24시간 지�
 import re
 import threading
 import time
+import uuid
 from datetime import datetime, timedelta
 from typing import Optional
 
@@ -22,7 +23,7 @@ from sqlalchemy.orm import Session
 
 import database
 import vuln_ko
-from database import Device, Site, VulnAdvisory, VulnCheck, VulnSource, get_db
+from database import Device, Issue, Site, VulnAdvisory, VulnCheck, VulnIssue, VulnSource, get_db
 
 router = APIRouter(prefix="/api/engineers/{eng_id}/vulns", tags=["vulns"])
 
@@ -317,18 +318,103 @@ def _dev_count(a: VulnAdvisory, matches: dict) -> int:
     return len(ids)
 
 
-def todo_counts(db: Session, eng_id: str, today: Optional[str] = None) -> dict:
-    """대시보드·아침 알림용: unchecked = 최근 TODO_DAYS 일 · 내 장비에 해당 · 미확인, action = '조치 필요'."""
+def pending(db: Session, eng_id: str, today: Optional[str] = None) -> list:
+    """확인할 권고 = 최근 TODO_DAYS 일 · 내 장비에 해당 · 미확인 → [(권고, {site_id: (사이트 이름, [장비])})] (최근 것 먼저).
+    대시보드 '확인할 것'·아침 팝업·사이트 이슈 자동 등록이 모두 이 기준을 쓴다."""
     today = today or datetime.now().strftime("%Y-%m-%d")
     since = (datetime.strptime(today, "%Y-%m-%d") - timedelta(days=TODO_DAYS)).strftime("%Y-%m-%d")
-    checks = {c.advisory_id: c.status for c in db.query(VulnCheck).filter(VulnCheck.engineer_id == eng_id).all()}
+    checked = {c.advisory_id for c in db.query(VulnCheck).filter(VulnCheck.engineer_id == eng_id).all()}
     matches = device_matches(db, eng_id)
-    unchecked = []
+    out = []
     for a in (db.query(VulnAdvisory).filter(VulnAdvisory.published >= since, VulnAdvisory.products != "")
-              .order_by(VulnAdvisory.published.desc()).all()):
-        if a.id not in checks and _dev_count(a, matches):
-            unchecked.append(a.ext_id if a.source != "kisa" else a.title)
-    action = sum(1 for s in checks.values() if s == "조치 필요")
+              .order_by(VulnAdvisory.published.desc(), VulnAdvisory.id.desc()).all()):
+        if a.id in checked:
+            continue
+        sites, seen = {}, set()
+        for k in a.products.split(","):
+            for d in matches.get(k, []):
+                if d["id"] in seen:
+                    continue
+                seen.add(d["id"])
+                sites.setdefault(d["site_id"], (d["site_name"], []))[1].append(d)
+        if sites:
+            out.append((a, sites))
+    return out
+
+
+# ── 사이트 이슈 자동 등록 ─────────────────────────
+# 권고 심각도 → 이슈 심각도 (악용 중이면 긴급), 확인 상태 → 이슈 상태
+ISSUE_SEV = {"critical": "긴급", "high": "높음", "medium": "보통", "low": "낮음"}
+ISSUE_ST = {"": "오픈", "조치 필요": "처리중", "조치 완료": "완료", "해당 없음": "완료"}
+ISSUE_MARK = "[보안 권고]"
+
+
+def _issue_title(a: VulnAdvisory) -> str:
+    t = a.title if a.source == "kisa" or not a.ext_id or a.ext_id in a.title else f"{a.ext_id} {a.title}"
+    t = f"{ISSUE_MARK} {t}"
+    return t if len(t) <= 120 else t[:119] + "…"
+
+
+def _issue_body(a: VulnAdvisory, devs: list) -> str:
+    src = next((l for k, l, _ in SOURCES if k == a.source), a.source)
+    sev = ISSUE_SEV.get(a.severity, "표시 없음") + (" · 악용 중 (CISA KEV)" if a.exploited else "")
+    lines = [f"보안 권고에서 자동으로 등록한 이슈입니다 ({src} · 게시 {a.published}).",
+             f"제목: {a.title}", f"심각도: {sev}"]
+    if a.cves:
+        cves = a.cves.split(",")
+        lines.append("CVE: " + ", ".join(cves[:12]) + (f" 외 {len(cves) - 12}건" if len(cves) > 12 else ""))
+    lines.append("")
+    lines.append(f"이 사이트의 해당 장비 {len(devs)}대 (OS·모델·이름이 제품과 맞는 것 — 버전은 원문과 비교):")
+    lines += [f"- {d['name']}" + (f" ({' · '.join(x for x in (d['model'], d['os']) if x)})" if d["model"] or d["os"] else "") for d in devs]
+    summ = (a.summary or "").split("\n원문")[0].strip()
+    if summ:
+        lines += ["", "내용:", summ if len(summ) <= 800 else summ[:800] + "…"]
+    if a.url:
+        lines += ["", f"원문: {a.url}"]
+    lines += ["", "※ 보안 권고 화면에서 확인 상태를 저장하면 이 이슈 상태도 바뀝니다 (조치 필요 → 처리중, 조치 완료·해당 없음 → 완료)."]
+    return "\n".join(lines)
+
+
+def sync_issues(db: Session, eng_id: str, today: Optional[str] = None) -> int:
+    """확인할 권고마다, 해당 장비가 있는 사이트에 이슈를 한 번 만든다 (새 사이트·장비가 생기면 그 사이트도). 만든 건수."""
+    have = {(r.advisory_id, r.site_id) for r in db.query(VulnIssue).filter(VulnIssue.engineer_id == eng_id).all()}
+    now, n = _now(), 0
+    for a, sites in pending(db, eng_id, today):
+        sev = "긴급" if a.exploited else ISSUE_SEV.get(a.severity, "보통")
+        for site_id, (_, devs) in sites.items():
+            if (a.id, site_id) in have:
+                continue
+            iss = Issue(id=str(uuid.uuid4()), engineer_id=eng_id, site_id=site_id, title=_issue_title(a),
+                        body=_issue_body(a, devs), severity=sev, status="오픈", created_at=now[:10])
+            db.add(iss)
+            db.add(VulnIssue(engineer_id=eng_id, advisory_id=a.id, site_id=site_id, issue_id=iss.id, created_at=now))
+            n += 1
+    if n:
+        db.commit()
+    return n
+
+
+def sync_issues_all() -> int:
+    db = database.SessionLocal()
+    try:
+        return sum(sync_issues(db, e.id) for e in db.query(database.Engineer).all())
+    finally:
+        db.close()
+
+
+def _issue_status(db: Session, eng_id: str, adv_id: str, check_status: str):
+    """확인 상태를 저장하면 자동 등록한 이슈 상태도 맞춘다 (사용자가 지운 이슈는 건너뜀)."""
+    st = ISSUE_ST.get(check_status, "오픈")
+    for r in db.query(VulnIssue).filter(VulnIssue.engineer_id == eng_id, VulnIssue.advisory_id == adv_id).all():
+        iss = db.get(Issue, r.issue_id) if r.issue_id else None
+        if iss and iss.engineer_id == eng_id:
+            iss.status = st
+
+
+def todo_counts(db: Session, eng_id: str, today: Optional[str] = None) -> dict:
+    """대시보드·아침 알림용: unchecked = 확인할 권고(pending), action = '조치 필요'."""
+    unchecked = [a.ext_id if a.source != "kisa" else a.title for a, _ in pending(db, eng_id, today)]
+    action = db.query(VulnCheck).filter(VulnCheck.engineer_id == eng_id, VulnCheck.status == "조치 필요").count()
     return {"unchecked": unchecked, "action": action}
 
 
@@ -371,6 +457,7 @@ def set_check(eng_id: str, adv_id: str, data: CheckIn, db: Session = Depends(get
     if data.status and data.status not in STATUSES:
         raise HTTPException(400, detail="상태 값이 올바르지 않습니다")
     c = db.get(VulnCheck, (eng_id, adv_id))
+    _issue_status(db, eng_id, adv_id, data.status)
     if not data.status:
         if c:
             db.delete(c)
@@ -382,6 +469,16 @@ def set_check(eng_id: str, adv_id: str, data: CheckIn, db: Session = Depends(get
     c.status, c.memo, c.checked_at = data.status, data.memo.strip()[:2000], _now()
     db.commit()
     return {"ok": True}
+
+
+@router.get("/pending")
+def list_pending(eng_id: str, db: Session = Depends(get_db)):
+    """아침 팝업: 확인할 권고(최근 30일·내 장비 해당·미확인)와 사이트별 장비. 그사이 생긴 사이트 이슈도 맞춰 만든다."""
+    sync_issues(db, eng_id)
+    rows = pending(db, eng_id)
+    return {"days": TODO_DAYS, "items": [
+        {**_adv_dict(a, None), "sites": [{"id": sid, "name": nm, "devices": [d["name"] for d in devs]}
+                                         for sid, (nm, devs) in sites.items()]} for a, sites in rows]}
 
 
 @router.post("/refresh")

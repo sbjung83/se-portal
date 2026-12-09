@@ -125,5 +125,53 @@ async function saveVuln(){
   try {
     await _apiSend('PUT', `/api/engineers/${ENG_ID}/vulns/${encodeURIComponent(a.id)}/check`, {status: $('vu-status').value, memo: $('vu-memo').value});
     closeModal('modal-vuln'); toast('저장했습니다'); renderVulns();
+    if($('modal-vuln-pop').classList.contains('open')) vulPopLoad();
   } catch(e){ toast(e.message); }
 }
+
+// ── 아침 팝업: 오전 9시가 지나면 하루 한 번 '확인할 보안 권고'(최근 30일 · 내 장비 해당 · 미확인)를 띄운다 ──
+// 확인 상태를 정할 때까지 매일 다시 뜬다. 띄운 날은 이 브라우저에 기록(localStorage) — 닫아도 그날은 다시 안 뜸.
+const VUL_POP_HOUR = 9;
+let _vulPop = null;
+function _vulPopDay(v){ try { if(v === undefined) return localStorage.getItem('vulPopDay') || ''; localStorage.setItem('vulPopDay', v); } catch(e){ return ''; } }
+async function vulPopCheck(){
+  if(!ENG_ID) return;
+  const now = new Date(), today = _ymd(now);
+  if(now.getHours() < VUL_POP_HOUR || _vulPopDay() === today || $('modal-vuln-pop').classList.contains('open')) return;
+  try { _vulPop = await _apiSend('GET', `/api/engineers/${ENG_ID}/vulns/pending`); } catch(e){ return; }
+  _vulPopDay(today);
+  if(!_vulPop.items.length) return;
+  vulPopDraw();
+  openModal('modal-vuln-pop');
+}
+async function vulPopLoad(){
+  try { _vulPop = await _apiSend('GET', `/api/engineers/${ENG_ID}/vulns/pending`); } catch(e){ toast(e.message); return; }
+  vulPopDraw();
+}
+function vulPopDraw(){
+  const items = _vulPop.items;
+  $('vp-title').textContent = items.length ? `확인할 보안 권고 ${items.length}건` : '확인할 보안 권고';
+  if(!items.length){ $('vp-list').innerHTML = '<div class="empty doc-empty">모두 확인했습니다</div>'; return; }
+  $('vp-list').innerHTML = `<div class="cl-panel"><table class="cl-table vul-tbl">
+    <thead><tr><th style="width:96px">게시일</th><th>제목 · 해당 사이트</th><th class="c" style="width:104px">심각도</th><th class="c" style="width:82px">내 장비</th></tr></thead>
+    <tbody>${items.map(a => { const sev = VUL_SEV[a.severity], n = a.sites.reduce((t, x) => t + x.devices.length, 0);
+      return `<tr class="clickable" onclick="vulPopOpen('${esc(a.id)}')">
+        <td class="mono">${esc(a.published)}</td>
+        <td><div class="vul-t">${a.source === 'kev' ? `<span class="vul-id">${esc(a.ext_id)}</span>` : ''}${esc(a.title)}</div>
+          <div class="vul-site">${a.sites.map(x => `<b>${esc(x.name)}</b> ${esc(x.devices.slice(0, 4).join(', '))}${x.devices.length > 4 ? ` 외 ${x.devices.length - 4}대` : ''}`).join(' · ')}</div></td>
+        <td class="c">${sev ? `<span class="badge ${sev[1]}">${sev[0]}</span>` : a.exploited ? '' : '<span class="eos-muted">-</span>'}${a.exploited ? '<span class="badge b-red vul-kev" title="실제 공격에 쓰이고 있는 취약점 (CISA KEV)">악용 중</span>' : ''}</td>
+        <td class="c"><b class="vul-dev">${n}대</b></td></tr>`; }).join('')}</tbody></table></div>`;
+}
+async function vulPopOpen(id){
+  if(!_vul || !_vul.items.some(a => a.id === id)){
+    try { _vul = await _apiSend('GET', `/api/engineers/${ENG_ID}/vulns?days=365`); } catch(e){ toast(e.message); return; }
+    _vul.items.forEach(a => { a._devs = _vulDevs(a); });
+  }
+  openVuln(id);                       // 확인 상태 창이 팝업 위에 열림, 저장하면 팝업 목록도 다시 읽음
+}
+function vulPopGo(){
+  closeModal('modal-vuln-pop');
+  _vulPreset = 'unchecked';
+  const n = document.querySelector('.nav-item[data-page="vulns"]'); if(n) n.click();
+}
+setInterval(vulPopCheck, 60000);       // 포털을 9시 전에 열어 두었으면 9시에 뜬다

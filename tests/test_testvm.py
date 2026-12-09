@@ -2,6 +2,8 @@
 
 실제 Proxmox·ping·포트는 쓰지 않는다(ip_alive·port_open 을 바꿔 끼움). 운영 키 파일 대신 테스트용 암호화 키.
 """
+import json
+
 import pytest
 from cryptography.fernet import Fernet
 from fastapi import HTTPException
@@ -19,7 +21,7 @@ class FakePve:
         self.vms_ = [{"vmid": 9001, "name": "tpl-rocky9", "template": 1}, {"vmid": 9002, "name": "tpl-ubuntu24", "template": 1},
                      {"vmid": 9003, "name": "tpl-win2022", "template": 1}]
         self.fail_task = None          # 이 이름의 작업은 실패로 끝남
-        self.pending = set()           # 아직 안 끝난 작업
+        self.running = set()           # 아직 안 끝난 작업
 
     def _upid(self, what):
         self.n += 1
@@ -32,7 +34,7 @@ class FakePve:
         return next((v for v in self.vms_ if int(v["vmid"]) == int(vmid)), None)
 
     def task(self, upid):
-        if upid in self.pending:
+        if upid in self.running:
             return False, False, "running"
         what = upid.split(":")[-1]
         return (True, False, "ERROR boom") if what == self.fail_task else (True, True, "OK")
@@ -48,6 +50,14 @@ class FakePve:
         if "tags" in cfg:
             v["tags"] = cfg["tags"]
         conf = v.setdefault("conf", {})
+        if "delete" in cfg:                   # Proxmox 처럼: 주인 디스크를 빼면 unusedN, unusedN 을 지우면 볼륨 삭제
+            key = cfg["delete"]
+            val = conf.pop(key, "")
+            if key.startswith("scsi") and f"vm-{vmid}-" in val:
+                conf[f"unused{sum(k.startswith('unused') for k in conf)}"] = val.split(",")[0]
+            elif key.startswith("unused"):
+                self.freed = getattr(self, "freed", []) + [val]
+            return
         for k, val in cfg.items():           # 새 디스크 '저장소:GB' → Proxmox 처럼 vm-<번호>-disk-N 볼륨 이름으로
             if k.startswith("scsi"):
                 head, _, rest = val.partition(",")
@@ -57,6 +67,9 @@ class FakePve:
 
     def config(self, node, vmid):
         return dict(self.vm(vmid).get("conf", {}))
+
+    def pending(self, node, vmid):
+        return []
 
     def resize(self, node, vmid, disk, size):
         self.calls.append(("resize", vmid, size))
@@ -196,10 +209,10 @@ def test_vmid_skips_taken(db, eng, cfg):
 def test_waits_for_running_task_and_port(db, eng, cfg, monkeypatch):
     pve, tv = FakePve(), _req(db, eng)
     testvm.tick(db, pve)                                   # clone 요청
-    pve.pending.add(tv.task)
+    pve.running.add(tv.task)
     _run(db, pve, 3)
     assert tv.step == "cloning"
-    pve.pending.clear()
+    pve.running.clear()
     monkeypatch.setattr(testvm, "port_open", lambda ip, port: False)
     _run(db, pve, 4)
     assert (tv.status, tv.step) == ("만드는 중", "booting")
@@ -358,9 +371,10 @@ def _cmd(text="", uid="US1"):
     return {"user_id": uid, "text": text, "trigger_id": "trg"}
 
 
-def _submit(name="db", os_key="rocky9", size="small", uid="US1"):
+def _submit(name="db", os_key="rocky9", size="small", uid="US1", count="1", shared="", vip=False):
     v = {"os": {"v": {"selected_option": {"value": os_key}}}, "size": {"v": {"selected_option": {"value": size}}},
-         "name": {"v": {"value": name}}, "memo": {"v": {"value": None}}}
+         "name": {"v": {"value": name}}, "memo": {"v": {"value": None}}, "count": {"v": {"selected_option": {"value": count}}},
+         "shared": {"v": {"value": shared}}, "vip": {"v": {"selected_options": [{"value": "1"}] if vip else []}}}
     return {"type": "view_submission", "user": {"id": uid}, "view": {"state": {"values": v}}}
 
 
@@ -386,7 +400,7 @@ def test_slack_create_flow_and_progress_messages(db, eng, slack_user, cfg):
     web = FakeWeb({"US1": "me@corp.com"})
     assert slackbot.handle_command(db, web, _cmd("")) is None
     view = web.calls[-1][1]
-    assert view["callback_id"] == "testvm_create" and [b["block_id"] for b in view["blocks"][:6]] == ["os", "size", "name", "osdisk", "data", "memo"]
+    assert view["callback_id"] == "testvm_create" and [b["block_id"] for b in view["blocks"][:9]] == ["os", "size", "name", "count", "osdisk", "data", "shared", "vip", "memo"]
     assert slackbot.handle_submit(db, web, _submit("db")) is None
     tv = db.query(TestVM).one()
     assert (tv.name, tv.via, tv.slack_channel, tv.slack_ts) == ("t-db", "슬랙", "D1", tv.slack_ts) and tv.slack_ts
@@ -554,10 +568,10 @@ def test_cluster_set_member_waits_for_owner_disks(db, eng, cfg):
     pve = FakePve()
     testvm.tick(db, pve)                                    # 둘 다 복제 시작
     rows[0].step_at = rows[1].step_at                       # (같은 tick)
-    pve.pending.add(rows[0].task)                           # 1번 복제가 안 끝남 → 2번은 디스크를 못 붙이고 기다림
+    pve.running.add(rows[0].task)                           # 1번 복제가 안 끝남 → 2번은 디스크를 못 붙이고 기다림
     testvm.tick(db, pve)
     assert rows[1].step == "cloning" and "기다리는" in rows[1].error
-    pve.pending.clear()
+    pve.running.clear()
     _run(db, pve, 6)
     assert {t.status for t in rows} == {"사용 중"} and rows[1].error == ""
 
@@ -571,7 +585,7 @@ def test_cluster_set_starts_one_at_a_time(db, eng, cfg):
         busy = [t for t in rows if t.step == "starting"]
         assert len(busy) <= 1                               # 켜는 중은 늘 한 대 이하
         for t in busy:
-            pve.pending.discard(t.task)
+            pve.running.discard(t.task)
         if all(t.status == "사용 중" for t in rows):
             break
     assert {t.status for t in rows} == {"사용 중"}
@@ -584,10 +598,10 @@ def test_cluster_set_starts_one_at_a_time(db, eng, cfg):
     for _ in range(4):
         testvm.tick(db, pve)
         if rows2[0].step == "starting":
-            pve.pending.add(rows2[0].task)
+            pve.running.add(rows2[0].task)
     testvm.tick(db, pve)
     assert rows2[0].step == "starting" and rows2[1].step == "startwait" and "켜진 뒤" in rows2[1].error
-    pve.pending.clear()
+    pve.running.clear()
     _run(db, pve, 8)
     assert {t.status for t in rows2} == {"사용 중"} and rows2[1].error == ""
 
@@ -637,3 +651,284 @@ def test_slack_disks_and_set_messages(db, eng, slack_user, cfg):
     c = testvm.load_settings(db)
     assert "세트 *t-pcs* 1번" in slackbot.vm_text(rows[0], c) and "공유 10G" in slackbot.vm_text(rows[0], c)
     assert "세트" in slackbot._delete_button(rows[1])["confirm"]["text"]["text"]
+
+
+def _ready_set(db, eng, pve, count=2, shared=(10, 20)):
+    rows = testvm.request_set(db, eng.id, "pcs", "rocky9", "small", count, list(shared), data_disks=[30])
+    _run(db, pve, 14)
+    assert {t.status for t in rows} == {"사용 중"}
+    return rows
+
+
+def test_add_to_set_attaches_existing_shared_volumes(db, eng, cfg):
+    """쓰던 2대 세트에 1대 더 — 1번 VM 의 공유 볼륨을 그대로 붙인다(새로 만들지 않음 → 데이터 유지)."""
+    pve = FakePve()
+    rows = _ready_set(db, eng, pve)
+    testvm.extend_vm(db, rows[0])
+    vols = json.loads(rows[0].shared_vols)
+    made = len([c for c in pve.calls if c[0] == "config"])
+    new = testvm.add_to_set(db, rows[1])                     # 어느 줄에서 눌러도 같은 세트
+    assert new.name == "t-pcs-3" and new.group_idx == 3 and new.group_id == rows[0].group_id
+    assert new.expires_at == rows[0].expires_at and new.extend_count == 1 and new.via.endswith(testvm.ADDED)
+    _run(db, pve, 8)
+    assert new.status == "사용 중"
+    conf = [c[2] for c in pve.calls if c[0] == "config"][made:]
+    assert len(conf) == 1
+    assert [conf[0][f"scsi{i}"].split(",")[0] for i in (1, 2)] == vols           # 같은 볼륨
+    assert "serial=shared1" in conf[0]["scsi1"] and "serial=data1" in conf[0]["scsi3"]
+    assert conf[0]["scsi3"].startswith("today_pool:30")                          # 데이터 디스크는 새로
+    # 한도: 세트 최대 3대
+    with pytest.raises(HTTPException, match="3대까지"):
+        testvm.add_to_set(db, rows[0])
+    # 세트 삭제: 추가한 VM·2번 먼저, 1번(공유 디스크 주인)이 마지막
+    testvm.delete_vm(db, rows[0])
+    _run(db, pve, 12)
+    assert {t.status for t in rows + [new]} == {"삭제됨"}
+    order = [c[1] for c in pve.calls if c[0] == "destroy"]
+    assert order[-1] == int(rows[0].ext_id) and int(new.ext_id) in order[:-1]
+
+
+def test_add_to_set_rules(db, eng, cfg):
+    pve = FakePve()
+    single = _req(db, eng, "solo")
+    with pytest.raises(HTTPException, match="세트의 VM 에만"):
+        testvm.add_to_set(db, single)
+    rows = testvm.request_set(db, eng.id, "pcs", "rocky9", "small", 2, [10])
+    with pytest.raises(HTTPException, match="모두 '사용 중'"):
+        testvm.add_to_set(db, rows[0])                       # 아직 만드는 중
+    _run(db, pve, 14)
+    _req(db, eng, "solo2")                                   # 1 + 2 + 1 = 한 사람 4대 한도
+    with pytest.raises(HTTPException, match="한 사람당"):
+        testvm.add_to_set(db, rows[0])
+
+
+def test_add_to_set_failure_cleans_only_new_vm(db, eng, cfg):
+    """추가한 VM 이 실패하면 그 VM 만 정리 — 쓰던 세트(와 공유 디스크 데이터)는 그대로."""
+    pve = FakePve()
+    rows = _ready_set(db, eng, pve)
+    new = testvm.add_to_set(db, rows[0])
+    pve.fail_task = "start"
+    _run(db, pve, 10)
+    assert new.status == "실패" and new.group_id == ""           # 세트에서 떼어 냄
+    assert {t.status for t in rows} == {"사용 중"}
+    assert [c[1] for c in pve.calls if c[0] == "destroy"] == [int(new.ext_id)]
+    pve.fail_task = None
+    again = testvm.add_to_set(db, rows[0])                       # 다시 추가 가능, 같은 번호
+    assert again.name == "t-pcs-3"
+    _run(db, pve, 8)
+    assert again.status == "사용 중"
+    testvm.extend_vm(db, rows[0])                                # 실패한 VM 이 세트 연장을 막지 않음
+
+
+def _tick_all(db, pve, web, times=16):
+    for _ in range(times):
+        testvm.tick(db, pve)
+        slackbot.sync(db, web)
+
+
+def test_slack_create_set_one_message_and_add_vm(db, eng, slack_user, cfg):
+    """슬랙 만들기 창에서 VM 수 2 + 공유 디스크 → 세트, DM 은 세트 메시지 하나. 다 되면 스레드 알림 1번.
+    그 뒤 [VM 추가](또는 /testvm add) → 새 VM 은 공유 볼륨을 그대로 붙이고 자기 진행 메시지를 받는다."""
+    web, pve = FakeWeb({"US1": "me@corp.com"}), FakePve()
+    assert slackbot.handle_submit(db, web, _submit("pcs", count="2", shared="10, 20", vip=True)) is None
+    rows = db.query(TestVM).order_by(TestVM.group_idx).all()
+    assert [t.name for t in rows] == ["t-pcs-1", "t-pcs-2"] and rows[0].via == "슬랙" and rows[0].vip
+    assert testvm.gb_list(rows[0].shared_disks) == [10, 20]
+    posts = [c for c in web.calls if c[0] == "post"]
+    assert len(posts) == 1 and "클러스터 세트 *t-pcs*" in posts[0][1]["text"] and "t-pcs-2" in posts[0][1]["text"]
+    assert rows[0].slack_ts and not rows[1].slack_ts                 # 메시지 자리는 1번에만
+    _tick_all(db, pve, web)
+    assert {t.status for t in rows} == {"사용 중"}
+    threads = [c[1] for c in web.calls if c[0] == "post" and c[1].get("thread_ts")]
+    assert len(threads) == 1 and "세트 t-pcs 준비 완료" in threads[0]["text"] and rows[1].ip in threads[0]["text"]
+    last = [c[1] for c in web.calls if c[0] == "update"][-1]
+    acts = {e.get("action_id") for e in last["blocks"][1]["elements"]}
+    assert {"tv_extend", "tv_add", "tv_delete"} <= acts
+    assert secure_store.decrypt(rows[0].password) not in str(web.calls)
+    # 목록: 세트는 한 덩어리
+    lst = slackbot.handle_command(db, web, _cmd("list"))
+    assert sum("클러스터 세트" in str(b) for b in lst["blocks"]) == 1
+    # 버튼으로 VM 추가
+    n = len(web.calls)
+    msg = slackbot.handle_action(db, web, {"user": {"id": "US1"}, "actions": [{"action_id": "tv_add", "value": rows[0].id}]})
+    new = db.query(TestVM).filter(TestVM.name == "t-pcs-3").one()
+    assert "t-pcs-3" in msg and new.via == "슬랙 · " + testvm.ADDED and new.slack_ts
+    _tick_all(db, pve, web)
+    assert new.status == "사용 중"
+    conf = [c[2] for c in pve.calls if c[0] == "config" and c[1] == int(new.ext_id)][0]
+    assert [conf[f"scsi{i}"].split(",")[0] for i in (1, 2)] == json.loads(rows[0].shared_vols)
+    new_threads = [c[1] for c in web.calls[n:] if c[0] == "post" and c[1].get("thread_ts")]
+    assert [t["text"] for t in new_threads] == [f"✅ t-pcs-3 준비 완료 · IP {new.ip}"]   # 세트 메시지는 다시 알리지 않음
+    assert "t-pcs-3" in [c[1] for c in web.calls if c[0] == "update" and c[1]["ts"] == rows[0].slack_ts][-1]["text"]
+    # 3대 = 최대 → 명령으로 더 추가하면 거부, 세트 삭제 → 메시지 '삭제'
+    assert "3대까지" in slackbot.handle_command(db, web, _cmd("add pcs"))["text"]
+    slackbot.handle_action(db, web, {"user": {"id": "US1"}, "actions": [{"action_id": "tv_delete", "value": rows[1].id}]})
+    _tick_all(db, pve, web)
+    assert {t.status for t in rows + [new]} == {"삭제됨"} and rows[0].slack_ts == ""
+    assert not [v for v in pve.vms_ if not v.get("template")]
+
+
+def test_slack_set_submit_errors(db, slack_user, cfg):
+    web = FakeWeb({"US1": "me@corp.com"})
+    r = slackbot.handle_submit(db, web, _submit("pcs", count="2"))
+    assert "shared" in r["errors"]                                   # 공유 디스크 없음
+    r = slackbot.handle_submit(db, web, _submit("pcs", count="2", shared="10,x"))
+    assert "shared" in r["errors"]
+    r = slackbot.handle_submit(db, web, _submit("w", "win2022", "medium", count="2", shared="10"))
+    assert "count" in r["errors"] and "Linux" in r["errors"]["count"]
+    r = slackbot.handle_submit(db, web, _submit("one", shared="10"))
+    assert "count" in r["errors"]                                    # 단독인데 공유 디스크
+    assert "세트가 없습니다" in slackbot.handle_command(db, web, _cmd("add nope"))["text"]
+    assert db.query(TestVM).count() == 0
+
+
+def test_add_shared_disk_hotplugs_to_every_member(db, eng, cfg):
+    """쓰던 세트에 공유 디스크 추가 — 1번이 만들고 나머지는 같은 볼륨·같은 serial, VM 을 끄거나 다시 켜지 않음."""
+    pve = FakePve()
+    rows = _ready_set(db, eng, pve, count=2, shared=(10,))       # scsi1 공유, scsi2 데이터
+    n = len(pve.calls)
+    r = testvm.add_shared_disk(db, rows[1], 50, pve=pve)         # 어느 VM 에서 해도 같은 세트
+    assert r["serial"] == "shared2" and r["vms"] == ["t-pcs-1", "t-pcs-2"]
+    cfgs = [c for c in pve.calls[n:] if c[0] == "config"]
+    assert [c[1] for c in cfgs] == [int(rows[0].ext_id), int(rows[1].ext_id)]
+    own, peer = cfgs[0][2]["scsi3"], cfgs[1][2]["scsi3"]          # 빈 자리(데이터 디스크 다음)
+    assert own.startswith("today_pool:50,") and "serial=shared2" in own
+    vols = json.loads(rows[0].shared_vols)
+    assert len(vols) == 2 and peer.startswith(vols[1] + ",") and "serial=shared2" in peer
+    assert not [c for c in pve.calls[n:] if c[0] in ("stop", "start", "destroy")]
+    assert testvm.gb_list(rows[0].shared_disks) == [10, 50] == testvm.gb_list(rows[1].shared_disks)
+    # 그 뒤 VM 을 추가하면 새 공유 디스크까지 붙는다
+    new = testvm.add_to_set(db, rows[0])
+    m = len(pve.calls)
+    _run(db, pve, 8)
+    conf = [c[2] for c in pve.calls[m:] if c[0] == "config"][0]
+    assert [conf[f"scsi{i}"].split(",")[0] for i in (1, 2)] == vols and "serial=shared2" in conf["scsi2"]
+    assert new.status == "사용 중"
+
+
+def test_add_shared_disk_rules_and_partial_failure(db, eng, cfg):
+    pve = FakePve()
+    single = _req(db, eng, "solo")
+    with pytest.raises(HTTPException, match="세트의 VM 에만"):
+        testvm.add_shared_disk(db, single, 10, pve=pve)
+    rows = testvm.request_set(db, eng.id, "pcs", "rocky9", "small", 2, [100, 100])
+    with pytest.raises(HTTPException, match="모두 '사용 중'"):
+        testvm.add_shared_disk(db, rows[0], 10, pve=pve)
+    _run(db, pve, 14)
+    with pytest.raises(HTTPException, match="1~100GB"):
+        testvm.add_shared_disk(db, rows[0], 101, pve=pve)
+    testvm.add_shared_disk(db, rows[0], 100, pve=pve)            # 100+100+100 = 300GB 딱 맞음
+    with pytest.raises(HTTPException, match="합계는 300GB"):
+        testvm.add_shared_disk(db, rows[0], 1, pve=pve)
+
+    class PeerFails(FakePve):
+        def configure(self, node, vmid, **c):
+            if vmid == int(rows[1].ext_id) and any(k.startswith("scsi") for k in c):
+                raise PveError("Proxmox 500: hotplug failed")
+            return super().configure(node, vmid, **c)
+    bad = PeerFails(); bad.vms_ = pve.vms_; bad.calls = pve.calls
+    c = testvm.load_settings(db); c["disks"]["shared_total_gb"] = 400; testvm.save_settings(db, c)
+    with pytest.raises(HTTPException, match="t-pcs-2 에 붙이지 못했습니다"):
+        testvm.add_shared_disk(db, rows[0], 10, pve=bad)
+    assert rows[1].status == "사용 중" and "shared4" in rows[1].error        # 지우지 않고 오류만
+    assert not [x for x in bad.calls if x[0] == "destroy"]
+    kinds = [l.kind for l in db.query(LabAccessLog).all()]
+    assert "공유 디스크 추가" in kinds and "공유 디스크 추가 실패" in kinds
+
+
+def test_slack_shared_disk_command_button_and_form(db, eng, slack_user, cfg, monkeypatch):
+    web, pve = FakeWeb({"US1": "me@corp.com"}), FakePve()
+    monkeypatch.setattr(testvm, "platform", lambda db, cfg: pve)
+    assert slackbot.handle_submit(db, web, _submit("pcs", count="2", shared="10")) is None
+    rows = db.query(TestVM).order_by(TestVM.group_idx).all()
+    _tick_all(db, pve, web)
+    last = [c[1] for c in web.calls if c[0] == "update"][-1]
+    assert "tv_disk" in {e.get("action_id") for e in last["blocks"][1]["elements"]}
+    # 명령
+    assert "예:" in slackbot.handle_command(db, web, _cmd("disk pcs"))["text"]
+    r = slackbot.handle_command(db, web, _cmd("disk pcs 20GB"))
+    assert "shared2 (20GB)" in r["text"] and testvm.gb_list(rows[1].shared_disks) == [10, 20]
+    slackbot.sync(db, web)
+    assert "공유 10+20G" in [c[1] for c in web.calls if c[0] == "update"][-1]["text"]   # 세트 메시지도 고침
+    # 버튼 → 크기 창 → 제출
+    slackbot.handle_action(db, web, {"user": {"id": "US1"}, "trigger_id": "t2", "actions": [{"action_id": "tv_disk", "value": rows[1].id}]})
+    view = [c[1] for c in web.calls if c[0] == "views_open"][-1]
+    assert view["callback_id"] == "testvm_disk" and view["private_metadata"] == rows[0].id and "shared3" in str(view)
+    sub = {"type": "view_submission", "user": {"id": "US1"},
+           "view": {**view, "state": {"values": {"gb": {"v": {"value": "500"}}}}}}
+    assert "gb" in slackbot.handle_submit(db, web, sub)["errors"]                     # 규칙 오류는 창에
+    sub["view"]["state"]["values"]["gb"]["v"]["value"] = "30"
+    assert slackbot.handle_submit(db, web, sub) is None
+    note = [c[1] for c in web.calls if c[0] == "post"][-1]
+    assert note.get("thread_ts") == rows[0].slack_ts and "shared3 (30GB)" in note["text"]
+    assert testvm.gb_list(rows[0].shared_disks) == [10, 20, 30]
+
+
+def test_remove_shared_disk_detaches_peers_then_deletes_on_owner(db, eng, cfg):
+    """공유 디스크 삭제 — 다른 VM 에서 먼저 떼고 1번에서 빼서 볼륨까지 지움. 남은 디스크 번호는 그대로."""
+    pve = FakePve()
+    rows = _ready_set(db, eng, pve, count=2, shared=(10, 20, 30))
+    vols = json.loads(rows[0].shared_vols)
+    n = len(pve.calls)
+    r = testvm.remove_shared_disk(db, rows[1], "shared2", pve=pve)
+    assert r["serial"] == "shared2" and r["gb"] == 20
+    dels = [(c[1], c[2]["delete"]) for c in pve.calls[n:] if c[0] == "config" and "delete" in c[2]]
+    assert dels[0][0] == int(rows[1].ext_id)                                 # 다른 VM 먼저
+    assert [d[1][:6] for d in dels[1:]] == ["scsi2", "unused"] and dels[1][0] == int(rows[0].ext_id)
+    assert pve.freed == [vols[1]]                                             # 볼륨은 한 번만, 그 볼륨만
+    assert not [c for c in pve.calls[n:] if c[0] in ("stop", "start")]
+    assert testvm.gb_list(rows[0].shared_disks) == [10, 0, 30] == testvm.gb_list(rows[1].shared_disks)
+    assert json.loads(rows[0].shared_vols) == [vols[0], "", vols[2]]
+    assert "공유 10+30G" in testvm.disk_text(rows[0], testvm.load_settings(db))
+    with pytest.raises(HTTPException, match="shared2 라는 공유 디스크가 없습니다"):
+        testvm.remove_shared_disk(db, rows[0], 2, pve=pve)
+    # 새로 추가하면 다음 번호(shared4), 나중에 더한 VM 은 남은 디스크를 같은 번호로
+    assert testvm.add_shared_disk(db, rows[0], 5, pve=pve)["serial"] == "shared4"
+    new = testvm.add_to_set(db, rows[0])
+    m = len(pve.calls)
+    _run(db, pve, 8)
+    conf = [c[2] for c in pve.calls[m:] if c[0] == "config"][0]
+    serials = sorted(v.split("serial=")[1] for k, v in conf.items() if k.startswith("scsi") and "serial=shared" in v)
+    assert serials == ["shared1", "shared3", "shared4"] and new.status == "사용 중"
+    testvm.remove_shared_disk(db, rows[0], 4, pve=pve)
+    testvm.remove_shared_disk(db, rows[0], 3, pve=pve)                       # 3대 모두에서 떼고 지움
+    with pytest.raises(HTTPException, match="마지막 공유 디스크"):
+        testvm.remove_shared_disk(db, rows[0], 1, pve=pve)
+
+
+def test_remove_shared_disk_keeps_volume_if_peer_detach_fails(db, eng, cfg):
+    pve = FakePve()
+    rows = _ready_set(db, eng, pve, count=2, shared=(10, 20))
+
+    class Stuck(FakePve):
+        def pending(self, node, vmid):
+            return [{"key": "scsi2", "pending": 1}]
+        def configure(self, node, vmid, **c):
+            if "delete" in c and vmid == int(rows[1].ext_id):
+                self.calls.append(("config", vmid, c))        # 빠지지 않고 '재시작 후 적용'으로 남음
+                return
+            return super().configure(node, vmid, **c)
+    bad = Stuck(); bad.vms_ = pve.vms_
+    with pytest.raises(HTTPException, match="t-pcs-2 에서 shared2 를 떼지 못해"):
+        testvm.remove_shared_disk(db, rows[0], 2, pve=bad)
+    assert not getattr(bad, "freed", []) and "재시작 후 적용" in rows[1].error
+    assert testvm.gb_list(rows[0].shared_disks) == [10, 20]                  # 1번은 그대로
+    assert not [c for c in bad.calls if c[0] == "config" and c[1] == int(rows[0].ext_id) and "delete" in c[2]]
+
+
+def test_slack_diskrm_warns_then_deletes(db, eng, slack_user, cfg, monkeypatch):
+    web, pve = FakeWeb({"US1": "me@corp.com"}), FakePve()
+    monkeypatch.setattr(testvm, "platform", lambda db, cfg: pve)
+    assert slackbot.handle_submit(db, web, _submit("pcs", count="2", shared="10,20")) is None
+    rows = db.query(TestVM).order_by(TestVM.group_idx).all()
+    _tick_all(db, pve, web)
+    assert "예:" in slackbot.handle_command(db, web, _cmd("diskrm pcs"))["text"]
+    assert "shared5 가 없습니다" in slackbot.handle_command(db, web, _cmd("diskrm pcs shared5"))["text"]
+    r = slackbot.handle_command(db, web, _cmd("diskrm pcs shared2"))
+    assert "영구 삭제" in str(r["blocks"]) and testvm.gb_list(rows[0].shared_disks) == [10, 20]   # 경고만, 아직 안 지움
+    btn = r["blocks"][1]["elements"][0]
+    assert btn["style"] == "danger" and "confirm" in btn
+    msg = slackbot.handle_action(db, web, {"user": {"id": "US1"}, "actions": [{"action_id": "tv_diskrm", "value": btn["value"]}]})
+    assert "shared2 (20GB)" in msg and testvm.gb_list(rows[0].shared_disks) == [10, 0]
+    assert "마지막 공유 디스크" in slackbot.handle_action(db, web, {"user": {"id": "US1"}, "actions": [
+        {"action_id": "tv_diskrm", "value": f"{rows[0].id}|1"}]})
