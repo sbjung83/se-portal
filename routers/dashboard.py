@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, date
 from routers.technotes import support_only
 from routers.sites import check_missing, contract_days, CONTRACT_WARN
 from routers.projects import _docs
-from routers import gcal, licenses, vulns
+from routers import gcal, licenses, vulns, issuedocs
 import eos_match
 import support
 
@@ -130,6 +130,9 @@ def _todo(db, eng_id, sites, today):
     oldest = lambda rows, col: min(getattr(r, col)[:10] for r in rows)
     add("late_sched", "지연된 점검", len(late_s), f"가장 오래된 일정 {oldest(late_s, 'sched_date')}" if late_s else "", "schedule-mgmt")
     add("late_plan", "지연된 기술지원", len(late_w), f"가장 오래된 일정 {oldest(late_w, 'work_date')}" if late_w else "", "work-plan")
+    # 1-1) 이슈 문서 중 '후속 조치 남음' (routers/issuedocs.py) → 작업 이슈 화면의 후속 조치 탭
+    n_fu, fu_day = issuedocs.follow_count(db, eng_id)
+    add("issue_follow", "작업 이슈 후속 조치", n_fu, f"가장 오래된 작업 {fu_day}" if fu_day else "", "work-issues", "follow")
     # 2-0) 캘린더 가져오기: 하루 넘게 실패 중 / '확인 대기'(포털에 아직 등록 안 됨 — 주간보고서에서 빠짐)
     trouble = gcal.sync_trouble(db.query(gcal.CalendarLink).filter(gcal.CalendarLink.engineer_id == eng_id).first())
     if trouble:

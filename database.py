@@ -132,6 +132,22 @@ class EntryDevice(Base):
     device_id = Column(String, ForeignKey("devices.id"), primary_key=True, index=True)
     pos       = Column(Integer, default=0)
 
+class EntryFile(Base):
+    """점검·기술지원·장애처리 입력(entries)에 붙인 '이슈 문서' (작업 중 생긴 이슈를 정리한 워드·PDF·캡처 등, routers/issuedocs.py).
+    entry_id 는 FK 가 아니다 — 입력 id 가 바뀌면(rekey) 따라가고, 입력이 없어진 줄은 시작할 때 _prune_entry_files 가 파일과 함께 지운다.
+    파일은 uploads/<engineer_id>/entries/<stored_name>. text = 검색용 본문(워드·텍스트만), follow_up = 후속 조치 남음."""
+    __tablename__ = "entry_files"
+    id          = Column(String, primary_key=True)
+    engineer_id = Column(String, ForeignKey("engineers.id"), nullable=False, index=True)
+    entry_id    = Column(String, nullable=False, index=True)
+    filename    = Column(String, nullable=False)   # 올린 파일의 원래 이름
+    stored_name = Column(String, nullable=False)   # 서버에 저장된 이름 (uuid + 확장자)
+    size        = Column(Integer, default=0)
+    text        = Column(Text, default="")         # 검색용 본문
+    follow_up   = Column(Boolean, default=False)   # 후속 조치 남음 → 대시보드 '확인할 것'
+    follow_note = Column(String, default="")       # 후속 조치 한 줄 메모
+    uploaded_at = Column(String, default="")       # "YYYY-MM-DD HH:MM"
+
 class SupportContract(Base):
     """장비 지원 계약 (사이트별). kind = 워런티(신규 납품) / 백계약(파트만 벤더 계약) / 자체 유지보수(자체 부품).
     장비는 support_contract_devices 로 여러 대 연결. 장비의 지금 지원 = support.device_support()."""
@@ -907,6 +923,7 @@ def init_db():
     # ↑ 여기까지 예전 방식(_ensure_column)의 열 추가 — 새로 붙이지 말 것. 이후 스키마 변경은 migrations/ 에
     _migrate(engine, was_empty)
     _prune_entry_devices()
+    _prune_entry_files()
     _ensure_admin()
     _encrypt_access_passwords()
 
@@ -1248,6 +1265,7 @@ def rekey(db, e, new_id):
         return
     db.flush()
     db.query(EntryDevice).filter(EntryDevice.entry_id == old).update({"entry_id": new_id}, synchronize_session=False)
+    db.query(EntryFile).filter(EntryFile.entry_id == old).update({"entry_id": new_id}, synchronize_session=False)
     e.id = new_id
     db.flush()
 
@@ -1283,6 +1301,7 @@ def attach_incident(db, inc: Incident, target) -> Incident:
     if not db.query(EntryDevice).filter(EntryDevice.entry_id == dst.id).first():
         for r in db.query(EntryDevice).filter(EntryDevice.entry_id == src.id).all():
             db.add(EntryDevice(entry_id=dst.id, device_id=r.device_id, pos=r.pos))
+    db.query(EntryFile).filter(EntryFile.entry_id == src.id).update({"entry_id": dst.id}, synchronize_session=False)
     db.delete(src)
     return Incident(dst)
 
@@ -1342,6 +1361,24 @@ def _drop_entry_links(session, ctx):
     gone = [o.id for o in session.deleted if isinstance(o, Entry)]
     if gone:
         session.connection().execute(_sa_delete(EntryDevice).where(EntryDevice.entry_id.in_(gone)))
+
+
+UPLOAD_ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "uploads")
+
+def entry_file_path(engineer_id: str, stored_name: str) -> str:
+    return os.path.join(UPLOAD_ROOT, engineer_id, "entries", stored_name)
+
+
+def _prune_entry_files():
+    """입력이 없어진 이슈 문서(입력 삭제·사이트 삭제 등)를 파일과 함께 지운다."""
+    with engine.begin() as conn:
+        rows = conn.exec_driver_sql("SELECT id, engineer_id, stored_name FROM entry_files "
+                                    "WHERE entry_id NOT IN (SELECT id FROM entries)").fetchall()
+        for fid, eng, stored in rows:
+            path = entry_file_path(eng, stored)
+            if stored and os.path.isfile(path):
+                os.remove(path)
+            conn.exec_driver_sql("DELETE FROM entry_files WHERE id = ?", (fid,))
 
 
 def _prune_entry_devices():

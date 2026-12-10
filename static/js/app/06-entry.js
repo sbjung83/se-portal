@@ -74,7 +74,7 @@ document.addEventListener('mousedown', e => {      // 목록 밖을 누르면 �
 });
 function entryDevToggle(id){ _entryDevSel.has(id) ? _entryDevSel.delete(id) : _entryDevSel.add(id); _entryDrawDevs(); }
 function _entryTypes(){ return [...document.querySelectorAll('#wp-types input:checked')].filter(c => c.value && c.id !== 'wp-percall').map(c => c.value); }
-let _entryTab = '';          // 펼쳐 놓은 탭 ('' = 접힘 | plan | report)
+let _entryTab = '';          // 펼쳐 놓은 탭 ('' = 접힘 | plan | report | docs)
 let _entryHadInc = false;    // 직전에 '장애처리'가 체크되어 있었는지
 let _entryIncId = '';        // 열 때 이미 저장되어 있던 장애처리 보고서 id
 let _entryHasPlan = false;
@@ -125,8 +125,10 @@ function entryTab(name, force){
   _entryTab = (!force && _entryTab === name) ? '' : name;
   $('wp-pane-plan').style.display = _entryTab === 'plan' ? '' : 'none';
   $('wp-pane-report').style.display = _entryTab === 'report' ? '' : 'none';
+  $('wp-pane-docs').style.display = _entryTab === 'docs' ? '' : 'none';
   $('wp-tab-plan').classList.toggle('active', _entryTab === 'plan');
   $('wp-tab-report').classList.toggle('active', _entryTab === 'report');
+  $('wp-tab-docs').classList.toggle('active', _entryTab === 'docs');
   $('wp-plan').classList.toggle('open', !!_entryTab);
   if(_entryTab === 'plan') document.querySelectorAll('#wp-mop textarea, #wp-pane-plan textarea.ta-grow').forEach(mopGrow);
   _entryMarkTabs();
@@ -234,7 +236,8 @@ async function openEntry(id, types = ['기술지원'], tab){
   const planFilled = !!(e.prerequisites || e.mop_content || e.verification || e.rollback_plan || (e.impact && e.impact !== '없음'));
   _entryTab = '';
   entryTypesChanged();
-  entryTab(hasInc && (tab === 'report' || !planFilled) ? 'report' : planFilled ? 'plan' : '', true);
+  entryTab(tab === 'docs' ? 'docs' : hasInc && (tab === 'report' || !planFilled) ? 'report' : planFilled ? 'plan' : '', true);
+  entryDocsLoad();
   openModal('modal-add-workplan');
 }
 

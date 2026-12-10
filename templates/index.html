@@ -121,6 +121,9 @@
       <div class="nav-item" data-page="service-history">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>서비스 지원 이력
       </div>
+      <div class="nav-item" data-page="work-issues">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="11" x2="12" y2="15"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>작업 이슈
+      </div>
       <div class="nav-item" data-page="weekly-report">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>주간보고서
       </div>
@@ -415,6 +418,23 @@
         </div>
         <div id="inc-list"></div>
       </div>
+    </div>
+
+    <!-- 작업 이슈 (이슈 문서 모아 보기, 27-issuedocs.js) -->
+    <div class="page" id="page-work-issues">
+      <div class="page-title">작업 이슈</div>
+      <div class="sh-month sm-panel">
+        <div class="sm-panel-head">
+          <span class="sm-panel-title">이슈 문서</span>
+          <div class="svh-tabs" id="wi-tabs"></div>
+          <input type="text" id="wi-q" class="pj-search" placeholder="문서 내용·사이트·작업 검색" title="파일 이름 · 워드·텍스트 본문 · 사이트 · 작업 제목 · 후속 조치 메모로 찾습니다 (띄어 쓴 말은 모두 들어간 것)">
+          <span style="flex:1"></span>
+          <span id="wi-info" class="sm-panel-info"></span>
+        </div>
+        <div id="wi-list"></div>
+      </div>
+      <div id="wi-page" class="pagination"></div>
+      <div class="cp-note" style="margin-top:10px">이슈 문서는 점검 · 기술지원 · 장애처리 목록에서 줄을 열고 <b>이슈 문서</b> 탭에서 올립니다. 워드(.docx)·PDF·그림·텍스트는 화면에서 바로 보고, 한글(.hwp)은 PDF 로 저장해 올리면 볼 수 있습니다.</div>
     </div>
 
     <!-- 서비스 지원 이력 -->
@@ -1571,6 +1591,17 @@
   </div>
 </div>
 
+<!-- 이슈 문서 보기 (27-issuedocs.js) -->
+<div class="overlay" id="modal-issue-doc">
+  <div class="modal modal-lg">
+    <div class="modal-head"><div class="modal-title" id="idoc-title">이슈 문서</div>
+      <div style="display:flex;gap:6px"><button class="btn btn-sm" id="idoc-print" onclick="idocPrint()">인쇄</button><button class="btn btn-sm" onclick="idocDownload()">원본 받기</button><button class="btn btn-sm" onclick="closeModal('modal-issue-doc')">✕</button></div></div>
+    <div class="idoc-meta" id="idoc-meta"></div>
+    <div class="idoc-follow" id="idoc-follow"></div>
+    <div class="idoc-body" id="idoc-body"></div>
+  </div>
+</div>
+
 <!-- 점검 일정 · 기술지원 공통 입력 창 (routers/entries.py) -->
 <div class="overlay" id="modal-add-workplan">
   <div class="modal modal-lg">
@@ -1632,6 +1663,7 @@
       <div class="en-tabs">
         <button type="button" class="en-tab" id="wp-tab-plan" onclick="entryTab('plan')">세부 작업계획<i class="en-dot" title="작성된 내용 있음"></i></button>
         <button type="button" class="en-tab en-tab-inc" id="wp-tab-report" onclick="entryTab('report')">장애처리 보고서<i class="en-dot" title="작성된 내용 있음"></i></button>
+        <button type="button" class="en-tab" id="wp-tab-docs" onclick="entryTab('docs')">이슈 문서<span class="en-cnt" id="wp-docs-cnt"></span></button>
         <span class="en-hint" id="wp-tab-hint"></span>
       </div>
       <div class="en-plan-body" id="wp-pane-plan" style="display:none">
@@ -1675,6 +1707,12 @@
           <button type="button" class="btn btn-sm" style="margin-top:6px" onclick="incAddPart()">+ 파트 추가</button>
         </div>
         <div class="form-row" style="margin-bottom:0"><label>재발 방지 대책</label><textarea id="inc-prevention" style="min-height:60px" placeholder="재발 방지를 위한 후속 조치를 기재합니다."></textarea></div>
+      </div>
+      <div class="en-plan-body" id="wp-pane-docs" style="display:none">
+        <div class="pj-tbar"><span class="pj-tbar-t" id="wp-docs-info">작업 중 생긴 이슈를 정리한 문서(워드·PDF·캡처)를 이 일정에 붙여 둡니다.</span>
+          <button type="button" class="btn btn-primary btn-sm" id="wp-docs-up" onclick="$('wp-docs-file').click()">+ 이슈 문서 올리기</button>
+          <input type="file" id="wp-docs-file" multiple style="display:none" onchange="entryDocsUpload(this.files)"></div>
+        <div id="wp-docs-list"></div>
       </div>
     </div>
 
@@ -2148,32 +2186,33 @@
 <div class="toast" id="toast"></div>
 
 <!-- 화면 스크립트: static/js/app/ 를 번호 순서대로 (일반 script — 전역 함수 공유, 99-boot 가 마지막). 바꾸면 v 를 함께 올린다 -->
-<script src="/static/js/app/01-core.js?v=217"></script>
-<script src="/static/js/app/02-dashboard.js?v=217"></script>
-<script src="/static/js/app/03-checklist.js?v=217"></script>
-<script src="/static/js/app/04-sites.js?v=217"></script>
-<script src="/static/js/app/05-svc-common.js?v=217"></script>
-<script src="/static/js/app/06-entry.js?v=217"></script>
-<script src="/static/js/app/07-incidents.js?v=217"></script>
-<script src="/static/js/app/08-svc-history.js?v=217"></script>
-<script src="/static/js/app/09-weekly.js?v=217"></script>
-<script src="/static/js/app/10-schedules.js?v=217"></script>
-<script src="/static/js/app/11-projects.js?v=217"></script>
-<script src="/static/js/app/12-technotes.js?v=217"></script>
-<script src="/static/js/app/13-gcal.js?v=217"></script>
-<script src="/static/js/app/14-admin.js?v=217"></script>
-<script src="/static/js/app/15-lab.js?v=217"></script>
-<script src="/static/js/app/16-docs.js?v=217"></script>
-<script src="/static/js/app/17-eos.js?v=217"></script>
-<script src="/static/js/app/18-licenses.js?v=217"></script>
-<script src="/static/js/app/19-project-detail.js?v=217"></script>
-<script src="/static/js/app/20-san.js?v=217"></script>
-<script src="/static/js/app/21-team-report.js?v=217"></script>
-<script src="/static/js/app/22-racks.js?v=217"></script>
-<script src="/static/js/app/23-contracts.js?v=217"></script>
-<script src="/static/js/app/24-rack-print.js?v=217"></script>
-<script src="/static/js/app/25-vulns.js?v=217"></script>
-<script src="/static/js/app/26-testvm.js?v=217"></script>
-<script src="/static/js/app/99-boot.js?v=217"></script>
+<script src="/static/js/app/01-core.js?v=218"></script>
+<script src="/static/js/app/02-dashboard.js?v=218"></script>
+<script src="/static/js/app/03-checklist.js?v=218"></script>
+<script src="/static/js/app/04-sites.js?v=218"></script>
+<script src="/static/js/app/05-svc-common.js?v=218"></script>
+<script src="/static/js/app/06-entry.js?v=218"></script>
+<script src="/static/js/app/07-incidents.js?v=218"></script>
+<script src="/static/js/app/08-svc-history.js?v=218"></script>
+<script src="/static/js/app/09-weekly.js?v=218"></script>
+<script src="/static/js/app/10-schedules.js?v=218"></script>
+<script src="/static/js/app/11-projects.js?v=218"></script>
+<script src="/static/js/app/12-technotes.js?v=218"></script>
+<script src="/static/js/app/13-gcal.js?v=218"></script>
+<script src="/static/js/app/14-admin.js?v=218"></script>
+<script src="/static/js/app/15-lab.js?v=218"></script>
+<script src="/static/js/app/16-docs.js?v=218"></script>
+<script src="/static/js/app/17-eos.js?v=218"></script>
+<script src="/static/js/app/18-licenses.js?v=218"></script>
+<script src="/static/js/app/19-project-detail.js?v=218"></script>
+<script src="/static/js/app/20-san.js?v=218"></script>
+<script src="/static/js/app/21-team-report.js?v=218"></script>
+<script src="/static/js/app/22-racks.js?v=218"></script>
+<script src="/static/js/app/23-contracts.js?v=218"></script>
+<script src="/static/js/app/24-rack-print.js?v=218"></script>
+<script src="/static/js/app/25-vulns.js?v=218"></script>
+<script src="/static/js/app/26-testvm.js?v=218"></script>
+<script src="/static/js/app/27-issuedocs.js?v=218"></script>
+<script src="/static/js/app/99-boot.js?v=218"></script>
 </body>
 </html>

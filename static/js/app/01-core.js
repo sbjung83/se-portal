@@ -335,6 +335,7 @@ document.querySelectorAll('.nav-item').forEach(el=>{
     if(page==='work-plan')      renderWorkPlans();
     if(page==='incidents')      renderIncidents();
     if(page==='service-history') renderServiceHistory();
+    if(page==='work-issues') renderWorkIssues();
     if(page==='weekly-report')  renderWeeklyReport();
     if(page==='team-report')    renderTeamReport();
     if(page==='dev-checklist')  loadDevChecklist();

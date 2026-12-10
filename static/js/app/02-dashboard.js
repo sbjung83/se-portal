@@ -110,6 +110,7 @@ function dashTodoGo(i){
   if(t.go === 'weekly-report') _wrStart = t.arg;
   if(t.go === 'team-report') _trStart = t.arg;
   if(t.go === 'vulns') _vulPreset = t.arg;   // unchecked = 내 장비·미확인·30일, action = 조치 필요
+  if(t.go === 'work-issues') _wiFollow = t.arg === 'follow';   // 작업 이슈: 후속 조치 탭
   document.querySelector(`.nav-item[data-page="${t.go}"]`)?.click();   // 메뉴 클릭과 같게(주소 #화면 남김)
 }
 function renderDashWeek(){

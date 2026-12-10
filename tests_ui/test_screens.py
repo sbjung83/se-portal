@@ -310,3 +310,57 @@ def test_testvm_tab_and_windows(page):
     assert "일" in page.inner_text("#tvh-rules")
     page.evaluate("() => labTab('servers')")
     _check(page, "테스트 VM 탭")
+
+
+def _tiny_docx() -> str:
+    """제목·표가 있는 가장 작은 워드 파일 (base64) — 이슈 문서 보기 창 확인용."""
+    import base64, io, zipfile
+    W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+    R = "http://schemas.openxmlformats.org/package/2006/relationships"
+    body = ('<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>OS 업그레이드 이슈</w:t></w:r></w:p>'
+            '<w:p><w:r><w:t>재부팅 후 multipath 경로 누락</w:t></w:r></w:p>'
+            '<w:tbl><w:tr><w:tc><w:p><w:r><w:t>조치</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>드라이버 재설치</w:t></w:r></w:p></w:tc></w:tr></w:tbl>')
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("[Content_Types].xml", '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                   '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>'
+                   '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+                   '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>')
+        z.writestr("_rels/.rels", f'<?xml version="1.0"?><Relationships xmlns="{R}"><Relationship Id="rId1" '
+                   'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')
+        z.writestr("word/_rels/document.xml.rels", f'<?xml version="1.0"?><Relationships xmlns="{R}"><Relationship Id="rId1" '
+                   'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>')
+        z.writestr("word/styles.xml", f'<w:styles {W}><w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/></w:style></w:styles>')
+        z.writestr("word/document.xml", f'<?xml version="1.0"?><w:document {W}><w:body>{body}</w:body></w:document>')
+    return base64.b64encode(buf.getvalue()).decode()
+
+
+def test_issue_docs(page):
+    """입력 창 '이슈 문서' 탭 → 올리기 → 보기 창(워드 → HTML) → 작업 이슈 화면·후속 조치."""
+    page.evaluate("id => openEntry(id, null, 'docs')", page.info["entry"])
+    _settle(page)
+    assert page.is_visible("#wp-pane-docs") and page.is_enabled("#wp-docs-up")
+    page.evaluate("""b64 => { const bin = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+        return entryDocsUpload([new File([bin], '이슈정리.docx')]); }""", _tiny_docx())
+    _settle(page)
+    assert "이슈정리.docx" in page.inner_text("#wp-docs-list") and page.inner_text("#wp-docs-cnt").strip() == "1"
+    page.click("#wp-docs-list tbody tr")
+    _settle(page)
+    assert page.is_visible("#modal-issue-doc")
+    assert page.locator("#idoc-body h1").inner_text() == "OS 업그레이드 이슈" and "드라이버 재설치" in page.inner_text("#idoc-body table")
+    page.click("#idoc-follow .idoc-fu")                     # 후속 조치 남음
+    _settle(page)
+    assert "후속 조치 남음" in page.inner_text("#idoc-follow")
+    page.evaluate("() => document.querySelectorAll('.overlay.open').forEach(o => closeModal(o.id))")
+    page.evaluate("p => _navTo(p)", "work-issues")
+    _settle(page)
+    assert "이슈정리.docx" in page.inner_text("#wi-list") and "후속 조치 남음 1" in page.inner_text("#wi-tabs")
+    page.fill("#wi-q", "multipath")
+    page.wait_for_timeout(500)
+    _settle(page)
+    assert "multipath" in page.inner_text("#wi-list")
+    page.fill("#wi-q", "")
+    page.evaluate("p => _navTo(p)", "schedule-mgmt")
+    _settle(page)
+    assert page.locator("#page-schedule-mgmt .idoc-badge").count() == 1
+    _check(page, "이슈 문서")

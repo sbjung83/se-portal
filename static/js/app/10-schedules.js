@@ -91,7 +91,7 @@ function drawSchedMgmt(){
     return `<tr class="${isDone ? 'done' : ''} ${day === today ? 'today' : ''}" onclick="openEditSched('${s.id}')" style="cursor:pointer">
       ${_svcDate(day, time, isDone, today)}
       <td class="sm-s" title="${esc(s.site_name)}${s.lead ? ` — ${s.lead_kind || '동행'}, 담당 ` + esc(s.lead) : ''}">${esc(s.site_name)}</td>
-      <td class="sm-t">${esc(s.title)}${_svcReview(s.id)}${s.memo ? `<div class="wp-purpose" title="${esc(s.memo)}">${esc(s.memo)}</div>` : ''}</td>
+      <td class="sm-t">${esc(s.title)}${_svcReview(s.id)}${_svcDocs(s.id)}${s.memo ? `<div class="wp-purpose" title="${esc(s.memo)}">${esc(s.memo)}</div>` : ''}</td>
       <td class="c"><div class="svc-kind"><span class="badge ${SCHED_TYPE_CLS[s.sched_type] || 'b-gray'}" title="점검 유형">${esc(s.sched_type || '-')}</span>${(s.extra_types || []).map(t => _svcKind(t)).join('')}${_svcIncLink(s.id)}${_leadBadge(s)}${_pcBadge(s)}</div></td>
       <td class="wp-worker" title="${esc(worker)}">${esc(worker || '-')}</td>
       ${_svcCheck(isDone, `toggleSchedStatusMgmt('${s.id}')`)}

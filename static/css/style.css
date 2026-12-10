@@ -1850,3 +1850,34 @@ th.act-h.r{text-align:right}
 .vp-note{font-size:13px;color:var(--slate-600);line-height:1.6;margin:0 0 12px}
 #vp-list .vul-site{font-size:12px;color:var(--slate-600);margin-top:2px}
 #vp-list .vul-site b{color:var(--slate-800);font-weight:600}
+/* 이슈 문서 (27-issuedocs.js) — 입력 창 탭·목록 배지·보기 창·작업 이슈 화면 */
+.en-cnt{font-size:12px;font-weight:700;color:var(--accent)}
+.badge.idoc-badge{margin-left:6px;vertical-align:1px;cursor:pointer}
+button.badge.idoc-fu{border:none;cursor:pointer;font-family:inherit}
+.idoc-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#wp-pane-docs .pj-tbar{margin-bottom:8px}
+#wp-pane-docs .cl-panel{margin:0}
+.wi-entry{color:var(--slate-800);text-decoration:none;font-weight:600}
+.wi-entry:hover{color:var(--accent);text-decoration:underline}
+.wi-kinds{margin-top:3px;justify-content:flex-start}
+#wi-list .cl-act,#wp-docs-list .cl-act{white-space:nowrap}
+.idoc-meta{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:13px;color:var(--slate-600);margin:0 0 8px}
+.idoc-meta a{color:var(--accent);text-decoration:none;font-weight:600}
+.idoc-meta .idoc-up{margin-left:auto;font-size:12px;color:var(--slate-400)}
+.idoc-follow{display:flex;align-items:center;gap:8px;margin-bottom:12px}
+.idoc-note{flex:1;font-size:12.5px;padding:5px 9px}
+.idoc-body{border:1px solid var(--line);border-radius:8px;background:var(--card-bg);padding:22px 28px;max-height:68vh;overflow:auto;font-size:13.5px;line-height:1.7;color:var(--text)}
+.idoc-body h1{font-size:19px;margin:0 0 12px}
+.idoc-body h2{font-size:16px;margin:20px 0 8px;padding-bottom:4px;border-bottom:1px solid var(--line)}
+.idoc-body h3{font-size:14.5px;margin:16px 0 6px}
+.idoc-body p{margin:0 0 8px}
+.idoc-body ul,.idoc-body ol{margin:0 0 8px;padding-left:22px}
+.idoc-body table{border-collapse:collapse;width:100%;margin:8px 0 12px;font-size:13px}
+.idoc-body td,.idoc-body th{border:1px solid var(--line);padding:6px 9px;vertical-align:top}
+.idoc-body th,.idoc-body tr:first-child td strong{background:var(--head-bg)}
+.idoc-body img{max-width:100%;height:auto;border:1px solid var(--line);border-radius:4px;margin:4px 0}
+.idoc-body pre{white-space:pre-wrap;word-break:break-all;font-family:Consolas,'D2Coding',monospace;font-size:12.5px;margin:0}
+.idoc-body.idoc-pdf{padding:0;overflow:hidden}
+.idoc-body.idoc-pdf iframe{width:100%;height:68vh;border:0;display:block}
+.idoc-body.idoc-image{text-align:center;background:var(--page-bg)}
+.idoc-body .empty{padding:30px 0}

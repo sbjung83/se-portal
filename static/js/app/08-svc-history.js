@@ -67,6 +67,7 @@ async function renderServiceHistory(reuse){
         api.get(`/api/engineers/${ENG_ID}/sites`).catch(() => []),
         api.get(`/api/engineers/${ENG_ID}/schedules/all?year=${ty}`).catch(() => []),
         api.get(`/api/engineers/${ENG_ID}/workplans?scope=schedule`).catch(() => []),   // 점검 작업자(연동 레코드)
+        _loadDocLinks(),
       ]);
     } catch(e) {
       console.error('서비스 지원 이력 조회 실패:', e);
@@ -140,7 +141,7 @@ function svhGoPage(n){
       <td><div class="svc-kind">${r.kinds.map(k => _svcKind(k)).join('')}${_leadBadge(r)}${_pcBadge(r)}</div></td>
       <td class="wr-date">${day(r.date)}</td>
       <td class="wr-site">${esc(r.site || '-')}</td>
-      <td>${esc(r.title)}${r.sub ? `<div class="wp-purpose" title="${esc(r.sub)}">${esc(r.sub)}</div>` : ''}</td>
+      <td>${esc(r.title)}${_svcDocs(r.id)}${r.sub ? `<div class="wp-purpose" title="${esc(r.sub)}">${esc(r.sub)}</div>` : ''}</td>
       <td>${esc(r.worker || '-')}</td>
       <td><span class="badge ${r.stCls}">${esc(r.status)}</span>${r.inc ? ` <span class="badge ${INC_SEV_CLS[r.inc.severity] || 'b-gray'}">${esc(r.inc.severity)}</span>${r.inc.downtime_min !== null && r.inc.downtime_min !== undefined ? ` <span class="sv-down">장애 ${fmtDuration(r.inc.downtime_min)}</span>` : ''}` : ''}</td>
     </tr>`).join('')}</tbody></table></div>`;

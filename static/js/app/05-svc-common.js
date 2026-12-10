@@ -218,8 +218,17 @@ async function _loadIncLinks(){
 // 구글 캘린더에서 가져와 아직 내용을 확인(공통 입력 창에서 저장)하지 않은 기술지원·장애처리
 let _reviewIds = new Set();
 async function _loadReview(){
-  try { _reviewIds = new Set((await api.get(`/api/engineers/${ENG_ID}/calendar/review`)).ids || []); } catch(e){}
+  await Promise.all([
+    (async () => { try { _reviewIds = new Set((await api.get(`/api/engineers/${ENG_ID}/calendar/review`)).ids || []); } catch(e){} })(),
+    _loadDocLinks()]);
 }
+// 이슈 문서 (routers/issuedocs.py) — 입력 id·장애 id → {n, follow}. 제목 옆 '이슈 문서 n' 배지(후속 조치가 남았으면 주황)
+let _docLinks = {};
+async function _loadDocLinks(){
+  try { _docLinks = (await api.get(`/api/engineers/${ENG_ID}/issue-docs/links`)).ids || {}; } catch(e){}
+}
+const _svcDocs = id => { const d = _docLinks[id]; if(!d) return '';
+  return `<span class="badge ${d.follow ? 'b-amber' : 'b-gray'} idoc-badge" onclick="event.stopPropagation();openEntry('${id}', undefined, 'docs')" title="작업 중 이슈를 정리한 문서 ${d.n}건${d.follow ? ` · 후속 조치 남음 ${d.follow}건` : ''} — 누르면 입력 창의 이슈 문서 탭">이슈 문서 ${d.n}</span>`; };
 const _svcReview = id => _reviewIds.has(id) ? '<span class="badge b-review" title="구글 캘린더에서 가져온 내용 — 눌러서 제목·내용을 확인하고 저장하면 주간보고서에 그대로 들어갑니다">내용 확인</span>' : '';
 const _svcIncLink = id => { const i = _incByEntry[id]; return i ? _svcKind('장애처리', `함께 등록된 장애: ${i.title} (${i.status})`) : ''; };
 
@@ -335,7 +344,7 @@ function drawWorkPlans() {
     return `<tr class="${isDone ? 'done' : ''} ${day === today ? 'today' : ''}" onclick="openEditWorkPlan('${p.id}')" style="cursor:pointer">
       ${_svcDate(day, time, isDone, today)}
       <td class="sm-s" title="${esc(p.site)}">${esc(p.site || '-')}</td>
-      <td class="sm-t">${esc(p.title)}${_svcReview(p.id)}${_wpImpactBadge(p.impact) ? ' ' + _wpImpactBadge(p.impact) : ''}
+      <td class="sm-t">${esc(p.title)}${_svcReview(p.id)}${_svcDocs(p.id)}${_wpImpactBadge(p.impact) ? ' ' + _wpImpactBadge(p.impact) : ''}
         ${p.purpose ? `<div class="wp-purpose" title="${esc(p.purpose)}">${esc(p.purpose)}</div>` : ''}</td>
       <td class="c"><div class="svc-kind">${p.from_schedule ? _svcKind('점검', '점검 일정에 함께 등록된 건 — 삭제는 점검 일정에서') : ''}${_wpTypes(p).map(t => _svcKind(t)).join('')}${_svcIncLink(p.id)}${_pcBadge(p)}</div></td>
       <td class="wp-worker" title="${esc(p.worker)}">${esc(p.worker || '-')}</td>

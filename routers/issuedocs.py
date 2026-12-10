@@ -1,0 +1,325 @@
+"""이슈 문서 — 점검·기술지원·장애처리 입력 1건에 붙이는 '작업 중 이슈 정리' 파일 (워드·PDF·캡처·텍스트).
+
+정리는 포털 밖에서 하고(포털에 AI 기능 없음 — 사용자 결정), 포털은 보관·보기·검색·후속 조치 표시만 한다.
+ - 올리기: POST /entries/{entry_id}/files (entry_id 는 입력 id 또는 장애 id)
+ - 보기:   GET /issue-docs/{id}/view → 워드(.docx)는 mammoth 로 HTML(허용한 태그만 남김), 텍스트는 글자, PDF·그림은 inline 내려받기
+ - 모아 보기·검색: GET /issue-docs?q=&follow=1 (본문은 워드·텍스트만 검색)
+ - 목록 배지:  GET /issue-docs/links → {입력 id 또는 장애 id: {n, follow}}
+ - 후속 조치:  PATCH /issue-docs/{id} {follow_up, follow_note} → 대시보드 '확인할 것'(follow_count)
+파일: uploads/<eng_id>/entries/<uuid+확장자> (database.entry_file_path). 표: entry_files (마이그레이션 0013).
+"""
+import os
+import re
+import uuid
+from datetime import datetime
+from typing import Optional
+
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from lxml import html as LH
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
+
+import database
+from database import Entry, EntryFile, Site, entry_of, get_db
+
+router = APIRouter(prefix="/api/engineers/{eng_id}", tags=["issuedocs"])
+
+MAX_BYTES = 50 * 1024 * 1024
+MAX_TEXT = 200_000
+DOCX, TEXTS = {".docx"}, {".txt", ".log", ".md", ".csv"}
+INLINE = {".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+          ".gif": "image/gif", ".webp": "image/webp"}
+ALLOWED = DOCX | TEXTS | set(INLINE) | {".doc", ".hwp", ".hwpx", ".xlsx", ".xls", ".pptx", ".zip"}
+
+
+def _ext(name: str) -> str:
+    return os.path.splitext(name)[1].lower()
+
+
+# ── 워드 → HTML (보기 창) ─────────────────────────────
+_TAGS = {"p", "h1", "h2", "h3", "h4", "h5", "h6", "strong", "b", "em", "i", "u", "s", "sub", "sup", "br",
+         "ul", "ol", "li", "table", "thead", "tbody", "tr", "td", "th", "a", "img", "blockquote", "pre", "code", "div", "span"}
+_DROP = {"script", "style", "iframe", "object", "embed", "form", "input", "button", "textarea", "select",
+         "link", "meta", "base", "svg", "math", "frame", "frameset", "template"}
+_IMG_SRC = re.compile(r"^data:image/(png|jpe?g|gif|webp|bmp);base64,", re.I)
+_HREF = re.compile(r"^(https?:|mailto:|#)", re.I)
+
+
+def safe_html(raw: str) -> str:
+    """mammoth 결과에서 허용한 태그·속성만 남긴다 (스크립트·이벤트 속성·javascript: 주소·svg 그림 제거)."""
+    if not raw.strip():
+        return ""
+    root = LH.fragment_fromstring(raw, create_parent="div")
+    for el in list(root.iter()):
+        if el is root or el.getparent() is None:
+            continue
+        tag = el.tag if isinstance(el.tag, str) else None
+        if tag is None or tag.lower() in _DROP:
+            el.drop_tree()
+            continue
+        tag = tag.lower()
+        if tag not in _TAGS:
+            el.drop_tag()
+            continue
+        keep = {}
+        if tag == "a" and _HREF.match((el.get("href") or "").strip()):
+            keep["href"] = el.get("href").strip()
+            if not keep["href"].startswith("#"):
+                keep["target"], keep["rel"] = "_blank", "noopener noreferrer"
+        if tag == "img":
+            src = (el.get("src") or "").strip()
+            if not _IMG_SRC.match(src):
+                el.drop_tree()
+                continue
+            keep["src"] = src
+            if el.get("alt"):
+                keep["alt"] = el.get("alt")
+        if tag in ("td", "th"):
+            for k in ("colspan", "rowspan"):
+                if (el.get(k) or "").isdigit():
+                    keep[k] = el.get(k)
+        el.attrib.clear()
+        el.attrib.update(keep)
+    out = LH.tostring(root, encoding="unicode")          # <div>…</div> — 바깥 div 만 벗긴다
+    return out[len("<div>"):-len("</div>")] if out.startswith("<div>") else out
+
+
+def docx_html(path: str) -> str:
+    import mammoth
+    with open(path, "rb") as f:
+        return safe_html(mammoth.convert_to_html(f).value)
+
+
+def extract_text(path: str, ext: str) -> str:
+    """검색용 본문 (워드·텍스트만)."""
+    try:
+        if ext in DOCX:
+            import mammoth
+            with open(path, "rb") as f:
+                return mammoth.extract_raw_text(f).value[:MAX_TEXT]
+        if ext in TEXTS:
+            return _read_text(path)[:MAX_TEXT]
+    except Exception:
+        return ""
+    return ""
+
+
+def _read_text(path: str) -> str:
+    raw = open(path, "rb").read(5 * 1024 * 1024)
+    for enc in ("utf-8-sig", "cp949"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            pass
+    return raw.decode("utf-8", "replace")
+
+
+# ── 공통 ─────────────────────────────────────────────
+def entry_types(e: Entry) -> list:
+    out = ["점검"] if e.is_check else []
+    out += [t for t in (e.support or "").split(",") if t]
+    if e.inc_id:
+        out.append("장애처리")
+    return out
+
+
+def _site_names(db, eng_id) -> dict:
+    return {s.id: s.name for s in db.query(Site).filter(Site.engineer_id == eng_id).all()}
+
+
+def _dict(f: EntryFile, e: Optional[Entry] = None, sites: Optional[dict] = None) -> dict:
+    d = {"id": f.id, "entry_id": f.entry_id, "filename": f.filename, "size": f.size or 0, "ext": _ext(f.filename),
+         "uploaded_at": f.uploaded_at or "", "follow_up": bool(f.follow_up), "follow_note": f.follow_note or "",
+         "viewable": _ext(f.filename) in DOCX | TEXTS | set(INLINE)}
+    if e is not None:
+        d.update({"day": e.day or "", "title": e.title or "", "types": entry_types(e), "inc_id": e.inc_id or "",
+                  "site_name": (sites or {}).get(e.site_id) or e.customer or "", "site_id": e.site_id or ""})
+    return d
+
+
+def _get(db, eng_id, fid) -> EntryFile:
+    f = db.query(EntryFile).filter(EntryFile.id == fid, EntryFile.engineer_id == eng_id).first()
+    if not f:
+        raise HTTPException(404, detail="이슈 문서를 찾을 수 없습니다")
+    return f
+
+
+def _path(f: EntryFile) -> str:
+    path = database.entry_file_path(f.engineer_id, f.stored_name)
+    if not os.path.isfile(path):
+        raise HTTPException(404, detail="파일이 서버에 없습니다")
+    return path
+
+
+def follow_count(db, eng_id) -> tuple:
+    """후속 조치가 남은 이슈 문서 (건수, 가장 이른 작업 날짜) — 입력이 있는 것만."""
+    rows = db.query(EntryFile, Entry).join(Entry, Entry.id == EntryFile.entry_id) \
+             .filter(EntryFile.engineer_id == eng_id, EntryFile.follow_up == True).all()   # noqa: E712
+    return len(rows), min((e.day or "" for _, e in rows), default="")
+
+
+# ── 입력 1건의 이슈 문서 ─────────────────────────────
+def _entry(db, eng_id, entry_id) -> Entry:
+    e = entry_of(db, eng_id, entry_id)
+    if e is None:
+        raise HTTPException(404, detail="일정을 찾을 수 없습니다 — 먼저 저장하세요")
+    return e
+
+
+@router.get("/entries/{entry_id}/files")
+def list_entry_files(eng_id: str, entry_id: str, db: Session = Depends(get_db)):
+    e = _entry(db, eng_id, entry_id)
+    rows = db.query(EntryFile).filter(EntryFile.engineer_id == eng_id, EntryFile.entry_id == e.id) \
+             .order_by(EntryFile.uploaded_at, EntryFile.filename).all()
+    return [_dict(f) for f in rows]
+
+
+@router.post("/entries/{entry_id}/files")
+def upload_entry_file(eng_id: str, entry_id: str, file: UploadFile = File(...), db: Session = Depends(get_db)):
+    e = _entry(db, eng_id, entry_id)
+    name = os.path.basename((file.filename or "").replace("\\", "/")).strip()
+    if not name:
+        raise HTTPException(400, detail="파일 이름이 없습니다")
+    ext = _ext(name)
+    if ext not in ALLOWED:
+        raise HTTPException(400, detail="올릴 수 있는 파일: 워드(.docx/.doc)·한글·PDF·그림·텍스트·엑셀·파워포인트·zip")
+    stored = f"{uuid.uuid4()}{ext}"
+    path = database.entry_file_path(eng_id, stored)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    size = 0
+    try:
+        with open(path, "wb") as out:
+            while True:
+                chunk = file.file.read(1024 * 1024)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > MAX_BYTES:
+                    raise HTTPException(413, detail="파일이 너무 큽니다 (최대 50MB)")
+                out.write(chunk)
+    except Exception:
+        if os.path.exists(path):
+            os.remove(path)
+        raise
+    if size == 0:
+        os.remove(path)
+        raise HTTPException(400, detail="빈 파일은 올릴 수 없습니다")
+    f = EntryFile(id=str(uuid.uuid4()), engineer_id=eng_id, entry_id=e.id, filename=name, stored_name=stored,
+                  size=size, text=extract_text(path, ext), follow_up=False, follow_note="",
+                  uploaded_at=datetime.now().strftime("%Y-%m-%d %H:%M"))
+    db.add(f)
+    db.commit()
+    return _dict(f)
+
+
+# ── 모아 보기·검색 ───────────────────────────────────
+@router.get("/issue-docs")
+def list_issue_docs(eng_id: str, q: str = "", follow: bool = False, db: Session = Depends(get_db)):
+    """모든 이슈 문서 (최근 작업부터). q = 파일 이름·본문·사이트·제목, follow = 후속 조치 남은 것만."""
+    rows = db.query(EntryFile, Entry).join(Entry, Entry.id == EntryFile.entry_id) \
+             .filter(EntryFile.engineer_id == eng_id).all()
+    sites = _site_names(db, eng_id)
+    words = [w.lower() for w in q.split() if w]
+    out = []
+    for f, e in rows:
+        if follow and not f.follow_up:
+            continue
+        if words:
+            hay = " ".join([f.filename, f.text or "", f.follow_note or "", e.title or "",
+                            sites.get(e.site_id) or e.customer or ""]).lower()
+            if not all(w in hay for w in words):
+                continue
+        d = _dict(f, e, sites)
+        if words and f.text:
+            d["hit"] = _snippet(f.text, words)
+        out.append(d)
+    out.sort(key=lambda d: (d["day"], d["uploaded_at"]), reverse=True)
+    return out
+
+
+def _snippet(text: str, words: list, width: int = 60) -> str:
+    low = text.lower()
+    for w in words:
+        i = low.find(w)
+        if i >= 0:
+            a, b = max(0, i - width), min(len(text), i + len(w) + width)
+            return ("…" if a else "") + " ".join(text[a:b].split()) + ("…" if b < len(text) else "")
+    return ""
+
+
+@router.get("/issue-docs/links")
+def issue_doc_links(eng_id: str, db: Session = Depends(get_db)):
+    """목록 배지용: 입력 id·장애 id → {n: 문서 수, follow: 후속 조치 남은 수}."""
+    rows = db.query(EntryFile.follow_up, Entry.id, Entry.inc_id).join(Entry, Entry.id == EntryFile.entry_id) \
+             .filter(EntryFile.engineer_id == eng_id).all()
+    out = {}
+    for fu, eid, inc in rows:
+        for k in {eid, inc} - {"", None}:
+            d = out.setdefault(k, {"n": 0, "follow": 0})
+            d["n"] += 1
+            d["follow"] += 1 if fu else 0
+    return {"ids": out}
+
+
+# ── 문서 하나 ─────────────────────────────────────────
+@router.get("/issue-docs/{fid}/view")
+def view_issue_doc(eng_id: str, fid: str, db: Session = Depends(get_db)):
+    """보기 창 내용. kind = html(워드) / text / pdf / image / none(원본 받기만)."""
+    f = _get(db, eng_id, fid)
+    e = entry_of(db, eng_id, f.entry_id)
+    d = _dict(f, e, _site_names(db, eng_id)) if e else _dict(f)
+    ext = _ext(f.filename)
+    path = _path(f)
+    if ext in DOCX:
+        try:
+            d.update(kind="html", html=docx_html(path))
+        except Exception:
+            d.update(kind="none", reason="워드 파일을 읽지 못했습니다 — 원본을 받아 확인하세요")
+    elif ext in TEXTS:
+        d.update(kind="text", text=_read_text(path))
+    elif ext == ".pdf":
+        d.update(kind="pdf")
+    elif ext in INLINE:
+        d.update(kind="image")
+    else:
+        d.update(kind="none", reason=("한글 파일은 화면에서 볼 수 없습니다 — PDF 로 저장해 올리면 바로 볼 수 있습니다"
+                                      if ext in (".hwp", ".hwpx") else "이 형식은 화면에서 볼 수 없습니다 — 원본을 받아 확인하세요"))
+    return d
+
+
+@router.get("/issue-docs/{fid}/download")
+def download_issue_doc(eng_id: str, fid: str, inline: bool = False, db: Session = Depends(get_db)):
+    f = _get(db, eng_id, fid)
+    path = _path(f)
+    mt = INLINE.get(_ext(f.filename))
+    if inline and mt:
+        return FileResponse(path, media_type=mt, filename=f.filename, content_disposition_type="inline")
+    return FileResponse(path, filename=f.filename)
+
+
+class DocUpdate(BaseModel):
+    follow_up: Optional[bool] = None
+    follow_note: Optional[str] = None
+
+
+@router.patch("/issue-docs/{fid}")
+def update_issue_doc(eng_id: str, fid: str, data: DocUpdate, db: Session = Depends(get_db)):
+    f = _get(db, eng_id, fid)
+    if data.follow_up is not None:
+        f.follow_up = data.follow_up
+    if data.follow_note is not None:
+        f.follow_note = data.follow_note.strip()[:200]
+    db.commit()
+    return _dict(f)
+
+
+@router.delete("/issue-docs/{fid}")
+def delete_issue_doc(eng_id: str, fid: str, db: Session = Depends(get_db)):
+    f = _get(db, eng_id, fid)
+    path = database.entry_file_path(f.engineer_id, f.stored_name)
+    db.delete(f)
+    db.commit()
+    if os.path.isfile(path):
+        os.remove(path)
+    return {"ok": True}
