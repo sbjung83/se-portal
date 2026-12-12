@@ -43,3 +43,6 @@ data/report_templates/
 # 테스트
 .pytest_cache/
 .playwright-mcp/
+
+# 클로드 코드 개인 규칙
+.claude/*.local.md
