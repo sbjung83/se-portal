@@ -10,6 +10,9 @@ WebSocket 은 app.py 의 require_login 이 적용되지 않으므로 여기서 �
 
 접속 중 감시(_watch): 1분마다 포털 로그인이 살아 있는지 다시 확인해(로그아웃·비밀번호 변경·사용 중지 시 끊김)
 무효면 끊고, 키보드·마우스 입력이 30분 없으면 끊는다.
+파일 주고받기(SFTP, /api/remote/ft/<토큰>/…): 열려 있는 SSH 터미널의 연결을 그대로 써서(새로 로그인하지 않음)
+폴더 보기·내려받기·올리기. 토큰은 터미널이 열릴 때 만들어 브라우저에 주고, 터미널이 닫히면 없어진다.
+요청마다 세션 쿠키가 그 터미널을 연 세션과 같은지 확인하고, 올리기·받기는 LabAccessLog 에 남긴다.
 접속 대상 제한(blocked_target): 서버 안에서만 열린 서비스(guacd·포털 내부 포트)에 닿는 주소 — 루프백(127.x)·
 컨테이너 내부망(podman 등) — 과 링크 로컬·멀티캐스트 주소로는 접속하지 않는다. 서버의 LAN IP 로 SSH 하는 것은 허용.
 """
@@ -17,7 +20,10 @@ import asyncio
 import ipaddress
 import json
 import os
+import posixpath
+import secrets
 import socket
+import stat as _stat
 import subprocess
 import time
 import uuid
@@ -25,8 +31,9 @@ from datetime import datetime
 from urllib.parse import urlparse
 
 import asyncssh
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, StreamingResponse
+from urllib.parse import quote
 
 import database
 import secure_store
@@ -161,7 +168,7 @@ def _prepare(ws: WebSocket, conn_id: str, kind: str):
                            started_at=_now(), result="접속 중")
         db.add(log); db.commit()
         return {"host": conn.host, "port": port, "username": acc.username, "password": password,
-                "log_id": log.id, "sid": sess.id}, ""
+                "log_id": log.id, "sid": sess.id, "eng": sess.engineer_id, "server": log.server_name}, ""
     finally:
         db.close()
 
@@ -239,6 +246,16 @@ async def _refuse(ws: WebSocket, msg: str, guac: bool = False):
         pass
 
 
+async def _remote_os(conn) -> str:
+    """접속한 서버의 OS 이름(uname -s). 명령 실행을 막은 장비(스위치 등)·시간 초과는 '' — 터미널은 그대로 연다."""
+    try:
+        r = await asyncio.wait_for(conn.run("uname -s", check=False), 5)
+        out = r.stdout if isinstance(r.stdout, str) else (r.stdout or b"").decode("utf-8", "replace")
+        return out.strip().split("\n")[0][:20]
+    except Exception:                           # noqa: BLE001
+        return ""
+
+
 def _ssh_error(e: Exception) -> str:
     if isinstance(e, asyncssh.PermissionDenied):
         return "로그인 거부 (계정·비밀번호 확인)"
@@ -253,6 +270,13 @@ def _ssh_error(e: Exception) -> str:
     return f"연결 실패 ({type(e).__name__}: {e})"
 
 
+def _erase_char(os_name: str) -> int:
+    """접속할 때 맞출 지우기 키. 브라우저 터미널의 백스페이스는 보통 DEL(0x7f)을 보내므로 DEL 로 맞춘다
+    (PuTTY·OpenSSH 와 같은 방식). AIX 는 terminfo(xterm-256color 포함)의 백스페이스(kbs)가 ^H 라
+    DEL 이면 smitty 등 curses 화면에서 지워지지 않는다 → ^H 로 맞추고 브라우저도 ^H 를 보낸다(remote.html)."""
+    return 0x08 if os_name == "AIX" else 0x7f
+
+
 # ── SSH ────────────────────────────────────────────────────────
 @router.websocket("/api/remote/{conn_id}/ssh")
 async def ssh_ws(ws: WebSocket, conn_id: str, cols: int = 120, rows: int = 32):
@@ -263,6 +287,7 @@ async def ssh_ws(ws: WebSocket, conn_id: str, cols: int = 120, rows: int = 32):
     cols, rows = max(20, min(cols, 500)), max(5, min(rows, 200))
     result = "정상 종료"
     conn = None
+    ft_token = ""
     try:
         try:
             # 연결(포트 응답)은 짧게, 로그인은 넉넉히 기다린다 — 비밀번호가 틀리면 일부러 20초쯤 끄는 장비(vCenter 등)가 있어
@@ -272,17 +297,22 @@ async def ssh_ws(ws: WebSocket, conn_id: str, cols: int = 120, rows: int = 32):
                 known_hosts=None, client_keys=None, agent_path=None, config=None,
                 connect_timeout=CONNECT_TIMEOUT, login_timeout=LOGIN_TIMEOUT,
                 keepalive_interval=30, **_LEGACY), CONNECT_TIMEOUT + LOGIN_TIMEOUT + 5)
-            # 브라우저 터미널의 백스페이스는 DEL(0x7f)을 보낸다. AIX 등은 지우기 키 기본값이 ^H 라서
-            # 접속할 때 지우기 키를 DEL 로 맞춰 달라고 함께 요청한다 (PuTTY·OpenSSH 와 같은 방식)
+            # AIX 는 smitty 가 명령 실행 중에 대체 화면에서 나와(rmcup) 결과를 찍으므로, xterm.js 가 대체 화면을 쓰면
+            # 예전 셸 화면 위에 덮어써져 엉망이 된다 → 브라우저에 OS 를 알려 AIX 면 대체 화면 전환을 무시하게 한다.
+            os_name = await _remote_os(conn)
             proc = await conn.create_process(term_type="xterm-256color", term_size=(cols, rows),
-                                             term_modes={asyncssh.PTY_VERASE: 0x7f},
+                                             term_modes={asyncssh.PTY_VERASE: _erase_char(os_name)},
                                              encoding=None, stderr=asyncssh.STDOUT)
         except Exception as e:
             result = "실패: " + _ssh_error(e)
             await ws.send_text(json.dumps({"t": "error", "msg": _ssh_error(e)}, ensure_ascii=False))
             return
-        await ws.send_text(json.dumps({"t": "ready"}))
         state = {"last": time.monotonic(), "kick": ""}
+        ft_token = secrets.token_urlsafe(24)
+        _FT[ft_token] = {"conn": conn, "sftp": None, "sid": info["sid"], "eng": info["eng"], "state": state,
+                         "server": info["server"], "username": info["username"], "host": f"{info['host']}:{info['port']}",
+                         "lock": asyncio.Lock()}
+        await ws.send_text(json.dumps({"t": "ready", "os": os_name, "ft": ft_token}))
 
         async def pump_out():
             while True:
@@ -324,6 +354,9 @@ async def ssh_ws(ws: WebSocket, conn_id: str, cols: int = 120, rows: int = 32):
         except Exception:
             pass
     finally:
+        ft = _FT.pop(ft_token, None) if ft_token else None
+        if ft and ft["sftp"]:
+            ft["sftp"].exit()
         if conn:
             conn.close()
         await asyncio.to_thread(_finish, info["log_id"], result)
@@ -331,6 +364,181 @@ async def ssh_ws(ws: WebSocket, conn_id: str, cols: int = 120, rows: int = 32):
             await ws.close()
         except Exception:
             pass
+
+
+# ── 파일 주고받기 (SFTP — 열려 있는 SSH 터미널의 연결을 같이 씀) ──────────────
+_FT = {}                    # 토큰 → {conn, sftp, sid, eng, state, server, username, host, lock}
+FT_MAX_UP = 20 * 1024 ** 3      # 올리기 한도 20GB (nginx location /api/remote/ft/ 의 client_max_body_size 20G 와 같게)
+FT_MAX_LIST = 2000              # 폴더 목록 최대 줄 수
+FT_CHUNK = 256 * 1024
+
+
+def _ft_entry(request: Request, token: str, write: bool = False) -> dict:
+    """토큰의 터미널 연결. 세션 쿠키가 그 터미널을 연 세션과 같아야 하고, 쓰기 요청은 Origin 도 같아야 한다."""
+    ft = _FT.get(token)
+    if not ft:
+        raise HTTPException(404, "터미널 연결이 끊겼습니다. 터미널을 다시 연결한 뒤 해주세요")
+    if request.cookies.get("session_id") != ft["sid"]:
+        raise HTTPException(403, "이 터미널을 연 로그인이 아닙니다")
+    origin = request.headers.get("origin")
+    if write and origin and urlparse(origin).netloc != request.headers.get("host"):
+        raise HTTPException(403, "허용되지 않은 접근입니다")
+    ft["state"]["last"] = time.monotonic()          # 파일 작업도 '입력'으로 친다 (30분 무입력 끊김)
+    return ft
+
+
+async def _ft_sftp(ft: dict):
+    if ft["sftp"] is None:
+        async with ft["lock"]:
+            if ft["sftp"] is None:
+                try:
+                    ft["sftp"] = await asyncio.wait_for(ft["conn"].start_sftp_client(), 15)
+                except Exception as e:              # noqa: BLE001
+                    raise HTTPException(400, f"이 서버는 파일 주고받기(SFTP)를 쓸 수 없습니다 ({type(e).__name__}: {e})")
+    return ft["sftp"]
+
+
+def _ft_error(e: Exception, path: str) -> HTTPException:
+    if isinstance(e, HTTPException):
+        return e
+    if isinstance(e, asyncssh.SFTPNoSuchFile):
+        return HTTPException(404, f"없는 경로입니다: {path}")
+    if isinstance(e, asyncssh.SFTPPermissionDenied):
+        return HTTPException(403, f"권한이 없습니다: {path}")
+    if isinstance(e, asyncssh.SFTPError):
+        return HTTPException(400, f"{path}: {e.reason or e}")
+    return HTTPException(400, f"{path}: {type(e).__name__} {e}")
+
+
+def _ft_log(ft: dict, kind: str, path: str, result: str, client_ip: str):
+    db = database.SessionLocal()
+    try:
+        db.add(LabAccessLog(id=str(uuid.uuid4()), engineer_id=ft["eng"], server_name=ft["server"], kind=kind,
+                            target=path[:500], username=ft["username"], client_ip=client_ip, started_at=_now(),
+                            ended_at=_now(), result=result[:200]))
+        db.commit()
+    finally:
+        db.close()
+
+
+def _req_ip(request: Request) -> str:
+    fwd = request.headers.get("x-real-ip") or (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    return fwd or (request.client.host if request.client else "")
+
+
+def _size_text(n: int) -> str:
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1024 or unit == "GB":
+            return f"{n:.0f}{unit}" if unit == "B" else f"{n:.1f}{unit}"
+        n /= 1024
+    return str(n)
+
+
+@router.get("/api/remote/ft/{token}/list")
+async def ft_list(token: str, request: Request, path: str = ""):
+    """폴더 목록. path 가 비면 로그인한 계정의 홈 폴더. 폴더 먼저, 이름 순."""
+    ft = _ft_entry(request, token)
+    sftp = await _ft_sftp(ft)
+    try:
+        real = await sftp.realpath(path or ".")
+        items = []
+        async for e in sftp.scandir(real):
+            if e.filename in (".", ".."):
+                continue
+            a = e.attrs
+            is_link = a.type == asyncssh.FILEXFER_TYPE_SYMLINK or (a.permissions is not None and _stat.S_ISLNK(a.permissions))
+            is_dir = a.type == asyncssh.FILEXFER_TYPE_DIRECTORY or (a.permissions is not None and _stat.S_ISDIR(a.permissions))
+            if is_link:                                 # 링크는 가리키는 곳이 폴더인지 확인
+                try:
+                    t = await sftp.stat(posixpath.join(real, e.filename))
+                    is_dir = t.type == asyncssh.FILEXFER_TYPE_DIRECTORY or (t.permissions is not None and _stat.S_ISDIR(t.permissions))
+                except (asyncssh.SFTPError, OSError):
+                    pass
+            items.append({"name": e.filename, "dir": bool(is_dir), "link": bool(is_link), "size": a.size or 0,
+                          "mtime": datetime.fromtimestamp(a.mtime).strftime("%Y-%m-%d %H:%M") if a.mtime else ""})
+            if len(items) >= FT_MAX_LIST:
+                break
+    except Exception as e:                          # noqa: BLE001
+        raise _ft_error(e, path or "~")
+    items.sort(key=lambda x: (not x["dir"], x["name"].lower()))
+    return {"path": real, "parent": posixpath.dirname(real.rstrip("/")) or "/" if real != "/" else "",
+            "items": items, "more": len(items) >= FT_MAX_LIST}
+
+
+@router.get("/api/remote/ft/{token}/download")
+async def ft_download(token: str, path: str, request: Request):
+    ft = _ft_entry(request, token)
+    sftp = await _ft_sftp(ft)
+    try:
+        a = await sftp.stat(path)
+        if a.type == asyncssh.FILEXFER_TYPE_DIRECTORY or (a.permissions is not None and _stat.S_ISDIR(a.permissions)):
+            raise HTTPException(400, "폴더는 내려받을 수 없습니다 (tar 로 묶은 뒤 받으세요)")
+        f = await sftp.open(path, "rb")
+    except Exception as e:                          # noqa: BLE001
+        raise _ft_error(e, path)
+    size = a.size or 0
+    await asyncio.to_thread(_ft_log, ft, "파일 받기", path, _size_text(size), _req_ip(request))
+
+    async def body():
+        try:
+            while True:
+                chunk = await f.read(FT_CHUNK)
+                if not chunk:
+                    return
+                ft["state"]["last"] = time.monotonic()
+                yield chunk
+        finally:
+            await f.close()
+
+    name = posixpath.basename(path) or "download"
+    headers = {"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}", "Cache-Control": "no-store"}
+    if size:
+        headers["Content-Length"] = str(size)
+    return StreamingResponse(body(), media_type="application/octet-stream", headers=headers)
+
+
+@router.post("/api/remote/ft/{token}/upload")
+async def ft_upload(token: str, request: Request, dir: str, name: str, overwrite: bool = False):
+    """요청 본문(파일 그대로)을 dir/name 에 올린다. 임시 이름으로 다 받은 뒤 바꿔 끊겨도 반쪽 파일이 남지 않게.
+    같은 이름이 있으면 overwrite 일 때만 바꿈(아니면 409)."""
+    ft = _ft_entry(request, token, write=True)
+    name = (name or "").strip()
+    if not name or name in (".", "..") or "/" in name or "\x00" in name or len(name) > 255:
+        raise HTTPException(400, "파일 이름이 올바르지 않습니다")
+    size = int(request.headers.get("content-length") or 0)
+    if size > FT_MAX_UP:
+        raise HTTPException(413, f"한 번에 {FT_MAX_UP // 1024 ** 3}GB 까지 올릴 수 있습니다")
+    sftp = await _ft_sftp(ft)
+    target = posixpath.join(dir or ".", name)
+    tmp = posixpath.join(dir or ".", f".{name}.se-portal-{secrets.token_hex(4)}")
+    try:
+        if await sftp.exists(target):
+            if not overwrite:
+                raise HTTPException(409, f"'{name}' 이(가) 이미 있습니다")
+            if await sftp.isdir(target):
+                raise HTTPException(400, f"'{name}' 은(는) 폴더입니다")
+        got = 0
+        async with sftp.open(tmp, "wb") as f:
+            async for chunk in request.stream():
+                got += len(chunk)
+                if got > FT_MAX_UP:
+                    raise HTTPException(413, f"한 번에 {FT_MAX_UP // 1024 ** 3}GB 까지 올릴 수 있습니다")
+                await f.write(chunk)
+                ft["state"]["last"] = time.monotonic()
+        if overwrite and await sftp.exists(target):
+            await sftp.remove(target)
+        await sftp.rename(tmp, target)
+    except Exception as e:                          # noqa: BLE001
+        try:
+            if await sftp.exists(tmp):
+                await sftp.remove(tmp)
+        except Exception:                           # noqa: BLE001
+            pass
+        if getattr(e, "status_code", 0) != 409:     # 같은 이름 확인은 기록하지 않음 (덮어쓸지 묻고 다시 옴)
+            await asyncio.to_thread(_ft_log, ft, "파일 올리기", target, f"실패: {getattr(e, 'detail', e)}"[:200], _req_ip(request))
+        raise _ft_error(e, target)
+    await asyncio.to_thread(_ft_log, ft, "파일 올리기", target, _size_text(got), _req_ip(request))
+    return {"ok": True, "path": target, "size": got}
 
 
 # ── RDP (guacd) ────────────────────────────────────────────────

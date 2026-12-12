@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, date
 from routers.technotes import support_only
 from routers.sites import check_missing, contract_days, CONTRACT_WARN
 from routers.projects import _docs
-from routers import gcal, licenses, vulns, issuedocs
+from routers import gcal, licenses, vulns, issuedocs, testvm
 import eos_match
 import support
 
@@ -181,6 +181,11 @@ def _todo(db, eng_id, sites, today):
     vc = vulns.todo_counts(db, eng_id, today)
     add("vuln_new", "내 장비에 해당하는 보안 권고 확인", len(vc["unchecked"]), ", ".join(vc["unchecked"][:2]) + (" 외" if len(vc["unchecked"]) > 2 else ""), "vulns", "unchecked")
     add("vuln_action", "보안 권고 조치 필요", vc["action"], "", "vulns", "action")
+    # 8) 테스트 VM 기한: 3일 안·지남·꺼 둠 (routers/testvm.py — 기한 다음 날 꺼지고 그다음 날 삭제)
+    tvx = testvm.expiring(db, eng_id, date.fromisoformat(today))
+    if tvx:
+        add("testvm_expire", "테스트 VM 기한", len(tvx), " / ".join(testvm.expire_text(x) for x in tvx[:2]) + (" 외" if len(tvx) > 2 else ""),
+            "lab", "aix" if tvx[0]["aix"] else "vms")
     return out
 
 

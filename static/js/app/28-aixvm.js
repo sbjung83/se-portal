@@ -1,0 +1,173 @@
+// SE Portal 화면 스크립트 — 사내 테스트서버 > AIX VM 탭의 만들기 창·관리자 설정 (testvm_aix.py, 목록 표는 26-testvm.js drawTv 가 같이 그림)
+// AIX VM = PowerVC 로 배포. 이미지·풀·크기·VM 수(1~5)·데이터/공유 디스크·NIM 으로 설치할 소프트웨어를 고른다.
+
+// ── 만들기 창 ─────────────────────────────────────
+function _axOpt(){ return _tvData.aix.options; }
+function openAxAdd(){
+  const o = _axOpt();
+  if(!o.images.length){ toast('고를 수 있는 AIX 이미지가 없습니다 (관리자 설정)'); return; }
+  $('ax-image').innerHTML = o.images.map(i => `<option value="${esc(i.key)}">${esc(i.name)}</option>`).join('');
+  $('ax-size').innerHTML = o.sizes.map(s => `<option value="${esc(s.key)}">${esc(s.name)} · ${s.cores}코어 · ${s.mem_gb}GB</option>`).join('');
+  if(o.sizes.some(s => s.key === 'small')) $('ax-size').value = 'small';
+  const q = _tvData.aix.quota, left = Math.max(0, q.per_user - q.mine);
+  $('ax-count').innerHTML = Array.from({length: o.set_max}, (_, i) => i + 1).map(n =>
+    `<option value="${n}" ${n > left ? 'disabled' : ''}>${n === 1 ? '1대' : `${n}대 세트 (클러스터 시험)`}${n > left ? ' — 한도 초과' : ''}</option>`).join('');
+  $('ax-count-hint').textContent = `내 AIX VM ${q.mine}/${q.per_user}대`;
+  $('ax-sw').innerHTML = o.software.map(s => `<label class="nt-chk${s.ready ? '' : ' ax-off'}" title="${s.ready ? 'NIM 의 설치 매체로 nim -o cust' : 'NIM 서버에 설치 매체(lpp_source)가 아직 없음 — 관리자 설정'}">
+      <input type="checkbox" value="${esc(s.key)}" ${s.ready ? '' : 'disabled'}> ${esc(s.name)}${s.ready ? '' : ' <span class="en-hint">매체 준비 안 됨</span>'}</label>`).join('');
+  $('ax-name').value = ''; $('ax-memo').value = ''; $('ax-vip').checked = false;
+  $('ax-data').innerHTML = ''; $('ax-shared').innerHTML = '';
+  axImageChanged();
+  openModal('modal-ax-add');
+  setTimeout(() => $('ax-name').focus(), 50);
+}
+function axImageChanged(){
+  const o = _axOpt(), img = o.images.find(i => i.key === $('ax-image').value) || {pools: []}, cur = $('ax-pool').value;
+  $('ax-pool').innerHTML = o.pools.map(p => `<option value="${esc(p.key)}" ${img.pools.includes(p.key) ? '' : 'disabled'}>${esc(p.name)}${img.pools.includes(p.key) ? '' : ' — 이 이미지 없음'}</option>`).join('');
+  $('ax-pool').value = img.pools.includes(cur) ? cur : (img.pools[0] || '');
+  axCountChanged();
+}
+function axCountChanged(){
+  const n = Number($('ax-count').value), set = n > 1, dk = _axOpt().disks;
+  $('ax-shared-row').style.display = set ? '' : 'none';
+  if(set && !$('ax-shared').children.length && dk.shared_max_count) axAddDisk('shared', 10);
+  $('ax-name').maxLength = set ? 18 : 20;
+  $('ax-data-hint').textContent = `VM 마다 · ${dk.data_max_count}개까지, 하나에 ${dk.data_max_gb}GB, 합계 ${dk.data_total_gb}GB`;
+  $('ax-shared-hint').textContent = `${dk.shared_max_count}개까지, 하나에 ${dk.shared_max_gb}GB, 합계 ${dk.shared_total_gb}GB`;
+  axNameHint();
+  _axDiskDraw();
+  const o = _tvData.options;
+  $('ax-add-note').innerHTML = `IP·root 비밀번호는 자동으로 정해집니다(IP 는 PowerVC 네트워크가 줌). 배포·부팅에 <b>10분 안팎</b>, 소프트웨어를 고르면 NIM 설치가 끝날 때까지 더 걸립니다.
+    다 되면 이 목록의 <b>SSH</b> 버튼으로 바로 접속할 수 있습니다. 기한은 오늘부터 <b>${o.days}일</b>.
+    ${set ? '<br>세트는 <b>함께 연장·삭제</b>되고, VM 마다 /etc/hosts 에 세트 이름이 들어갑니다. 공유 디스크는 <b>reserve_policy=no_reserve</b> 로 바꿔 둡니다.' : ''}
+    새 디스크는 비어 있습니다 — 목록의 hdisk 이름표를 보고 VG·파일시스템을 만드세요.`;
+}
+function axNameHint(){
+  const n = Number($('ax-count').value), b = $('ax-name').value.trim().replace(/^t-/, '') || '이름';
+  $('ax-name-hint').textContent = n > 1
+    ? `영문 소문자·숫자·하이픈 18자 → ${Array.from({length: n}, (_, i) => `t-${b}-${i + 1}`).join(', ')}`
+    : '영문 소문자·숫자·하이픈 20자, 앞에 t- 가 붙음 (= 호스트 이름)';
+}
+function axAddDisk(kind, gb){
+  const dk = _axOpt().disks, max = dk[`${kind}_max_count`];
+  if($('ax-' + kind).children.length >= max){ toast(`${kind === 'data' ? '데이터' : '공유'} 디스크는 ${max}개까지입니다`); return; }
+  $('ax-' + kind).insertAdjacentHTML('beforeend', `<tr><td class="c ip-no"></td>
+    <td><input type="number" class="tvd-gb" min="1" max="${dk[`${kind}_max_gb`]}" step="1" value="${gb || (kind === 'shared' ? 10 : 20)}"></td>
+    <td class="tvd-dev"></td>
+    <td class="c"><button type="button" class="icon-btn del" title="이 디스크 빼기" onclick="this.closest('tr').remove();_axDiskDraw()">${ICO_DEL}</button></td></tr>`);
+  _axDiskDraw();
+  if(!gb) $('ax-' + kind).lastElementChild.querySelector('input').select();
+}
+function _axDiskDraw(){
+  ['shared', 'data'].forEach(k => {
+    const rows = [...$('ax-' + k).children];
+    $(`ax-${k}-tbl`).style.display = rows.length ? '' : 'none';
+    rows.forEach((tr, i) => {
+      tr.querySelector('.ip-no').textContent = i + 1;
+      tr.querySelector('.tvd-dev').textContent = `${k}${i + 1} — hdisk 번호는 만든 뒤 목록에 표시`;
+    });
+  });
+}
+function _axGbs(k){ return [...$('ax-' + k).querySelectorAll('.tvd-gb')].map(i => Number(i.value)); }
+async function saveAxAdd(){
+  const count = Number($('ax-count').value);
+  const body = {name: $('ax-name').value.trim(), image: $('ax-image').value, pool: $('ax-pool').value, size: $('ax-size').value, count,
+    data_disks: _axGbs('data'), shared_disks: count > 1 ? _axGbs('shared') : [], vip: count > 1 && $('ax-vip').checked,
+    software: [...$('ax-sw').querySelectorAll('input:checked')].map(i => i.value), memo: $('ax-memo').value.trim()};
+  if(!body.name){ toast('이름을 입력하세요'); return; }
+  if(!body.pool){ toast('스토리지 풀을 고르세요'); return; }
+  if([...body.data_disks, ...body.shared_disks].some(g => !Number.isInteger(g) || g < 1)){ toast('디스크 크기는 1 이상의 GB 숫자로 넣으세요'); return; }
+  const btn = $('ax-add-save'); btn.disabled = true;
+  try {
+    const r = await _apiSend('POST', `/api/engineers/${ENG_ID}/testvms/aix`, body);
+    toast(`${r.set.map(x => x.name).join(', ')} 만들기 시작 — 10분 안팎 걸립니다`);
+  }
+  catch(e){ toast(e.message); btn.disabled = false; return; }
+  btn.disabled = false;
+  closeModal('modal-ax-add');
+  tvLoad();
+}
+
+// ── 관리자 설정 (PowerVC·이미지·풀·크기·NIM·소프트웨어) — 저장은 테스트 VM 설정과 같은 API 의 powervc 칸 ──
+let _axSet = null;
+const AXS_DISK = [['axs-data-n', 'data_max_count'], ['axs-data-gb', 'data_max_gb'], ['axs-data-tot', 'data_total_gb'],
+  ['axs-sh-n', 'shared_max_count'], ['axs-sh-gb', 'shared_max_gb'], ['axs-sh-tot', 'shared_total_gb']];
+const AXS_NUM = [['axs-boot', 'boot_min'], ['axs-per-user', 'per_user'], ['axs-total', 'total'], ['axs-set-max', 'set_max']];
+async function openAxSettings(){
+  try { _axSet = await _apiSend('GET', `/api/engineers/${ENG_ID}/testvms/settings`); } catch(e){ toast(e.message); return; }
+  const p = _axSet.data.powervc, accs = _axSet.aix.accounts;
+  const accOpts = sel => '<option value="">-- 계정 선택 --</option>' + accs.map(a => `<option value="${esc(a.id)}" ${a.id === sel ? 'selected' : ''}>${esc(a.label)}</option>`).join('');
+  $('axs-url').value = p.url; $('axs-project').value = p.project; $('axs-net').value = p.network;
+  $('axs-acc').innerHTML = accOpts(p.account_id);
+  $('axs-enabled').checked = !!p.enabled;
+  $('axs-test-out').textContent = _axSet.aix.fingerprint ? `저장된 인증서 지문 ${_axSet.aix.fingerprint.slice(0, 23)}…` : '아직 연결 시험을 하지 않았습니다';
+  AXS_NUM.forEach(([id, k]) => { $(id).value = p[k]; });
+  AXS_DISK.forEach(([id, k]) => { $(id).value = p.disks[k]; });
+  $('axs-pools').innerHTML = p.pools.map(x => `<tr><td><input data-k="key" value="${esc(x.key)}"></td><td><input data-k="name" value="${esc(x.name)}"></td>
+    <td><input data-k="vtype" value="${esc(x.vtype)}"></td></tr>`).join('');
+  _axsImages(p.images.length ? p.images : [{key: '', name: '', pools: {}, enabled: true}]);
+  $('axs-sizes').innerHTML = p.sizes.map(z => `<tr><td><input data-k="key" value="${esc(z.key)}"></td><td><input data-k="flavor" value="${esc(z.flavor)}"></td>
+    <td><input data-k="cores" type="number" value="${z.cores}"></td><td><input data-k="mem_gb" type="number" value="${z.mem_gb}"></td></tr>`).join('');
+  const n = p.nim || {};
+  $('axs-nim-acc').innerHTML = accOpts(n.account_id);
+  $('axs-nim-host').value = n.host || ''; $('axs-nim-master').value = n.master || ''; $('axs-nim-mip').value = n.master_ip || '';
+  $('axs-sw').innerHTML = p.software.map(s => `<tr><td class="c"><input type="checkbox" data-k="enabled" ${s.enabled ? 'checked' : ''}></td>
+    <td><input data-k="key" value="${esc(s.key)}"></td><td><input data-k="name" value="${esc(s.name)}"></td>
+    <td><input data-k="lpp_source" value="${esc(s.lpp_source)}" list="axs-lpp-list" placeholder="기본 [패치 …]"></td>
+    <td><input data-k="filesets" value="${esc(s.filesets)}"></td></tr>`).join('');
+  openModal('modal-ax-settings');
+}
+// 이미지 표: 풀마다 이미지 id 칸 (연결 시험으로 받은 이미지 목록이 datalist 로 붙음)
+function _axsImages(images){
+  const pools = _axsRows('axs-pools').filter(x => x.key);
+  $('axs-img-head').innerHTML = `<th class="c">사용</th><th>키</th><th>이름</th>${pools.map(x => `<th>${esc(x.name || x.key)} 이미지 id</th>`).join('')}`;
+  $('axs-images').innerHTML = images.map(i => `<tr><td class="c"><input type="checkbox" data-k="enabled" ${i.enabled ? 'checked' : ''}></td>
+    <td><input data-k="key" value="${esc(i.key)}" placeholder="aix72512"></td><td><input data-k="name" value="${esc(i.name)}" placeholder="AIX 7.2 TL5 SP12"></td>
+    ${pools.map(x => `<td><input data-pool="${esc(x.key)}" value="${esc((i.pools || {})[x.key] || '')}" list="axs-img-list" class="mono" style="font-size:12px"></td>`).join('')}</tr>`).join('');
+}
+function axsAddImage(){ _axsImages([..._axsImgRows(), {key: '', name: '', pools: {}, enabled: true}]); }
+function _axsImgRows(){
+  return [...$('axs-images').querySelectorAll('tr')].map(tr => {
+    const o = {pools: {}};
+    tr.querySelectorAll('[data-k]').forEach(i => { o[i.dataset.k] = i.type === 'checkbox' ? i.checked : i.value.trim(); });
+    tr.querySelectorAll('[data-pool]').forEach(i => { if(i.value.trim()) o.pools[i.dataset.pool] = i.value.trim(); });
+    return o;
+  });
+}
+function _axsRows(tb){
+  return [...$(tb).querySelectorAll('tr')].map(tr => {
+    const o = {};
+    tr.querySelectorAll('[data-k]').forEach(i => { o[i.dataset.k] = i.type === 'checkbox' ? i.checked : i.value.trim(); });
+    return o;
+  });
+}
+function _axsBody(){
+  return {powervc: {enabled: $('axs-enabled').checked, url: $('axs-url').value.trim(), account_id: $('axs-acc').value,
+    project: $('axs-project').value.trim(), network: $('axs-net').value.trim(),
+    ...Object.fromEntries(AXS_NUM.map(([id, k]) => [k, Number($(id).value)])),
+    disks: Object.fromEntries(AXS_DISK.map(([id, k]) => [k, Number($(id).value)])),
+    pools: _axsRows('axs-pools').filter(x => x.key), images: _axsImgRows().filter(x => x.key),
+    sizes: _axsRows('axs-sizes').filter(x => x.key).map(z => ({...z, name: z.key})),
+    nim: {account_id: $('axs-nim-acc').value, host: $('axs-nim-host').value.trim(), master: $('axs-nim-master').value.trim(), master_ip: $('axs-nim-mip').value.trim()},
+    software: _axsRows('axs-sw').filter(x => x.key)}};
+}
+async function axsTest(){
+  const out = $('axs-test-out');
+  out.textContent = '저장 후 연결 시험 중…';
+  try {
+    await _apiSend('PUT', `/api/engineers/${ENG_ID}/testvms/settings`, {data: _axsBody()});
+    const r = await _apiSend('POST', `/api/engineers/${ENG_ID}/testvms/settings/aix-test`);
+    $('axs-img-list').innerHTML = r.images.map(i => `<option value="${esc(i.id)}">${esc(i.name)}</option>`).join('');
+    $('axs-lpp-list').innerHTML = r.lpp_sources.map(x => `<option value="${esc(x)}"></option>`).join('');
+    out.textContent = `✅ PowerVC 연결 · 인증서 지문 ${r.fingerprint.slice(0, 23)}…
+이미지 ${r.images.length}개 · 플레이버 ${r.flavors.join(', ')} · 스토리지 템플릿 ${r.vtypes.length}개`
+      + (r.lpp_sources.length ? `\nNIM lpp_source: ${r.lpp_sources.join(', ')}` : r.nim_error ? `\n⚠ NIM: ${r.nim_error}` : '')
+      + (r.missing.length ? `\n⚠ 찾지 못함: ${r.missing.join(', ')}` : '');
+  } catch(e){ out.textContent = '❌ ' + e.message; }
+}
+async function saveAxSettings(){
+  try { await _apiSend('PUT', `/api/engineers/${ENG_ID}/testvms/settings`, {data: _axsBody()}); } catch(e){ toast(e.message); return; }
+  closeModal('modal-ax-settings');
+  toast('저장했습니다');
+  tvLoad();
+}

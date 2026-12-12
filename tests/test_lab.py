@@ -1,0 +1,153 @@
+"""사내 테스트서버: 접속 가능 표시(lab/status)·파일 주고받기(remote.py /api/remote/ft).
+
+파일 주고받기는 시험 안에서 asyncssh SSH·SFTP 서버를 127.0.0.1 에 잠깐 띄워(임시 폴더를 루트로) 실제로 주고받는다.
+"""
+import asyncio
+import os
+import socket
+
+import asyncssh
+import pytest
+from fastapi import HTTPException
+from starlette.requests import Request
+
+from database import LabAccessLog, LabConn, LabServer
+from routers import lab, remote
+
+
+# ── 접속 가능 표시 ──────────────────────────────────────────────
+def _conn(db, eng, cid, host, port, kind="SSH", sid="s1"):
+    if not db.get(LabServer, sid):
+        db.add(LabServer(id=sid, engineer_id=eng.id, name="서버"))
+    db.add(LabConn(id=cid, server_id=sid, kind=kind, host=host, port=port))
+    db.commit()
+
+
+def test_status_open_closed_and_blocked(db, eng, monkeypatch):
+    lab._status_cache.clear()
+    srv = socket.socket(); srv.bind(("127.0.0.1", 0)); srv.listen()
+    closed = socket.socket(); closed.bind(("127.0.0.1", 0)); closed_port = closed.getsockname()[1]; closed.close()
+    _conn(db, eng, "open", "127.0.0.1", srv.getsockname()[1])
+    _conn(db, eng, "shut", "127.0.0.1", closed_port)
+    _conn(db, eng, "inner", "10.88.0.5", 22)          # 컨테이너 내부망 = 접속 금지 → 확인도 안 함
+    _conn(db, eng, "web", "https://x", None, kind="웹")
+    real = lab.blocked_target
+    monkeypatch.setattr(lab, "blocked_target", lambda h: None if h == "127.0.0.1" else real(h))
+    try:
+        r = asyncio.run(lab.conn_status(eng.id, db=db))
+    finally:
+        srv.close()
+    assert r["conns"] == {"open": True, "shut": False, "inner": None}
+    # 1분 안에 다시 물으면 지난 결과, fresh 면 다시 확인
+    db.query(LabConn).filter(LabConn.id == "shut").delete(); db.commit()
+    assert asyncio.run(lab.conn_status(eng.id, db=db))["conns"] == r["conns"]
+    assert "shut" not in asyncio.run(lab.conn_status(eng.id, fresh=True, db=db))["conns"]
+
+
+def test_status_only_my_conns(db, eng, monkeypatch):
+    lab._status_cache.clear()
+    db.add(LabServer(id="other", engineer_id="someone", name="남의 서버")); db.commit()
+    db.add(LabConn(id="theirs", server_id="other", kind="SSH", host="10.10.10.5")); db.commit()
+    assert asyncio.run(lab.conn_status(eng.id, db=db))["conns"] == {}
+
+
+# ── 파일 주고받기 ──────────────────────────────────────────────
+class _Srv(asyncssh.SSHServer):
+    def begin_auth(self, username):
+        return True
+
+    def password_auth_supported(self):
+        return True
+
+    def validate_password(self, username, password):
+        return username == "u" and password == "p"
+
+
+def _req(sid="S1", body=b"", origin=None):
+    headers = [(b"cookie", f"session_id={sid}".encode()), (b"host", b"portal")]
+    if origin:
+        headers.append((b"origin", origin.encode()))
+    if body:
+        headers.append((b"content-length", str(len(body)).encode()))
+    sent = {"done": False}
+
+    async def receive():
+        if sent["done"]:
+            return {"type": "http.disconnect"}
+        sent["done"] = True
+        return {"type": "http.request", "body": body, "more_body": False}
+    return Request({"type": "http", "method": "POST", "path": "/", "headers": headers, "query_string": b"",
+                    "client": ("10.1.1.9", 5000)}, receive)
+
+
+async def _body(resp) -> bytes:
+    out = b""
+    async for c in resp.body_iterator:
+        out += c
+    return out
+
+
+def test_file_transfer(db, eng, tmp_path):
+    root = tmp_path / "root"
+    (root / "home").mkdir(parents=True)
+    (root / "home" / "a.log").write_bytes(b"hello")
+    (root / "home" / "sub").mkdir()
+
+    async def main():
+        key = asyncssh.generate_private_key("ssh-ed25519")
+        server = await asyncssh.listen("127.0.0.1", 0, server_factory=_Srv, server_host_keys=[key],
+                                       sftp_factory=lambda chan: asyncssh.SFTPServer(chan, chroot=str(root).encode()))
+        port = server.sockets[0].getsockname()[1]
+        conn = await asyncssh.connect("127.0.0.1", port, username="u", password="p", known_hosts=None,
+                                      client_keys=None, agent_path=None, config=None)
+        state = {"last": 0, "kick": ""}
+        remote._FT["tok"] = {"conn": conn, "sftp": None, "sid": "S1", "eng": eng.id, "state": state, "server": "시험 서버",
+                             "username": "u", "host": f"127.0.0.1:{port}", "lock": asyncio.Lock()}
+        try:
+            # 목록: 폴더 먼저
+            r = await remote.ft_list("tok", _req(), path="/home")
+            assert r["path"] == "/home" and [x["name"] for x in r["items"]] == ["sub", "a.log"]
+            assert r["items"][0]["dir"] and r["items"][1]["size"] == 5 and r["parent"] == "/"
+            assert state["last"] > 0                                  # 파일 작업도 입력으로 침
+            # 받기
+            resp = await remote.ft_download("tok", "/home/a.log", _req())
+            assert await _body(resp) == b"hello" and "a.log" in resp.headers["content-disposition"]
+            with pytest.raises(HTTPException) as e:
+                await remote.ft_download("tok", "/home/sub", _req())
+            assert e.value.status_code == 400
+            with pytest.raises(HTTPException) as e:
+                await remote.ft_download("tok", "/home/none", _req())
+            assert e.value.status_code == 404
+            # 올리기: 새 파일 → 같은 이름은 409 → 덮어쓰기
+            await remote.ft_upload("tok", _req(body=b"new data", origin="https://portal"), dir="/home", name="b.txt")
+            assert (root / "home" / "b.txt").read_bytes() == b"new data"
+            with pytest.raises(HTTPException) as e:
+                await remote.ft_upload("tok", _req(body=b"x"), dir="/home", name="b.txt")
+            assert e.value.status_code == 409
+            await remote.ft_upload("tok", _req(body=b"changed"), dir="/home", name="b.txt", overwrite=True)
+            assert (root / "home" / "b.txt").read_bytes() == b"changed"
+            assert not [n for n in os.listdir(root / "home") if "se-portal" in n]     # 임시 파일이 남지 않음
+            for bad in ("../x", "", ".."):
+                with pytest.raises(HTTPException) as e:
+                    await remote.ft_upload("tok", _req(body=b"x"), dir="/home", name=bad)
+                assert e.value.status_code == 400
+            # 다른 사이트에서 온 쓰기 / 다른 로그인 / 없는 토큰
+            with pytest.raises(HTTPException) as e:
+                await remote.ft_upload("tok", _req(body=b"x", origin="https://evil"), dir="/home", name="c")
+            assert e.value.status_code == 403
+            with pytest.raises(HTTPException) as e:
+                await remote.ft_list("tok", _req(sid="OTHER"), path="/home")
+            assert e.value.status_code == 403
+            with pytest.raises(HTTPException) as e:
+                await remote.ft_list("nope", _req(), path="/")
+            assert e.value.status_code == 404
+        finally:
+            remote._FT.pop("tok", None)
+            conn.close()
+            server.close()
+
+    asyncio.run(main())
+    logs = {(r.kind, r.target, r.result) for r in db.query(LabAccessLog).all()}
+    assert ("파일 받기", "/home/a.log", "5B") in logs
+    assert ("파일 올리기", "/home/b.txt", "8B") in logs and ("파일 올리기", "/home/b.txt", "7B") in logs
+    assert not any(k == "파일 올리기" and res.startswith("실패") and "409" in res for k, _, res in logs)

@@ -572,6 +572,9 @@ function rkLocateDev(devId){
 }
 // ── 위치 찾기: 모든 사이트 (사이트 관리 목록 위) ──
 let _rkGT = null;
+// 사이트 관리 위 '장비 위치 찾기': 평소에는 버튼, 누르면 입력 칸으로 바뀜 (비운 채 나가면 다시 버튼)
+function rkFindOpen(){ $('rk-gbtn').hidden = true; $('rk-gq').hidden = false; $('rk-gq').focus(); }
+function rkFindClose(){ setTimeout(() => { const q = $('rk-gq'); if(q.value.trim() || document.activeElement === q) return; q.hidden = true; $('rk-gbtn').hidden = false; }, 200); }
 function rkFindAll(){
   clearTimeout(_rkGT);
   _rkGT = setTimeout(async () => {

@@ -211,6 +211,14 @@ def build_digest(db: Session, eng_id: str, now: Optional[datetime] = None):
     except Exception:
         pass
 
+    try:
+        from routers import testvm as _tv
+        tvx = _tv.expiring(db, eng_id, now.date() if now else None)
+        if tvx:
+            sections.append((f"테스트 VM 기한 {len(tvx)}건 (도구 > 사내 테스트서버에서 연장)", [_tv.expire_text(x) for x in tvx]))
+    except Exception:
+        pass
+
     extra = []
     if n_iss:
         extra.append(f"미해결 이슈 {n_iss}건")

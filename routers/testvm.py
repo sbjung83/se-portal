@@ -27,10 +27,11 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 import secure_store
+import testvm_aix as aix
 from database import (Engineer, LabAccessLog, LabAccount, LabConn, LabServer, SessionLocal, TestVM,
                       TestVMSettings, get_db)
 from routers.auth import get_current_user, require_admin
-from vmplat import proxmox
+from vmplat import aixssh, powervc, proxmox
 
 router = APIRouter(prefix="/api/engineers/{eng_id}/testvms", tags=["testvm"])
 
@@ -40,6 +41,7 @@ LAB_GROUP = "테스트 VM"
 TAG = "se-portal"
 STEP_NAMES = {"clone": "복제 준비", "cloning": "복제 중", "startwait": "켜기 순서 대기", "starting": "켜는 중", "booting": "부팅 중 · 접속 대기",
               "stopping": "끄는 중", "waitpeers": "세트의 다른 VM 삭제 대기", "destroying": "지우는 중", "": ""}
+STEP_NAMES.update(aix.STEP_NAMES)                    # AIX(PowerVC) 단계 이름 — testvm_aix.py
 STEP_LIMIT_MIN = {"clone": 5, "cloning": 10, "startwait": 20, "starting": 5, "stopping": 5, "waitpeers": 20, "destroying": 10}   # booting 은 OS 별 boot_min
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,18}[a-z0-9]$|^[a-z0-9]$")
 
@@ -66,6 +68,8 @@ DEFAULTS = {
               "shared_max_count": 6, "shared_max_gb": 100, "shared_total_gb": 300, "set_min": 2, "set_max": 3},
     # 슬랙 봇(slackbot.py): 토큰은 secure_store 로 암호화한 값만 저장, 화면에는 '저장됨'만 보여 줌
     "slack": {"enabled": False, "bot_token": "", "app_token": "", "portal_url": ""},
+    # AIX 테스트 VM (PowerVC, testvm_aix.py) — 한도·크기·디스크 규칙도 따로
+    "powervc": aix.DEFAULTS,
 }
 
 
@@ -117,6 +121,8 @@ def gb_list(v) -> list:
 
 
 def os_disk_gb(tv: TestVM, cfg: dict) -> int:
+    if tv.platform == aix.PLATFORM:            # AIX 는 이미지 볼륨 크기 그대로 (배포 뒤에 읽어 둠)
+        return int(tv.os_disk_gb or 0)
     return int(tv.os_disk_gb or (_size(cfg, tv.size) or {}).get("disk_gb") or 0)
 
 
@@ -257,22 +263,30 @@ def _clean_name(name: str, maxlen: int = 20) -> str:
     return name
 
 
-def _check_quota(db: Session, cfg: dict, eng_id: str, names: list, rdp: bool):
-    active = db.query(TestVM).filter(TestVM.status.in_(ACTIVE)).all()
-    taken = {v.name for v in active} | {v.group_name for v in active if v.group_name}
+def _plat(v: TestVM) -> str:
+    return v.platform or "proxmox"
+
+
+def _check_quota(db: Session, cfg: dict, eng_id: str, names: list, rdp: bool, plat: str = "proxmox"):
+    """이름은 모든 플랫폼에서 겹치면 안 되고, 한도는 플랫폼마다 따로 (AIX 한도 = 설정 powervc)."""
+    every = db.query(TestVM).filter(TestVM.status.in_(ACTIVE)).all()
+    taken = {v.name for v in every} | {v.group_name for v in every if v.group_name}
     for full in names:
         if full in taken:
             raise HTTPException(400, f"'{full}' 은(는) 이미 있는 이름입니다")
+    lim = cfg["powervc"] if plat == aix.PLATFORM else cfg
+    what = "AIX VM 은 " if plat == aix.PLATFORM else ""
+    active = [v for v in every if _plat(v) == plat]
     mine = [v for v in active if v.engineer_id == eng_id]
     n = len(names)
-    if len(mine) + n > cfg["per_user"]:
-        left = max(0, cfg["per_user"] - len(mine))
-        raise HTTPException(400, f"한 사람당 {cfg['per_user']}대까지입니다 — 지금 {len(mine)}대 사용 중"
+    if len(mine) + n > lim["per_user"]:
+        left = max(0, lim["per_user"] - len(mine))
+        raise HTTPException(400, f"{what}한 사람당 {lim['per_user']}대까지입니다 — 지금 {len(mine)}대 사용 중"
                                  + (f", {left}대만 더 만들 수 있습니다" if n > 1 and left else " · 다 쓴 VM 을 지운 뒤 만드세요"))
     if rdp and sum(1 for v in mine if v.conn == "RDP") >= cfg["win_per_user"]:
         raise HTTPException(400, f"Windows 는 한 사람당 {cfg['win_per_user']}대까지입니다")
-    if len(active) + n > cfg["total"]:
-        raise HTTPException(400, f"전체 테스트 VM 이 {cfg['total']}대까지라 더 만들 수 없습니다 (지금 {len(active)}대)")
+    if len(active) + n > lim["total"]:
+        raise HTTPException(400, f"전체 {'AIX ' if what else ''}테스트 VM 이 {lim['total']}대까지라 더 만들 수 없습니다 (지금 {len(active)}대)")
 
 
 def _new_tv(eng_id, full, o, sz, ip, os_gb, data, memo, via, cfg, **kw) -> TestVM:
@@ -336,6 +350,8 @@ def add_to_set(db: Session, tv: TestVM, memo: str = "", via: str = "포털") -> 
     그대로 붙인다 → 지금까지 쓴 데이터가 그대로 보인다(새로 만들거나 지우지 않음). 실패하면 이 VM 만 정리(_fail)."""
     if not tv.group_id:
         raise HTTPException(400, "클러스터 세트의 VM 에만 추가할 수 있습니다")
+    if tv.platform == aix.PLATFORM:
+        raise HTTPException(400, "AIX 세트에는 아직 VM 을 더할 수 없습니다 — 새로 만드세요")
     cfg = load_settings(db)
     group = [m for m in members(db, tv) if m.status != "삭제됨"]
     owner = next((m for m in group if m.group_idx == 1), None)
@@ -390,6 +406,8 @@ def add_shared_disk(db: Session, tv: TestVM, gb, who: str = "", pve=None) -> dic
     VM 은 켜진 채(핫플러그), 기존 디스크·데이터는 건드리지 않는다. 다른 VM 에 붙이다 실패하면 지우지 않고 그 VM 에 오류만 남김."""
     if not tv.group_id:
         raise HTTPException(400, "클러스터 세트의 VM 에만 공유 디스크를 추가할 수 있습니다")
+    if tv.platform == aix.PLATFORM:
+        raise HTTPException(400, "AIX 세트의 공유 디스크는 만들 때만 정할 수 있습니다")
     cfg = load_settings(db)
     d = cfg["disks"]
     with _disk_lock:
@@ -473,6 +491,8 @@ def remove_shared_disk(db: Session, tv: TestVM, no, who: str = "", pve=None) -> 
     남은 디스크의 번호(VM 안 이름 …_sharedN)는 바뀌지 않게 목록 자리에 0 을 남긴다."""
     if not tv.group_id:
         raise HTTPException(400, "클러스터 세트의 VM 만 공유 디스크가 있습니다")
+    if tv.platform == aix.PLATFORM:
+        raise HTTPException(400, "AIX 세트의 공유 디스크는 세트를 지울 때 함께 지워집니다")
     cfg = load_settings(db)
     with _disk_lock:
         group = [m for m in members(db, tv) if m.status != "삭제됨"]
@@ -548,21 +568,198 @@ def members(db: Session, tv: TestVM) -> list:
     return db.query(TestVM).filter(TestVM.group_id == tv.group_id).order_by(TestVM.group_idx).all()
 
 
-def extend_vm(db: Session, tv: TestVM) -> TestVM:
-    """세트의 VM 이면 세트 전체를 같이 연장한다(기한이 같아야 함께 지워짐)."""
+def extend_vm(db: Session, tv: TestVM, pve=None, pvc=None) -> TestVM:
+    """세트의 VM 이면 세트 전체를 같이 연장한다(기한이 같아야 함께 지워짐).
+    기한이 지나 꺼 둔 VM(stopped_at)은 다시 켠다 — 켜기에 실패하면 연장하지 않는다(502)."""
     cfg = load_settings(db)
     group = [m for m in members(db, tv) if m.status != "삭제됨"]
     if any(m.status != "사용 중" for m in group):
         raise HTTPException(400, "사용 중인 VM 만 연장할 수 있습니다" + (" (세트의 VM 이 모두 사용 중이어야 함)" if tv.group_id else ""))
     if (tv.extend_count or 0) >= cfg["extend_max"]:
         raise HTTPException(400, f"연장은 {cfg['extend_max']}번까지입니다 — 더 필요하면 새로 만드세요")
+    stopped = [m for m in group if m.stopped_at]
+    if stopped:
+        conns = {"proxmox": pve, aix.PLATFORM: pvc}
+        try:
+            _power(db, cfg, conns, stopped, on=True)
+        except Exception as e:  # noqa: BLE001
+            raise HTTPException(502, f"꺼 둔 VM 을 다시 켜지 못해 연장하지 않았습니다: {e}")
+        finally:
+            for k, c in conns.items():
+                if c is not None and c is not {"proxmox": pve, aix.PLATFORM: pvc}[k] and hasattr(c, "close"):
+                    try:
+                        c.close()
+                    except Exception:  # noqa: BLE001
+                        pass
     base = max(date.fromisoformat(tv.expires_at), date.today()) if tv.expires_at else date.today()
     until, n = (base + timedelta(days=int(cfg["extend_days"]))).isoformat(), (tv.extend_count or 0) + 1
     for m in group:
-        m.expires_at, m.extend_count = until, n
-        _log(db, m.engineer_id, "VM 연장", m, f"{until} 까지")
+        m.expires_at, m.extend_count, m.expire_note = until, n, ""
+        _log(db, m.engineer_id, "VM 연장", m, f"{until} 까지" + (" · 다시 켬" if m.stopped_at else ""))
+        m.stopped_at = ""
+        if (m.error or "").startswith(EXPIRE_ERR):
+            m.error = ""
     db.commit()
     return tv
+
+
+# ── 기한 (expire_check — app.py _testvm_loop 가 EXPIRE_EVERY_MIN 마다) ──────────
+# 기한 날까지 사용 → 기한 3일 전·당일 알림(슬랙 DM·대시보드·아침 알림) → 기한 다음 날 9시 끔 → 끈 다음 날 9시 삭제.
+# 세트는 세트 전체가 함께. 꺼 둔 동안 연장하면 다시 켠다(extend_vm). 9시 전에는 아무것도 하지 않는다(밤에 갑자기 꺼지지 않게).
+EXPIRE_HOUR = 9
+NOTE_DAYS = 3
+EXPIRE_EVERY_MIN = 10
+EXPIRE_ERR = "기한 처리:"            # 끄기 실패 등 기한 처리 오류 글의 머리 (연장하면 지움)
+_expire_last = {"at": None}
+
+
+def days_left(tv: TestVM, today: date = None) -> Optional[int]:
+    if not tv.expires_at or tv.status != "사용 중":
+        return None
+    return (date.fromisoformat(tv.expires_at) - (today or date.today())).days
+
+
+def delete_day(tv: TestVM) -> str:
+    """꺼 둔 VM 이 지워질 날 (끈 다음 날 EXPIRE_HOUR 시)."""
+    if not tv.stopped_at:
+        return ""
+    return (date.fromisoformat(tv.stopped_at[:10]) + timedelta(days=1)).isoformat()
+
+
+def _units(db: Session) -> list:
+    """기한을 함께 쓰는 묶음 — 세트는 사용 중인 VM 전부(첫째 = 번호가 가장 앞), 단독은 한 대."""
+    rows = (db.query(TestVM).filter(TestVM.status == "사용 중", TestVM.expires_at != "", TestVM.expires_at.isnot(None))
+            .order_by(TestVM.group_idx).all())
+    units = {}
+    for tv in rows:
+        units.setdefault(tv.group_id or tv.id, []).append(tv)
+    return list(units.values())
+
+
+def _power(db: Session, cfg: dict, conns: dict, vms: list, on: bool):
+    """VM 켜기·끄기 (기한 처리). 지울 때와 같은 안전 확인(풀·이름·태그·VMID / PowerVC metadata)이 맞아야 한다.
+    플랫폼에 이미 없는 VM 은 건너뜀. 연결은 conns 에 만들어 두고 같이 씀."""
+    for tv in vms:
+        plat = _plat(tv)
+        if conns.get(plat) is None:
+            conns[plat] = aix.client(db, cfg) if plat == aix.PLATFORM else platform(db, cfg)
+        con = conns[plat]
+        if plat == aix.PLATFORM:
+            srv = con.server(tv.ext_id) if tv.ext_id else None
+            if not srv:
+                continue
+            why = aix._safe_server(tv, srv)
+            if why:
+                raise powervc.PvcError(f"{tv.name} 안전 확인에 걸림: {why}")
+            (con.start if on else con.stop)(tv.ext_id)
+        else:
+            vm = con.vm(int(tv.ext_id)) if (tv.ext_id or "").isdigit() else None
+            if not vm:
+                continue
+            why = _safe_target(cfg, tv, vm)
+            if why:
+                raise proxmox.PveError(f"{tv.name} 안전 확인에 걸림: {why}")
+            node = vm.get("node") or tv.node or cfg["proxmox"]["node"]
+            running = vm.get("status") == "running"
+            if on and not running:
+                con.start(node, int(tv.ext_id))
+            elif not on and running:
+                con.stop(node, int(tv.ext_id))
+
+
+def expire_check(db: Session = None, pve=None, pvc=None, now: datetime = None) -> list:
+    """기한 처리 한 번. 알릴 일 [(묶음 첫 VM id, 'd3' | 'd0' | 'stopped' | 'deleted')] — 슬랙 DM 은 slackbot.notify_expire.
+    주기 작업(db 없이 부름)은 EXPIRE_EVERY_MIN 분에 한 번만 돈다."""
+    own = db is None
+    now = now or datetime.now()
+    if own:
+        if _expire_last["at"] and (now - _expire_last["at"]).total_seconds() < EXPIRE_EVERY_MIN * 60:
+            return []
+        _expire_last["at"] = now
+    if now.hour < EXPIRE_HOUR:
+        return []
+    db = db or SessionLocal()
+    conns = {"proxmox": pve, aix.PLATFORM: pvc}
+    today, events = now.date(), []
+    try:
+        cfg = load_settings(db)
+        for unit in _units(db):
+            head = unit[0]
+            left = days_left(head, today)
+            if left is None:
+                continue
+            if head.stopped_at:
+                if head.stopped_at[:10] < today.isoformat():          # 끈 다음 날 → 삭제
+                    try:
+                        delete_vm(db, head, "기한 지남 — 자동 삭제")
+                        events.append((head.id, "deleted"))
+                    except HTTPException:                             # 세트에 아직 만드는 중인 VM 이 있음 → 다음에
+                        pass
+                continue
+            if left < 0:                                              # 기한 다음 날 → 끄기
+                try:
+                    _power(db, cfg, conns, unit, on=False)
+                except Exception as e:  # noqa: BLE001 — 다음 확인 때 다시 (오류는 VM 줄에 보임)
+                    msg = f"{EXPIRE_ERR} 끄기 실패 — {e}"[:1000]
+                    for m in unit:
+                        if m.error != msg:
+                            m.error = msg
+                            _log(db, m.engineer_id, "VM 정지 실패", m, str(e)[:200])
+                    db.commit()
+                    continue
+                stamp = now.strftime("%Y-%m-%d %H:%M:%S")
+                for m in unit:
+                    m.stopped_at, m.expire_note = stamp, "stopped"
+                    if (m.error or "").startswith(EXPIRE_ERR):
+                        m.error = ""
+                    _log(db, m.engineer_id, "VM 정지", m, f"기한 {m.expires_at} 지남 — {delete_day(m)} {EXPIRE_HOUR}시 삭제")
+                events.append((head.id, "stopped"))
+            elif left == 0 and head.expire_note in ("", "d3"):
+                for m in unit:
+                    m.expire_note = "d0"
+                events.append((head.id, "d0"))
+            elif 0 < left <= NOTE_DAYS and not head.expire_note:
+                for m in unit:
+                    m.expire_note = "d3"
+                events.append((head.id, "d3"))
+            db.commit()
+        return events
+    finally:
+        for c in conns.values():
+            if own and c is not None and hasattr(c, "close"):
+                try:
+                    c.close()
+                except Exception:  # noqa: BLE001
+                    pass
+        if own:
+            db.close()
+
+
+def expiring(db: Session, eng_id: str, today: date = None) -> list:
+    """내 VM 중 기한이 NOTE_DAYS 일 안이거나 지난 것(꺼 둔 것 포함) — 대시보드 '확인할 것'·아침 알림.
+    [{name, expires_at, left, stopped, delete_on}] 묶음(세트)마다 한 줄, 기한 순."""
+    out = []
+    for unit in _units(db):
+        head = unit[0]
+        if head.engineer_id != eng_id:
+            continue
+        left = days_left(head, today)
+        if left is None or left > NOTE_DAYS:
+            continue
+        out.append({"name": f"세트 {head.group_name}" if head.group_id else head.name, "expires_at": head.expires_at,
+                    "left": left, "stopped": bool(head.stopped_at), "delete_on": delete_day(head), "aix": _plat(head) == aix.PLATFORM})
+    return sorted(out, key=lambda x: x["left"])
+
+
+def expire_text(x: dict) -> str:
+    """expiring 한 줄 → 사람이 읽는 글 (대시보드·아침 알림)."""
+    if x["stopped"]:
+        return f"{x['name']} — 기한 지나 꺼 둠, {x['delete_on'][5:].replace('-', '/')} {EXPIRE_HOUR}시 삭제 (연장하면 다시 켜짐)"
+    if x["left"] < 0:
+        return f"{x['name']} — 기한 {x['expires_at'][5:].replace('-', '/')} 지남, 곧 꺼짐"
+    if x["left"] == 0:
+        return f"{x['name']} — 오늘 기한, 내일 {EXPIRE_HOUR}시 꺼짐"
+    return f"{x['name']} — 기한 D-{x['left']} ({x['expires_at'][5:].replace('-', '/')})"
 
 
 def delete_vm(db: Session, tv: TestVM, who: str = "") -> TestVM:
@@ -574,7 +771,9 @@ def delete_vm(db: Session, tv: TestVM, who: str = "") -> TestVM:
     for m in group:
         if m.status in ("삭제 중", "삭제됨"):
             continue
-        if not m.ext_id:                        # 플랫폼에 만들어진 것이 없음 (실패 정리 끝)
+        if not m.ext_id or (m.status == "실패" and m.deleted_at):
+            # 플랫폼에 만들어진 것이 없음 / 만들다 실패해 정리까지 끝난 줄 → 목록에서 지우기만
+            # (전에는 정리를 다시 돌고 끝나면 또 '실패'가 되어 지워지지 않았음 — 2026-12-11)
             m.status, m.step, m.deleted_at = "삭제됨", "", _now()
             _drop_lab(db, m)
         else:
@@ -595,9 +794,10 @@ def _register_lab(db: Session, tv: TestVM):
     cfg = load_settings(db)
     extra = f" · 세트 {tv.group_name} {tv.group_idx}번" if tv.group_id else ""
     extra += f" · 클러스터 IP {tv.vip}" if tv.vip else ""
+    memo = (aix.lab_memo(tv, cfg) if tv.platform == aix.PLATFORM
+            else f"포털이 만든 테스트 VM · {disk_text(tv, cfg)}{extra} · 기한 {tv.expires_at} (테스트 VM 탭에서 연장·삭제)")
     srv = LabServer(id=str(uuid.uuid4()), engineer_id=tv.engineer_id, group_name=LAB_GROUP, name=tv.name, os=tv.os_name,
-                    address=tv.ip, order_idx=0,
-                    memo=f"포털이 만든 테스트 VM · {disk_text(tv, cfg)}{extra} · 기한 {tv.expires_at} (테스트 VM 탭에서 연장·삭제)")
+                    address=tv.ip, order_idx=0, memo=memo)
     acc = LabAccount(id=str(uuid.uuid4()), label="", username=tv.username, password=tv.password, order_idx=0)
     srv.accounts = [acc]
     srv.conns = [LabConn(id=str(uuid.uuid4()), kind=tv.conn, label="", host=tv.ip, port=None, account_id=acc.id, order_idx=0)]
@@ -621,34 +821,49 @@ def has_work(db: Session) -> bool:
     return db.query(TestVM).filter(TestVM.status.in_(("만드는 중", "삭제 중"))).count() > 0
 
 
-def tick(db: Session = None, pve=None):
-    """진행 중인 VM 마다 한 단계씩. 한 VM 의 오류는 그 VM 만 실패로 두고 계속."""
+def tick(db: Session = None, pve=None, pvc=None):
+    """진행 중인 VM 마다 한 단계씩. 한 VM 의 오류는 그 VM 만 실패로 두고 계속.
+    플랫폼 연결(Proxmox / PowerVC)은 그 플랫폼 VM 이 있을 때만 만들고, 연결이 30분 넘게 안 되면 그 VM 을 실패로."""
     if not _tick_lock.acquire(blocking=False):
         return
     own = db is None
     db = db or SessionLocal()
+    conns = {"proxmox": pve, aix.PLATFORM: pvc}
     try:
         jobs = db.query(TestVM).filter(TestVM.status.in_(("만드는 중", "삭제 중"))).all()
         if not jobs:
             return
         cfg = load_settings(db)
-        try:
-            pve = pve or platform(db, cfg)
-        except Exception as e:
-            for tv in jobs:
-                if _ago_min(tv.step_at) > 30:
-                    _fail(db, tv, f"Proxmox 연결 안 됨: {e}")
-            db.commit()
-            return
         for tv in jobs:
+            plat = _plat(tv)
+            if conns.get(plat) is None:
+                try:
+                    conns[plat] = aix.client(db, cfg) if plat == aix.PLATFORM else platform(db, cfg)
+                except Exception as e:  # noqa: BLE001
+                    conns[plat] = e
+            con = conns[plat]
+            if isinstance(con, Exception):
+                if _ago_min(tv.step_at) > 30:
+                    _fail(db, tv, f"{'PowerVC' if plat == aix.PLATFORM else 'Proxmox'} 연결 안 됨: {con}")
+                    db.commit()
+                continue
             try:
-                (_step_create if tv.status == "만드는 중" else _step_delete)(db, tv, cfg, pve)
-            except proxmox.PveError as e:
+                if plat == aix.PLATFORM:
+                    (aix.step_create if tv.status == "만드는 중" else aix.step_delete)(db, tv, cfg, con)
+                else:
+                    (_step_create if tv.status == "만드는 중" else _step_delete)(db, tv, cfg, con)
+            except (proxmox.PveError, powervc.PvcError, aixssh.SshError) as e:
                 _fail(db, tv, str(e))
             except Exception as e:  # noqa: BLE001 — 한 VM 오류가 다른 VM 진행을 막지 않게
                 _fail(db, tv, f"{type(e).__name__}: {e}")
             db.commit()
     finally:
+        for c in conns.values():
+            if own and c is not None and not isinstance(c, Exception) and hasattr(c, "close"):
+                try:
+                    c.close()
+                except Exception:  # noqa: BLE001
+                    pass
         if own:
             db.close()
         _tick_lock.release()
@@ -927,7 +1142,9 @@ def _vm_dict(tv: TestVM, owner: str = ""):
             "lab_server_id": tv.lab_server_id, "engineer_id": tv.engineer_id, "owner": owner,
             "os_disk_gb": tv.os_disk_gb or 0, "data_disks": gb_list(tv.data_disks), "shared_disks": gb_list(tv.shared_disks),
             "group_id": tv.group_id or "", "group_name": tv.group_name or "", "group_idx": tv.group_idx or 0, "vip": tv.vip or "",
-            "node": tv.node or ""}
+            "node": tv.node or "", "platform": _plat(tv), "pool": tv.pool or "", "software": aix._jl(tv.software),
+            "disk_map": tv.disk_map or "", "stopped_at": tv.stopped_at or "", "delete_on": delete_day(tv),
+            "expire_hour": EXPIRE_HOUR}
 
 
 def _get_vm(db: Session, vid: str, user: dict) -> TestVM:
@@ -957,8 +1174,14 @@ def list_vms(eng_id: str, all: bool = False, done: bool = False, db: Session = D
                                for o in cfg["os"] if o.get("enabled")],
                         "sizes": cfg["sizes"], "days": cfg["days"], "extend_days": cfg["extend_days"], "extend_max": cfg["extend_max"],
                         "disks": cfg["disks"]},
-            "quota": {"mine": sum(1 for v in active if v.engineer_id == eng_id), "per_user": cfg["per_user"],
-                      "used": len(active), "total": cfg["total"], "win_per_user": cfg["win_per_user"]}}
+            "quota": {"mine": sum(1 for v in active if v.engineer_id == eng_id and _plat(v) == "proxmox"), "per_user": cfg["per_user"],
+                      "used": sum(1 for v in active if _plat(v) == "proxmox"), "total": cfg["total"], "win_per_user": cfg["win_per_user"]},
+            # AIX 탭 (PowerVC) — 설정·고를 것·한도가 따로
+            "aix": {"configured": aix.configured(cfg), "options": {**aix.options(cfg), "days": cfg["days"],
+                                                                   "extend_days": cfg["extend_days"], "extend_max": cfg["extend_max"]},
+                    "quota": {"mine": sum(1 for v in active if v.engineer_id == eng_id and _plat(v) == aix.PLATFORM),
+                              "per_user": cfg["powervc"]["per_user"], "used": sum(1 for v in active if _plat(v) == aix.PLATFORM),
+                              "total": cfg["powervc"]["total"]}}}
 
 
 @router.post("")
@@ -969,6 +1192,26 @@ def create_vm(eng_id: str, data: VMIn, db: Session = Depends(get_db)):
         return {**_vm_dict(rows[0]), "set": [{"name": t.name, "ip": t.ip} for t in rows]}
     tv = request_vm(db, eng_id, data.name, data.os_key, data.size, data.memo, "포털", data.os_disk_gb, data.data_disks)
     return _vm_dict(tv)
+
+
+class AixIn(BaseModel):
+    name: str
+    image: str
+    pool: str
+    size: str
+    count: int = 1                      # 2~3 = 세트 (t-이름-1 …)
+    data_disks: list = []               # [GB, …] VM 마다
+    shared_disks: list = []             # 세트 공유 디스크 [GB, …] (multiattach, no_reserve)
+    software: list = []                 # NIM 으로 설치할 소프트웨어 키
+    vip: bool = False                   # 세트: 클러스터 서비스 IP 하나 잡아 둠
+    memo: str = ""
+
+
+@router.post("/aix")
+def create_aix(eng_id: str, data: AixIn, db: Session = Depends(get_db)):
+    rows = aix.request(db, eng_id, data.name, data.image, data.pool, data.size, data.count, data.data_disks,
+                       data.shared_disks, data.software, data.vip, data.memo, "포털")
+    return {**_vm_dict(rows[0]), "set": [{"name": t.name} for t in rows]}
 
 
 @router.post("/{vid}/add")
@@ -1023,10 +1266,24 @@ class SettingsIn(BaseModel):
     data: dict
 
 
+def _all_accounts(db: Session, eng_id: str):
+    """PowerVC·NIM 계정으로 고를 수 있는 것 = 관리자 본인의 사내 테스트서버 계정 (비밀번호는 거기 암호화 저장)."""
+    rows = (db.query(LabAccount, LabServer).join(LabServer, LabServer.id == LabAccount.server_id)
+            .filter(LabServer.engineer_id == eng_id).order_by(LabServer.name).all())
+    return [{"id": a.id, "label": f"{s.name} · {a.username}"} for a, s in rows if "!" not in (a.username or "")]
+
+
 def _token_accounts(db: Session, eng_id: str):
     rows = (db.query(LabAccount, LabServer).join(LabServer, LabServer.id == LabAccount.server_id)
             .filter(LabServer.engineer_id == eng_id).all())
     return [{"id": a.id, "label": f"{s.name} · {a.username}"} for a, s in rows if "!" in (a.username or "")]
+
+
+def _fp(pem: str) -> str:
+    try:
+        return proxmox.cert_fingerprint(pem) if pem else ""
+    except (ValueError, TypeError):            # 저장된 값이 인증서가 아님 — 연결 시험을 다시 하면 바뀜
+        return ""
 
 
 @router.get("/settings")
@@ -1037,8 +1294,11 @@ def get_settings(eng_id: str, db: Session = Depends(get_db), user: dict = Depend
     sl = cfg["slack"]
     cfg["slack"] = {"enabled": bool(sl.get("enabled")), "portal_url": sl.get("portal_url", ""),
                     "bot_set": bool(sl.get("bot_token")), "app_set": bool(sl.get("app_token"))}   # 토큰은 내려주지 않음
+    ppem = cfg["powervc"].get("cert") or ""
     return {"data": cfg, "accounts": _token_accounts(db, eng_id), "slack_status": dict(slackbot.STATUS),
-            "fingerprint": proxmox.cert_fingerprint(pem) if pem else "", "configured": configured(cfg)}
+            "fingerprint": proxmox.cert_fingerprint(pem) if pem else "", "configured": configured(cfg),
+            "aix": {"accounts": _all_accounts(db, eng_id), "fingerprint": _fp(ppem),
+                    "configured": aix.configured(cfg)}}
 
 
 def _clean_settings(d: dict, cur: dict) -> dict:
@@ -1104,6 +1364,8 @@ def _clean_settings(d: dict, cur: dict) -> dict:
                 out["slack"][k] = secure_store.encrypt(v)
             if sl.get(k + "_clear"):
                 out["slack"][k] = ""
+        if "powervc" in d:
+            out["powervc"] = aix.clean_settings(d["powervc"] or {}, out["powervc"])
         for k, lo, hi in (("days", 1, 90), ("extend_days", 1, 30), ("extend_max", 0, 10), ("per_user", 1, 20),
                           ("total", 1, 100), ("win_per_user", 0, 10)):
             if k in d:
@@ -1118,6 +1380,10 @@ def put_settings(eng_id: str, body: SettingsIn, db: Session = Depends(get_db), u
     cfg = _clean_settings(body.data, load_settings(db))
     if cfg["proxmox"].get("account_id") and not any(a["id"] == cfg["proxmox"]["account_id"] for a in _token_accounts(db, eng_id)):
         raise HTTPException(400, "토큰 계정은 내 사내 테스트서버에 등록된 API 토큰(이름에 ! 가 있는 계정)만 고를 수 있습니다")
+    mine = {a["id"] for a in _all_accounts(db, eng_id)}
+    for what, acc in (("PowerVC", cfg["powervc"].get("account_id")), ("NIM", cfg["powervc"]["nim"].get("account_id"))):
+        if acc and acc not in mine:
+            raise HTTPException(400, f"{what} 계정은 내 사내 테스트서버에 등록된 계정만 고를 수 있습니다")
     save_settings(db, cfg)
     return get_settings(eng_id, db, user)
 
@@ -1140,6 +1406,18 @@ def test_settings(eng_id: str, db: Session = Depends(get_db), user: dict = Depen
             "templates": [{"vmid": k, "name": v} for k, v in sorted(tpls.items())],
             "pool_vms": sum(1 for v in vms if v.get("pool") == cfg["proxmox"]["pool"] and not v.get("template")),
             "missing": [o["name"] for o in cfg["os"] if o.get("enabled") and int(o["template"]) not in tpls]}
+
+
+@router.post("/settings/aix-test")
+def aix_test(eng_id: str, db: Session = Depends(get_db), user: dict = Depends(require_admin)):
+    """PowerVC 연결 시험: 인증서를 받아 저장(지문) → 로그인 → 이미지·플레이버·네트워크·템플릿 + NIM lpp_source 목록."""
+    cfg = load_settings(db)
+    try:
+        r = aix.test_settings(db, cfg)
+    except (powervc.PvcError, OSError) as e:
+        raise HTTPException(400, f"연결 실패: {e}")
+    save_settings(db, cfg)
+    return r
 
 
 @router.post("/settings/slack-test")

@@ -83,6 +83,9 @@ async def _testvm_loop():
             await asyncio.to_thread(testvm.tick)
             busy = await asyncio.to_thread(_testvm_busy)
             await asyncio.to_thread(slackbot.ensure_running)     # 슬랙 봇 연결 켜기·끄기(설정·토큰이 바뀌면 다시 연결)
+            events = await asyncio.to_thread(testvm.expire_check)      # 기한 알림·끄기·삭제 (10분에 한 번, 9시 이후)
+            if events:
+                await asyncio.to_thread(slackbot.notify_expire, events)   # 주인에게 슬랙 DM
             await asyncio.to_thread(slackbot.sync_now)           # 슬랙에서 만든 VM 의 진행 메시지 고치기
         except Exception:
             pass

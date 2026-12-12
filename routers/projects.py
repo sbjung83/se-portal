@@ -255,9 +255,18 @@ def create_project(eng_id: str, payload: ProjectCreate, db: Session = Depends(ge
 @router.patch("/{proj_id}")
 def update_project(eng_id: str, proj_id: str, payload: ProjectUpdate, db: Session = Depends(get_db)):
     p = _get_valid_project(eng_id, proj_id, db)
+    was = p.status
     _apply(p, payload.dict(exclude_none=True), eng_id, db)
+    finish_tasks(p, was)
     db.commit()
     return {"message": "Project updated"}
+
+def finish_tasks(p: Project, was: str):
+    """프로젝트를 '완료'로 바꾸면 남은 태스크도 완료로 — 진행률이 중간에 멈춰 있지 않게."""
+    if p.status == "완료" and was != "완료":
+        for t in p.tasks:
+            if t.status != "완료":
+                t.status = "완료"
 
 @router.delete("/{proj_id}")
 def delete_project(eng_id: str, proj_id: str, db: Session = Depends(get_db)):

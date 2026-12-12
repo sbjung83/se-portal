@@ -24,7 +24,8 @@ def _docx(paragraphs, table=None) -> bytes:
         rows = "".join("<w:tr>" + "".join(f"<w:tc><w:p><w:r><w:t>{c}</w:t></w:r></w:p></w:tc>" for c in r) + "</w:tr>" for r in table)
         body += f"<w:tbl>{rows}</w:tbl>"
     styles = (f'<w:styles {W}><w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/></w:style>'
-              f'<w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/></w:style></w:styles>')
+              f'<w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/></w:style>'
+              f'<w:style w:type="paragraph" w:styleId="Code"><w:name w:val="Code"/></w:style></w:styles>')
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
         z.writestr("[Content_Types].xml",
@@ -64,7 +65,8 @@ def test_upload_view_search_and_links(db, eng, make_site):
     site = make_site("가나병원")
     e = _entry(db, eng, site, support="기술지원", inc_id="inc-1", inc_title="패치 중 서비스 지연")
     data = _docx([("Heading1", "정기점검 및 OS 업그레이드 이슈"), ("Heading2", "이슈 1. 재부팅 후 multipath 경로 누락"),
-                  ("", "원인: 드라이버 버전 불일치")], table=[["항목", "내용"], ["조치", "드라이버 재설치"]])
+                  ("", "원인: 드라이버 버전 불일치"),
+                  ("Code", "lspath -l hdisk1"), ("Code", "cfgmgr")], table=[["항목", "내용"], ["조치", "드라이버 재설치"]])
     d = _up(db, eng, "inc-1", "이슈정리.docx", data)            # 장애 id 로 올려도 그 입력에 붙는다
     assert d["entry_id"] == e.id and d["viewable"] and not d["follow_up"]
     f = db.query(EntryFile).one()
@@ -72,6 +74,7 @@ def test_upload_view_search_and_links(db, eng, make_site):
 
     v = idoc.view_issue_doc(eng.id, d["id"], db)
     assert v["kind"] == "html" and "<h1>" in v["html"] and "<table>" in v["html"] and "드라이버 재설치" in v["html"]
+    assert "<pre>lspath -l hdisk1\ncfgmgr</pre>" in v["html"]          # 워드 명령어 스타일 → 한 상자
     assert v["site_name"] == "가나병원" and v["types"] == ["점검", "기술지원", "장애처리"]
 
     assert [x["filename"] for x in idoc.list_entry_files(eng.id, e.id, db)] == ["이슈정리.docx"]

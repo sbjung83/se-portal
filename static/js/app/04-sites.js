@@ -7,9 +7,37 @@ async function renderSites(){
   catch(e){ $('site-list').innerHTML = '<div class="empty" style="color:#dc2626">사이트 목록을 불러오지 못했습니다</div>'; return; }
   drawSites();
 }
-let _siteFilter = '';      // 요약 칸을 눌러 고른 조건: '' | open_issues | late_sched | check_missing | contract_due | checklist_todo | expiring_count | eos_count | os_missing | os_unknown
+let _siteFilter = '';      // 요약 칸을 눌러 고른 묶음: '' | issue | check | support | osinfo (예전 칸 이름도 받음 — _SITE_FKEY)
 let _siteArchived = false; // 보관한 사이트 보기
 function siteFilter(k){ _siteFilter = _siteFilter === k ? '' : k; drawSites(); }
+// 사이트 '확인할 것' 묶음 4개 — 요약 칸과 줄 배지가 같은 묶음을 쓴다. 보안 권고가 만든 이슈(vuln_issues)는 '이슈'에 세지 않는다
+const _SITE_FKEY = {open_issues:'issue', late_sched:'check', check_missing:'check', checklist_todo:'check',
+                    contract_due:'support', expiring_count:'support', eos_count:'support', os_missing:'osinfo', os_unknown:'osinfo'};
+const _SITE_GROUPS = [
+  ['issue',   '미해결 이슈',     s => s.open_issues],
+  ['check',   '점검·체크리스트', s => s.late_sched + s.check_missing + s.checklist_todo],
+  ['support', '계약·지원 만료',  s => s.contract_due + s.expiring_count + s.eos_count],
+  ['osinfo',  '장비 OS 확인',    s => s.os_missing + s.os_unknown],
+];
+// 줄 배지 한 묶음의 항목: [빨강 여부, 짧은 글, 설명] — 묶음마다 배지 하나에 ' · '로 이어 씀, 색은 첫 항목(빨강 먼저), 설명은 마우스 올림
+function _siteParts(s, g){
+  if(g === 'issue') return [s.open_issues && [1, `이슈 ${s.open_issues}`, `미해결 이슈 ${s.open_issues}건`],
+                           s.vuln_issues && [0, `권고 ${s.vuln_issues}`, `보안 권고가 등록한 이슈 ${s.vuln_issues}건 (상세 개요에서 보기)`]].filter(Boolean);
+  if(g === 'check') return [s.late_sched && [1, `점검 지연 ${s.late_sched}`, `날짜가 지난 미완료 점검 ${s.late_sched}건`],
+                           s.check_missing && [1, `${s.check_missing_label} 점검 없음`, `${s.check_cycle} 점검 계약인데 ${s.check_missing_label} 점검 일정이 없습니다`],
+                           s.checklist_todo && [0, `체크 ${s.checklist_todo}`, `이번 주기에 남은 체크리스트 ${s.checklist_todo}개`]].filter(Boolean);
+  if(g === 'support') return [s.contract_due && [s.contract_days < 0 ? 1 : 0, s.contract_days < 0 ? '계약 만료' : `계약 D-${s.contract_days}`, `유지보수 계약 종료 ${s.contract_end}`],
+                             s.eos_count && [1, `OS ${s.eos_count}`, `OS 지원 종료(EOL)·1년 안에 종료되는 장비 ${s.eos_count}대`],
+                             s.expiring_count && [0, `지원 ${s.expiring_count}`, `지원(워런티·백계약·자체 유지보수)이 끝났거나 90일 안에 끝나는 장비 ${s.expiring_count}대`]]
+                             .filter(Boolean).sort((a, b) => b[0] - a[0]);
+  return [s.os_missing && [0, `OS 미입력 ${s.os_missing}`, `OS 칸이 비어 있는 서버 ${s.os_missing}대 (장비 리스트의 엑셀 올리기로 한 번에 채울 수 있음)`],
+          s.os_unknown && [0, `버전 확인 ${s.os_unknown}`, `OS 버전을 알 수 없어 지원 종료를 확인하지 못하는 장비 ${s.os_unknown}대`]].filter(Boolean);
+}
+function _siteBadge(s, g){
+  const parts = _siteParts(s, g); if(!parts.length) return '';
+  const red = parts[0][0], cls = g === 'osinfo' || (g === 'issue' && !red) ? 'b-gray' : red ? 'b-red' : 'b-amber';
+  return `<span class="badge ${cls}" title="${esc(parts.map(p => p[2]).join('\n'))}">${esc(parts.map(p => p[1]).join(' · '))}</span>`;
+}
 function siteShowArchived(on){ _siteArchived = on; _siteFilter = ''; drawSites(); }
 // 사이트 선택 칸: 보관한 사이트는 빼되 지금 고른 사이트는 남긴다
 const _liveSites = (sites, keep = '') => sites.filter(s => !s.archived || s.id === keep);
@@ -24,17 +52,23 @@ function drawSites(){
   const live = _sites.filter(s => !s.archived), nArch = _sites.length - live.length;
   const base = _siteArchived ? _sites.filter(s => s.archived) : live;
   const sum = k => base.reduce((a, s) => a + (s[k] || 0), 0);
-  const FILTERS = [['open_issues','미해결 이슈','red'], ['late_sched','점검 지연','red'], ['check_missing','점검 누락','red'], ['contract_due','계약 만료·임박','amber'],
-                   ['checklist_todo','체크리스트','amber'], ['expiring_count','지원 만료·임박','amber'], ['eos_count','OS 지원 종료','red'], ['os_missing','OS 미입력','amber'], ['os_unknown','OS 버전 확인','amber']];
+  _siteFilter = _SITE_FKEY[_siteFilter] || _siteFilter;   // 대시보드 '확인할 것'은 예전 칸 이름으로 넘김
+  const gsum = fn => _siteArchived ? 0 : base.reduce((a, s) => a + fn(s), 0);   // 보관한 사이트는 확인할 것을 세지 않음
+  const vul = _siteArchived ? 0 : sum('vuln_issues');
   $('site-summary').innerHTML =
       `<div class="wr-sum-i"><span>사이트</span><b>${base.length}</b></div>`
     + `<div class="wr-sum-i"><span>장비</span><b>${sum('device_count')}</b></div>`
-    + FILTERS.map(([k, name, cls]) => { const v = _siteArchived ? 0 : sum(k), n = base.filter(s => s[k]).length;   // 보관한 사이트는 확인할 것을 세지 않음
-        return `<div class="wr-sum-i st-f ${v ? cls : 'zero'}${_siteFilter === k ? ' on' : ''}" ${v ? `onclick="siteFilter('${k}')" title="눌러서 해당 사이트만 보기 (다시 누르면 해제)"` : ''}>
-          <span>${name}${v ? ` <em>${n}곳</em>` : ''}</span><b>${v}</b></div>`; }).join('');
+    + _SITE_GROUPS.map(([k, name, fn]) => {
+        const v = gsum(fn), n = base.filter(s => fn(s)).length;
+        const red = base.some(s => _siteParts(s, k).some(p => p[0] && k !== 'issue')) || k === 'issue';
+        const cls = !v ? 'zero' : k === 'osinfo' ? 'gray' : red ? 'red' : 'amber';
+        const tip = (k === 'issue' && vul ? `보안 권고가 등록한 이슈 ${vul}건은 따로 셉니다 (줄의 '권고' 배지·상세 개요)\n` : '') + (v ? '눌러서 해당 사이트만 보기 (다시 누르면 해제)' : '');
+        return `<div class="wr-sum-i st-f ${cls}${_siteFilter === k ? ' on' : ''}" ${v ? `onclick="siteFilter('${k}')"` : ''} ${tip ? `title="${esc(tip)}"` : ''}>
+          <span>${name}${v ? ` <em>${n}곳</em>` : ''}${k === 'issue' && vul ? ` <em>· 권고 ${vul} 따로</em>` : ''}</span><b>${v}</b></div>`; }).join('');
+  const gfn = (_SITE_GROUPS.find(g => g[0] === _siteFilter) || [])[2];
   const list = base.filter(s => (!q || [s.name, s.location, s.manager, s.contact, s.memo].some(v => (v || '').toLowerCase().includes(q)))
-                               && (!_siteFilter || s[_siteFilter]));
-  const fname = (FILTERS.find(f => f[0] === _siteFilter) || [])[1];
+                               && (!gfn || gfn(s)));
+  const fname = (_SITE_GROUPS.find(g => g[0] === _siteFilter) || [])[1];
   $('site-list-sub').innerHTML = `${_siteArchived ? '<b>보관한 사이트</b> ' : ''}${list.length}곳${fname ? ` · <b>${fname}</b> 있는 사이트만 <a href="#" onclick="siteFilter('');return false">전체 보기</a>` : ''} · 줄을 누르면 상세 화면을 엽니다`
     + (_siteArchived ? ` · <a href="#" onclick="siteShowArchived(false);return false">사용 중인 사이트 보기</a>`
                      : nArch ? ` · <a href="#" onclick="siteShowArchived(true);return false">보관한 사이트 ${nArch}곳</a>` : '');
@@ -42,19 +76,10 @@ function drawSites(){
   const none = '<span class="lab-none">-</span>';
   el.innerHTML = `<div class="svh-table-wrap"><table class="wr-tbl st-tbl">
     <thead><tr><th style="width:19%">사이트</th><th>위치</th><th style="width:9%">담당자</th><th style="width:13%">연락처</th>
-      <th class="c" style="width:56px">장비</th><th class="c" style="width:92px" title="이번 달 점검 일정 완료 / 전체">이번 달 점검</th><th style="width:17%">확인할 것</th><th class="act-h" style="width:84px">관리</th></tr></thead>
+      <th class="c" style="width:56px">장비</th><th class="c" style="width:92px" title="이번 달 점검 일정 완료 / 전체">이번 달 점검</th><th style="width:21%">확인할 것</th><th class="act-h" style="width:84px">관리</th></tr></thead>
     <tbody>${list.map(s => {
-      const badges = [
-        s.open_issues ? `<span class="badge b-red" title="미해결 이슈">이슈 ${s.open_issues}</span>` : '',
-        s.late_sched ? `<span class="badge b-red" title="날짜가 지난 미완료 점검">점검 지연 ${s.late_sched}</span>` : '',
-        s.check_missing ? `<span class="badge b-red" title="${s.check_cycle} 점검 계약인데 ${esc(s.check_missing_label)} 점검 일정이 없습니다">${esc(s.check_missing_label)} 점검 없음</span>` : '',
-        s.contract_due ? `<span class="badge ${s.contract_days < 0 ? 'b-red' : 'b-amber'}" title="유지보수 계약 종료 ${esc(s.contract_end)}">${s.contract_days < 0 ? '계약 만료' : '계약 D-' + s.contract_days}</span>` : '',
-        s.checklist_todo ? `<span class="badge b-amber" title="이번 주기에 남은 체크리스트">체크 ${s.checklist_todo}</span>` : '',
-        s.expiring_count ? `<span class="badge b-amber" title="지원(워런티·백계약·자체 유지보수)이 끝났거나 90일 안에 끝나는 장비 (철수 제외)">지원 ${s.expiring_count}</span>` : '',
-        s.eos_count ? `<span class="badge b-red" title="OS 지원 종료(EOL)·1년 안에 종료되는 장비 (OS별 EOS 현황 기준)">OS ${s.eos_count}</span>` : '',
-        s.os_missing ? `<span class="badge b-gray" title="OS 칸이 비어 있는 서버 (철수 제외, SAN·스토리지·네트워크·기타는 세지 않음) — 장비 리스트의 엑셀 올리기로 한 번에 채울 수 있습니다">OS 미입력 ${s.os_missing}</span>` : '',
-        s.os_unknown ? `<span class="badge b-gray" title="OS 는 적었지만 버전을 알 수 없어 지원 종료를 확인하지 못하는 장비 — 'Windows Server 2019', 'RHEL 8.6', 'AIX 7.2 TL05'처럼 버전까지 적어 주세요">OS 버전 확인 ${s.os_unknown}</span>` : '',
-      ].filter(Boolean).join(' ');
+      // 묶음마다 배지 하나 (이슈 / 점검·체크리스트 / 계약·지원). 장비 OS 확인은 그 묶음을 골랐을 때만
+      const badges = ['issue', 'check', 'support', ...(_siteFilter === 'osinfo' ? ['osinfo'] : [])].map(g => _siteBadge(s, g)).filter(Boolean).join(' ');
       return `<tr id="site-card-${s.id}" onclick="openSiteDetail('${s.id}')">
         <td><div class="wr-site">${esc(s.name)}${s.archived ? ' <span class="badge b-gray">보관</span>' : ''}</div>${s.memo ? `<div class="st-memo" title="${esc(s.memo)}">${esc(s.memo)}</div>` : ''}</td>
         <td class="st-loc">${esc(s.location) || none}</td>
@@ -198,14 +223,20 @@ async function loadOverview(){
   const schedDone = d.schedules_done.length
     ? `<div class="ov-sub">최근 완료: ${d.schedules_done.map(x => `${esc(x.sched_date.slice(5,10).replace('-','/'))} ${esc(x.title)}`).join(', ')}</div>` : '';
 
-  const issues = d.issues.map(i => {
+  const issRow = i => {
     const age = _issAge(i);
     return `<div class="ov-row clickable" onclick="showIssuePopup(_ovData.issues.find(x=>x.id==='${i.id}'))">
       <span class="badge ${ISS_SEV_CLS[i.severity]||'b-gray'}">${esc(i.severity)}</span>
       <span class="badge ${ISS_ST_CLS[i.status]||'b-gray'}">${esc(i.status)}</span>
       <span class="ov-text">${esc(i.title)}</span>
       ${age!==null?`<span class="iss-age ${age>=30?'old':''}">D+${age}</span>`:''}</div>`;
-  }).join('') || empty('미해결 이슈 없음');
+  };
+  // 보안 권고가 등록한 이슈(vuln)는 접어 두고 한 줄로 — 직접 등록한 이슈가 묻히지 않게
+  const myIss = d.issues.filter(i => !i.vuln), vulIss = d.issues.filter(i => i.vuln);
+  const issues = (myIss.map(issRow).join('') || (vulIss.length ? '' : empty('미해결 이슈 없음')))
+    + (vulIss.length ? `<div class="ov-row clickable" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden;this.querySelector('.ov-fold').textContent=this.nextElementSibling.hidden?'펼치기':'접기'">
+        <span class="badge b-gray">권고</span><span class="ov-text">보안 권고가 등록한 이슈 ${vulIss.length}건</span><span class="ov-fold iss-age">펼치기</span></div>
+        <div hidden>${vulIss.map(issRow).join('')}</div>` : '');
 
   const cls = d.checklists;
   const clTodo = cls.filter(i => !i.done);
@@ -241,19 +272,14 @@ async function loadOverview(){
       <span class="ov-text">${esc(x.name)}</span><span style="font-size:11px;color:var(--slate-400)">${esc(x.product_label)} ${esc(x.label)}</span>
       ${_eosBadge(x)}</div>`).join('');
 
-  const stat = (tab, label, n, warn='') => `<button class="ov-stat" onclick="_siteTab('${tab}')"><b>${n}</b>${label}${warn}</button>`;
+  // 건수는 위 탭 이름 옆에 있으므로 따로 두지 않는다. 지원 미입력만 알림 한 줄
   el.innerHTML = `
-    <div class="ov-stats">
-      ${stat('devices','장비', c.devices, c.no_warranty ? `<span class="ov-warn" title="지원 계약도 워런티 만료일도 없는 장비 (철수 제외) — 지원 계약 탭에서 연결">지원 미입력 ${c.no_warranty}</span>` : '')}
-      ${stat('access','접속 정보', c.accesses)}
-      ${stat('reports','파일', c.reports)}
-      ${stat('notes','특이사항', c.notes)}
-    </div>
+    ${c.no_warranty ? `<div class="ov-sub" style="margin:0 0 10px;cursor:pointer" onclick="_siteTab('contracts')" title="지원 계약도 워런티 만료일도 없는 장비 (철수 제외)"><span class="ov-warn">지원 미입력 ${c.no_warranty}</span> 지원 계약 탭에서 장비를 연결하세요</div>` : ''}
     ${d.site.memo ? `<div class="ov-memo">${esc(d.site.memo)}</div>` : ''}
     <div class="ov-grid">
       <div>
         ${card('dc-week', '점검 일정', sched + schedDone, _ovMonthSched())}
-        ${card('dc-issue', '미해결 이슈', issues, d.issues.length ? ` <span class="ov-cnt">${d.issues.length}</span>` : '')}
+        ${card('dc-issue', '미해결 이슈', issues, myIss.length ? ` <span class="ov-cnt">${myIss.length}</span>` : '')}
       </div>
       <div>
         ${card('dc-cl', '체크리스트', clBody, clTodo.length ? ` <span class="ov-cnt">${clTodo.length}</span>` : '')}
@@ -399,7 +425,12 @@ function drawDevices(){
       </td>
     </tr>`).join('')}
   </tbody></table></div>
-  <div class="dev-foot">${list.length !== devs.length ? `${list.length} / ${devs.length}대 표시 · ` : `${devs.length}대 · `}줄을 누르면 수정 · 운영중이 아닌 장비만 상태 표시</div>`;
+  <div class="dev-foot">${list.length !== devs.length ? `${list.length} / ${devs.length}대 표시 · ` : `${devs.length}대 · `}줄을 누르면 수정 · 운영중이 아닌 장비만 상태 표시${_devOsNote(devs)}</div>`;
+}
+// 장비 OS 확인(사이트 목록 '장비 OS 확인' 묶음과 같은 기준: OS 미입력은 철수 아닌 서버만) — 장비 탭 아래 한 줄
+function _devOsNote(devs){
+  const miss = devs.filter(d => d.status !== '철수' && d.dev_type === '서버' && !(d.os || '').trim()).length, unk = devs.filter(d => d.os_unknown).length;
+  return miss || unk ? ` · <b>OS 확인</b>: ${[miss && `미입력 서버 ${miss}대`, unk && `버전 확인 ${unk}대`].filter(Boolean).join(', ')}` : '';
 }
 $('dev-search').addEventListener('input', () => { clearTimeout(window._devT); window._devT = setTimeout(drawDevices, 120); });
 async function saveDevice(){

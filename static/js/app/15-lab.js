@@ -8,7 +8,26 @@ async function renderLab(){
   try { _labItems = await _apiSend('GET', `/api/engineers/${ENG_ID}/lab`); }
   catch(e){ el.innerHTML = `<div class="empty" style="color:#dc2626">${esc(e.message)}</div>`; return; }
   drawLab();
-  if(typeof _labTab !== 'undefined' && _labTab === 'vms') tvLoad();   // 테스트 VM 탭을 보고 있었으면 (26-testvm.js)
+  if(typeof _labTab !== 'undefined' && (_labTab === 'vms' || _labTab === 'aix')) tvLoad();   // 테스트 VM 탭을 보고 있었으면 (26-testvm.js)
+  labLoadStatus();
+}
+// 접속 가능 표시: SSH·RDP 버튼 앞 점 — 초록 = 포트 열림, 빨강 = 응답 없음(꺼져 있거나 막힘). 서버가 1분 동안 결과를 재사용
+let _labStat = {}, _labStatAt = '';
+async function labLoadStatus(fresh){
+  try {
+    const r = await _apiSend('GET', `/api/engineers/${ENG_ID}/lab/status${fresh ? '?fresh=1' : ''}`);
+    _labStat = r.conns || {}; _labStatAt = r.checked_at || '';
+  } catch(e){ return; }
+  labApplyStatus();
+}
+function labApplyStatus(){
+  document.querySelectorAll('#page-lab .lab-go[data-conn]').forEach(b => {
+    const st = _labStat[b.dataset.conn];
+    b.classList.toggle('st-on', st === true);
+    b.classList.toggle('st-off', st === false);
+    if(!b.dataset.tip) b.dataset.tip = b.title;
+    b.title = b.dataset.tip + (st === true ? ` — 포트 열림 (${_labStatAt} 확인)` : st === false ? ` — 응답 없음: 꺼져 있거나 포트가 막혀 있습니다 (${_labStatAt} 확인)` : '');
+  });
 }
 function _labHit(s, q){
   if(!q) return true;
@@ -16,10 +35,13 @@ function _labHit(s, q){
                ...s.conns.map(c => c.kind + ' ' + c.label + ' ' + c.host)].join(' ').toLowerCase();
   return q.split(/\s+/).every(w => hay.includes(w));
 }
+// 테스트 VM 이 만든 줄(s.testvm)은 접속용으로만 받아 두고 서버 목록에는 그리지 않는다 — 테스트 VM 탭에서 접속·관리
+function _labOwn(){ return _labItems.filter(s => !s.testvm); }
 function drawLab(){
   const el = $('lab-content');
   const q = $('lab-q').value.trim().toLowerCase();
-  const items = _labItems.filter(s => _labHit(s, q));
+  const own = _labOwn();
+  const items = own.filter(s => _labHit(s, q));
   const groups = [];
   items.forEach(s => {
     const g = s.group_name || '미분류';
@@ -27,10 +49,10 @@ function drawLab(){
     if(!grp){ grp = {name: g, rows: []}; groups.push(grp); }
     grp.rows.push(s);
   });
-  if(typeof _labTab === 'undefined' || _labTab === 'servers') $('lab-summary').textContent = _labItems.length ? `서버 ${_labItems.length}대 · 계정 ${_labItems.reduce((n, s) => n + s.accounts.length, 0)}개` : '';
-  $('lab-groups').innerHTML = [...new Set(_labItems.map(s => s.group_name).filter(Boolean))].map(g => `<option value="${esc(g)}">`).join('');
+  if(typeof _labTab === 'undefined' || _labTab === 'servers') $('lab-summary').textContent = own.length ? `서버 ${own.length}대 · 계정 ${own.reduce((n, s) => n + s.accounts.length, 0)}개` : '';
+  $('lab-groups').innerHTML = [...new Set(own.map(s => s.group_name).filter(Boolean))].map(g => `<option value="${esc(g)}">`).join('');
   if(!items.length){
-    el.innerHTML = `<div class="empty">${_labItems.length ? '검색 결과가 없습니다' : '등록된 서버가 없습니다. [+ 서버 추가]로 내 테스트 서버를 등록해주세요 (여기 등록한 정보는 본인에게만 보입니다)'}</div>`;
+    el.innerHTML = `<div class="empty">${own.length ? '검색 결과가 없습니다' : '등록된 서버가 없습니다. [+ 서버 추가]로 내 테스트 서버를 등록해주세요 (여기 등록한 정보는 본인에게만 보입니다)'}</div>`;
     return;
   }
   const acc = a => `<div class="lab-acc">
@@ -48,7 +70,7 @@ function drawLab(){
     const tip = esc(c.kind === '웹' ? c.host : `${c.host}:${c.port || (c.kind === 'RDP' ? 3389 : 22)}`);
     const text = esc(c.kind) + (c.label ? ` <span>${esc(c.label)}</span>` : '');
     if(c.kind === '웹') return `<a class="lab-go web" href="${esc(c.host)}" target="_blank" rel="noopener noreferrer" title="${tip} 새 탭으로 열기">${text}</a>`;
-    return `<button class="lab-go ${c.kind === 'RDP' ? 'rdp' : 'ssh'}" title="${tip} 접속" onclick="labConnect('${s.id}','${c.id}')">${text}</button>`;
+    return `<button class="lab-go ${c.kind === 'RDP' ? 'rdp' : 'ssh'}" data-conn="${c.id}" title="${tip} 접속" onclick="labConnect('${s.id}','${c.id}')"><i class="lab-dot"></i>${text}</button>`;
   };
   el.innerHTML = `<table class="lab-tbl">
     <colgroup><col style="width:12%"><col style="width:11%"><col style="width:14%"><col style="width:15%"><col><col style="width:13%"><col style="width:84px"></colgroup>
@@ -71,6 +93,7 @@ function drawLab(){
     <details class="lab-logs" id="lab-logs" ontoggle="if(this.open) labLoadLogs()">
       <summary>접속·비밀번호 보기 기록 <span id="lab-logs-span">최근 100건</span></summary><div id="lab-logs-body"></div>
     </details>`;
+  labApplyStatus();
 }
 // 원격 접속: SSH·RDP 는 새 탭의 접속 화면(/remote)에서 포털이 대신 접속한다
 function labConnect(srvId, connId){
@@ -225,7 +248,8 @@ async function saveLab(){
   closeModal('modal-lab');
   $('lab-accs').innerHTML = '';
   toast(id ? '서버 정보 수정됨' : '서버 추가됨');
-  renderLab();
+  await renderLab();
+  labLoadStatus(true);        // 주소·포트가 바뀌었을 수 있음 → 지난 결과 말고 다시 확인
 }
 async function deleteLab(id){
   const s = _labItems.find(x => x.id === id);

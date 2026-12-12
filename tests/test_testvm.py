@@ -205,6 +205,11 @@ def test_create_flow_registers_lab_server(db, eng, cfg):
     assert srv.group_name == "테스트 VM" and srv.address == "10.10.10.70"
     assert srv.conns[0].kind == "SSH" and srv.conns[0].account_id == srv.accounts[0].id
     assert srv.accounts[0].password == tv.password
+    # 서버 목록 화면에서는 숨김(testvm 표시) — 접속 정보는 그대로 내려줘 테스트 VM 탭 버튼이 씀
+    from routers import lab
+    db.add(LabServer(id="own", engineer_id=eng.id, name="내 서버", order_idx=1)); db.commit()
+    rows = {r["id"]: r for r in lab.list_servers(eng.id, db)}
+    assert rows[srv.id]["testvm"] is True and rows[srv.id]["conns"] and rows["own"]["testvm"] is False
 
 
 def test_vmid_skips_taken(db, eng, cfg):
@@ -986,3 +991,145 @@ def test_delete_follows_vm_moved_to_other_node(db, eng, cfg):
     pve.vm(int(a.ext_id))["node"] = "pve03"                   # 사람이 옮김
     testvm.delete_vm(db, a); _run(db, pve)
     assert a.status == "삭제됨" and pve.destroyed_on == [(int(a.ext_id), "pve03")]
+
+
+# ── 기한 처리 (expire_check): 3일 전·당일 알림 → 기한 다음 날 9시 끄기 → 그다음 날 9시 삭제, 연장하면 다시 켬 ──
+from datetime import date as _date, datetime as _dt, timedelta as _td
+
+
+def _at(day: _date, hour=10):
+    return _dt(day.year, day.month, day.day, hour, 0)
+
+
+def _ready(db, eng, pve, name="db"):
+    tv = _req(db, eng, name)
+    _run(db, pve)
+    db.refresh(tv)
+    assert tv.status == "사용 중"
+    return tv
+
+
+def test_expire_notes_stop_and_delete(db, eng, cfg):
+    pve, today = FakePve(), _date.today()
+    tv = _ready(db, eng, pve)
+    tv.expires_at = (today + _td(days=3)).isoformat(); db.commit()
+    assert testvm.expire_check(db, pve, now=_at(today, 8)) == []            # 9시 전에는 아무것도 안 함
+    assert testvm.expire_check(db, pve, now=_at(today)) == [(tv.id, "d3")]
+    assert testvm.expire_check(db, pve, now=_at(today)) == []               # 같은 알림은 한 번
+    assert testvm.expiring(db, eng.id, today)[0]["left"] == 3
+    tv.expires_at = today.isoformat(); db.commit()
+    assert testvm.expire_check(db, pve, now=_at(today)) == [(tv.id, "d0")]
+    # 기한 다음 날 → 끔 (지우지 않음)
+    tomorrow = today + _td(days=1)
+    assert testvm.expire_check(db, pve, now=_at(tomorrow)) == [(tv.id, "stopped")]
+    db.refresh(tv)
+    assert tv.status == "사용 중" and tv.stopped_at.startswith(tomorrow.isoformat()) and ("stop", 7000) in pve.calls
+    assert pve.vm(7000)["status"] == "stopped" and testvm.delete_day(tv) == (tomorrow + _td(days=1)).isoformat()
+    x = testvm.expiring(db, eng.id, tomorrow)[0]
+    assert x["stopped"] and "삭제" in testvm.expire_text(x)
+    assert testvm.expire_check(db, pve, now=_at(tomorrow, 18)) == []        # 끈 날에는 지우지 않음
+    # 끈 다음 날 → 삭제 흐름
+    assert testvm.expire_check(db, pve, now=_at(tomorrow + _td(days=1))) == [(tv.id, "deleted")]
+    db.refresh(tv)
+    assert tv.status == "삭제 중"
+    _run(db, pve)
+    db.refresh(tv)
+    assert tv.status == "삭제됨" and pve.vm(7000) is None
+    kinds = [r.kind for r in db.query(LabAccessLog).filter(LabAccessLog.server_name == "t-db")]
+    assert "VM 정지" in kinds and "VM 삭제 완료" in kinds
+
+
+def test_expire_long_overdue_stops_first(db, eng, cfg):
+    """포털이 며칠 꺼져 있었어도 바로 지우지 않고 먼저 끈다(하루 여유)."""
+    pve, today = FakePve(), _date.today()
+    tv = _ready(db, eng, pve)
+    tv.expires_at = (today - _td(days=5)).isoformat(); db.commit()
+    assert testvm.expire_check(db, pve, now=_at(today)) == [(tv.id, "stopped")]
+    assert testvm.expire_check(db, pve, now=_at(today, 20)) == []
+
+
+def test_extend_restarts_stopped_vm(db, eng, cfg):
+    pve, today = FakePve(), _date.today()
+    tv = _ready(db, eng, pve)
+    tv.expires_at = (today - _td(days=1)).isoformat(); db.commit()
+    testvm.expire_check(db, pve, now=_at(today))
+    db.refresh(tv)
+    assert tv.stopped_at
+    n_start = pve.calls.count(("start", 7000))
+    testvm.extend_vm(db, tv, pve=pve)
+    db.refresh(tv)
+    assert pve.calls.count(("start", 7000)) == n_start + 1 and pve.vm(7000)["status"] == "running"
+    assert not tv.stopped_at and tv.expire_note == "" and tv.expires_at == (today + _td(days=7)).isoformat()
+    assert testvm.expire_check(db, pve, now=_at(today + _td(days=1))) == []   # 새 기한 전 → 아무 일 없음
+
+
+def test_extend_refuses_when_restart_fails(db, eng, cfg):
+    pve, today = FakePve(), _date.today()
+    tv = _ready(db, eng, pve)
+    tv.expires_at = (today - _td(days=1)).isoformat(); db.commit()
+    testvm.expire_check(db, pve, now=_at(today))
+    pve.vm(7000)["name"] = "someone-else"                                    # 안전 확인에 걸림
+    with pytest.raises(HTTPException) as e:
+        testvm.extend_vm(db, tv, pve=pve)
+    assert e.value.status_code == 502
+    db.refresh(tv)
+    assert tv.stopped_at and tv.extend_count == 0
+
+
+def test_expire_stop_safety_check(db, eng, cfg):
+    """끌 때도 지울 때와 같은 안전 확인 — 맞지 않으면 끄지 않고 오류만 남기고 다음에 다시."""
+    pve, today = FakePve(), _date.today()
+    tv = _ready(db, eng, pve)
+    tv.expires_at = (today - _td(days=1)).isoformat(); db.commit()
+    pve.vm(7000)["tags"] = ""
+    assert testvm.expire_check(db, pve, now=_at(today)) == []
+    db.refresh(tv)
+    assert not tv.stopped_at and tv.error.startswith(testvm.EXPIRE_ERR) and ("stop", 7000) not in pve.calls
+    pve.vm(7000)["tags"] = "se-portal"
+    assert testvm.expire_check(db, pve, now=_at(today)) == [(tv.id, "stopped")]
+    db.refresh(tv)
+    assert tv.error == ""
+
+
+def test_expire_set_as_one(db, eng, cfg):
+    pve, today = FakePve(), _date.today()
+    vms = testvm.request_set(db, eng.id, "pcs", "rocky9", "small", 2, [10])
+    _run(db, pve, 12)
+    for v in vms:
+        db.refresh(v)
+    assert all(v.status == "사용 중" for v in vms)
+    for v in vms:
+        v.expires_at = (today - _td(days=1)).isoformat()
+    db.commit()
+    assert testvm.expire_check(db, pve, now=_at(today)) == [(vms[0].id, "stopped")]   # 세트는 알림 하나
+    assert all(pve.vm(int(v.ext_id))["status"] == "stopped" for v in vms)
+    assert testvm.expiring(db, eng.id, today)[0]["name"] == "세트 t-pcs"
+    assert testvm.expire_check(db, pve, now=_at(today + _td(days=1))) == [(vms[0].id, "deleted")]
+    for v in vms:
+        db.refresh(v)
+    assert all(v.status == "삭제 중" for v in vms)
+
+
+def test_expire_slack_dm_and_digest(db, eng, cfg, slack_user):
+    import slackbot
+    from routers import dashboard, notify
+    pve, today = FakePve(), _date.today()
+    slack_user.slack_id = "US1"; db.commit()
+    tv = _ready(db, eng, pve)
+    tv.expires_at = today.isoformat(); db.commit()
+    ev = testvm.expire_check(db, pve, now=_at(today))
+    web = FakeWeb()
+    assert slackbot.notify_expire(ev, web=web, db=db) == 1
+    kw = web.calls[0][1]
+    assert kw["channel"] == "US1" and "오늘이 기한" in kw["text"]
+    acts = [e["action_id"] for b in kw["blocks"] if b["type"] == "actions" for e in b["elements"]]
+    assert acts == ["tv_extend", "tv_delete"]
+    # 대시보드 '확인할 것' · 아침 알림
+    todo = {t["key"]: t for t in dashboard._todo(db, eng.id, [], today.isoformat())}
+    assert todo["testvm_expire"]["go"] == "lab" and todo["testvm_expire"]["arg"] == "vms" and "오늘 기한" in todo["testvm_expire"]["detail"]
+    _, sections = notify.build_digest(db, eng.id, _at(today, 8))
+    assert any(t.startswith("테스트 VM 기한") for t, _ in sections)
+    # 꺼 둔 VM 의 진행 메시지 글
+    testvm.expire_check(db, pve, now=_at(today + _td(days=1)))
+    db.refresh(tv)
+    assert "꺼 두었습니다" in slackbot.vm_text(tv, testvm.load_settings(db))

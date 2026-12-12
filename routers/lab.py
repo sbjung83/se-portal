@@ -4,6 +4,8 @@
 목록에는 내려주지 않으며 '보기/복사'를 누를 때만 따로 돌려준다.
 원격 접속 대상(LabConn: 웹/SSH/RDP)도 여기서 관리하고, 실제 접속은 routers/remote.py 가 맡는다.
 """
+import asyncio
+import time
 import uuid
 from typing import List, Optional
 
@@ -14,7 +16,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 import secure_store
-from database import Engineer, LabAccessLog, LabAccount, LabConn, LabServer, get_db
+from database import Engineer, LabAccessLog, LabAccount, LabConn, LabServer, TestVM, get_db
 from routers.auth import require_admin
 from routers.remote import blocked_target
 
@@ -50,8 +52,9 @@ class ServerIn(BaseModel):
     conns:      Optional[List[ConnIn]] = None   # None = 기존 유지
 
 
-def _server_dict(s: LabServer):
+def _server_dict(s: LabServer, testvm: bool = False):
     return {"id": s.id, "group_name": s.group_name or "", "name": s.name, "os": s.os or "",
+            "testvm": testvm,           # 테스트 VM 이 만든 줄 — 서버 목록 화면에는 안 보이고 테스트 VM 탭의 접속 버튼이 씀
             "address": s.address or "", "memo": s.memo or "", "order_idx": s.order_idx or 0,
             "accounts": [{"id": a.id, "label": a.label or "", "username": a.username or "",
                           "has_password": bool(a.password)} for a in s.accounts],
@@ -131,7 +134,46 @@ def _apply(s: LabServer, data: ServerIn):
 def list_servers(eng_id: str, db: Session = Depends(get_db)):
     rows = (db.query(LabServer).filter(LabServer.engineer_id == eng_id)
             .order_by(LabServer.order_idx, LabServer.name).all())
-    return [_server_dict(s) for s in rows]
+    tv = {i for (i,) in db.query(TestVM.lab_server_id).filter(TestVM.engineer_id == eng_id, TestVM.lab_server_id != "",
+                                                                TestVM.lab_server_id.isnot(None)).all()}
+    return [_server_dict(s, s.id in tv) for s in rows]
+
+
+# ── 접속 가능 표시: SSH·RDP 포트가 열려 있는지 (목록의 접속 버튼 점) ──
+STATUS_TIMEOUT = 2.0        # 초 — 응답이 이보다 늦으면 '응답 없음'
+STATUS_CACHE_SEC = 60       # 같은 엔지니어가 이 안에 다시 물으면 지난 결과 (화면을 열 때마다 서버들에 접속하지 않게)
+_status_cache = {}          # eng_id → (시각, 결과)
+
+
+async def _probe(host: str, port: int) -> Optional[bool]:
+    """포트가 열려 있으면 True, 안 열리면 False, 접속 금지 대상이면 None. 연결만 열고 바로 닫는다(로그인 안 함)."""
+    if await asyncio.to_thread(blocked_target, host):
+        return None
+    try:
+        _, w = await asyncio.wait_for(asyncio.open_connection(host, port), STATUS_TIMEOUT)
+    except (OSError, asyncio.TimeoutError, ValueError):
+        return False
+    w.close()
+    try:
+        await w.wait_closed()
+    except OSError:
+        pass
+    return True
+
+
+@router.get("/status")
+async def conn_status(eng_id: str, fresh: bool = False, db: Session = Depends(get_db)):
+    """내 SSH·RDP 접속 대상마다 포트가 열려 있는지 {conns: {접속 id: true|false|null}, checked_at}.
+    테스트 VM 이 만든 줄도 포함(테스트 VM 탭 버튼). fresh = 저장 직후처럼 지난 결과를 쓰지 않을 때."""
+    hit = _status_cache.get(eng_id)
+    if hit and not fresh and time.time() - hit[0] < STATUS_CACHE_SEC:
+        return hit[1]
+    rows = (db.query(LabConn).join(LabServer).filter(LabServer.engineer_id == eng_id, LabConn.kind.in_(("SSH", "RDP"))).all())
+    targets = [(c.id, c.host, c.port or (3389 if c.kind == "RDP" else 22)) for c in rows if c.host]
+    found = await asyncio.gather(*(_probe(h, p) for _, h, p in targets))
+    out = {"conns": {cid: ok for (cid, _, _), ok in zip(targets, found)}, "checked_at": datetime.now().strftime("%H:%M:%S")}
+    _status_cache[eng_id] = (time.time(), out)
+    return out
 
 
 @router.post("")

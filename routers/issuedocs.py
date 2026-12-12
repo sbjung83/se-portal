@@ -85,10 +85,16 @@ def safe_html(raw: str) -> str:
     return out[len("<div>"):-len("</div>")] if out.startswith("<div>") else out
 
 
+# 워드의 명령어 스타일 → <pre>(문단)·<code>(글 안). 이어진 명령어 문단은 한 상자로 합친다.
+_STYLE_MAP = "\n".join(
+    [f"p[style-name='{n}'] => pre:separator('\\n')" for n in ("Code", "Source Code", "HTML Preformatted", "코드")]
+    + [f"r[style-name='{n}'] => code" for n in ("Code Char", "Verbatim Char", "HTML Code", "Source Code Char")])
+
+
 def docx_html(path: str) -> str:
     import mammoth
     with open(path, "rb") as f:
-        return safe_html(mammoth.convert_to_html(f).value)
+        return safe_html(mammoth.convert_to_html(f, style_map=_STYLE_MAP).value)
 
 
 def extract_text(path: str, ext: str) -> str:

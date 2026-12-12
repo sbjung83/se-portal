@@ -144,7 +144,7 @@ function idocPrint(){
   w.document.write(`<!doctype html><meta charset="utf-8"><title>${esc(d.filename)}</title>
     <style>body{font-family:'Malgun Gothic','Apple SD Gothic Neo',sans-serif;font-size:10.5pt;line-height:1.6;color:#000;margin:0}
     @page{size:A4;margin:15mm} h1{font-size:16pt} h2{font-size:13pt} h3{font-size:11.5pt} table{border-collapse:collapse;width:100%;margin:6px 0}
-    td,th{border:1px solid #888;padding:4px 6px;vertical-align:top} img{max-width:100%} pre{white-space:pre-wrap;font-family:Consolas,monospace;font-size:9pt}</style>
+    td,th{border:1px solid #888;padding:4px 6px;vertical-align:top} img{max-width:100%} pre{white-space:pre-wrap;font-family:Consolas,monospace;font-size:9pt;background:#f3f4f6;border:1px solid #ccc;padding:6px 8px} code{font-family:Consolas,monospace;font-size:9pt}</style>
     ${d.kind === 'html' ? d.html : `<pre>${esc(d.text || '')}</pre>`}`);
   w.document.close(); w.focus(); setTimeout(() => w.print(), 300);
 }

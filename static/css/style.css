@@ -1,12 +1,15 @@
 /* ── 색 변수 ─────────────────────────────────────────────
    팔레트(값 이름)와 용도별 변수. 새 스타일은 hex 대신 이 변수를 쓴다.
    회색은 slate 계열 하나, 파랑은 --accent 하나로 통일했다. */
+/* 명령어 글꼴: JetBrains Mono (SIL OFL, static/vendor/jetbrains-mono — 영문·숫자만, 한글은 맑은 고딕) */
+@font-face{font-family:"JetBrains Mono";src:url(/static/vendor/jetbrains-mono/jetbrains-mono-400.woff2) format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:"JetBrains Mono";src:url(/static/vendor/jetbrains-mono/jetbrains-mono-700.woff2) format("woff2");font-weight:700;font-display:swap}
 :root{
   --slate-50:#f8fafc;--slate-100:#f1f5f9;--slate-200:#e2e8f0;--slate-300:#cbd5e1;--slate-400:#94a3b8;
   --slate-500:#64748b;--slate-600:#475569;--slate-700:#334155;--slate-800:#1e293b;--slate-900:#0f172a;
   --blue-50:#eff6ff;--blue-100:#dbeafe;--blue-200:#bfdbfe;--blue-500:#3b82f6;--blue-600:#2563eb;--blue-700:#1d4ed8;
   --brand:var(--accent);         /* 탭·링크·포커스 등 포인트 파랑 (예전 #378ADD → 주 버튼 파랑으로 통일) */
-  --red-50:#fef2f2;--red-600:#dc2626;--green-600:#16a34a;--amber-600:#d97706;--amber-700:#b45309;
+  --red-50:#fef2f2;--red-400:#f87171;--red-600:#dc2626;--green-400:#4ade80;--green-600:#16a34a;--amber-600:#d97706;--amber-700:#b45309;
   --line-soft:#e3e8ef;--line:#d5dbe5;--line-strong:#c3ccd9;   /* 선: 옅음 / 보통 / 진함(표 테두리) */
   /* 용도별 */
   --navy:#2f3d56; --navy-50:#f2f4f8;
@@ -359,9 +362,6 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans KR',sans
 .site-memo-line{font-size:12px;color:var(--slate-400);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:640px}
 .site-info-line{font-size:12px;color:var(--slate-500);margin-top:3px}
 .pw-btn{padding:1px 6px;font-size:11px;margin-left:4px}
-.ov-stats{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
-.ov-stat{border:1px solid var(--slate-200);background:#fff;border-radius:8px;padding:6px 12px;font-size:12px;color:var(--slate-500);cursor:pointer;font-family:inherit;display:flex;align-items:center;gap:6px}
-.ov-stat b{font-size:15px;color:var(--slate-900)}
 .ov-stat:hover{border-color:var(--brand)}
 .ov-warn{font-size:11px;color:var(--amber-600);font-weight:600}
 .ov-memo{font-size:12.5px;color:var(--slate-600);background:var(--slate-50);border:1px solid var(--line-soft);border-radius:8px;padding:10px 12px;margin-bottom:12px;white-space:pre-wrap}
@@ -718,9 +718,10 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans KR',sans
 .tn-body h3{font-size:14.5px}
 .tn-body p{margin:8px 0}
 .tn-body ul,.tn-body ol{margin:8px 0;padding-left:22px}
-.tn-body pre{background:#f6f8fa;border:1px solid #d5dce7;border-radius:6px;padding:10px 12px;overflow-x:auto;margin:10px 0;font-size:12.5px;line-height:1.5}
-.tn-body code{font-family:Consolas,"D2Coding",monospace;font-size:12.5px;background:var(--slate-100);border-radius:4px;padding:1px 5px}
-.tn-body pre code{background:none;padding:0}
+.tn-body pre{background:var(--slate-50);border:1px solid var(--slate-300);border-radius:6px;padding:10px 14px;overflow-x:auto;margin:10px 0;font-size:13.5px;line-height:1.6}
+.tn-body code{font-family:"JetBrains Mono","Malgun Gothic",monospace;font-size:13px;color:var(--slate-900);background:var(--slate-100);border-radius:4px;padding:1px 5px}
+.tn-body pre code,.tn-body pre code.hljs{background:none;padding:0;font-size:13.5px}
+.tn-body .hljs-comment{color:var(--slate-600);font-style:normal}
 .tn-body table{border-collapse:collapse;margin:10px 0;font-size:13px}
 .tn-body th,.tn-body td{border:1px solid #d5dce7;padding:6px 10px}
 .tn-body th{background:#eef2f7}
@@ -935,6 +936,11 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans KR',sans
 .lab-gos{line-height:1}
 .lab-go{white-space:nowrap;display:inline-flex;align-items:center;gap:5px;margin:2px 4px 2px 0;padding:3px 9px;border-radius:5px;font-size:12px;font-weight:700;font-family:inherit;cursor:pointer;text-decoration:none;border:1px solid;line-height:1.4}
 .lab-go span{font-weight:500;opacity:.85}
+/* 접속 가능 표시 (lab/status): 점은 결과가 온 버튼에만 — 초록 = 포트 열림, 빨강 = 응답 없음 */
+.lab-dot{display:none;width:7px;height:7px;border-radius:50%;flex:none}
+.lab-go.st-on .lab-dot{display:inline-block;background:var(--green-400)}
+.lab-go.st-off .lab-dot{display:inline-block;background:var(--red-400)}
+.lab-go.st-off{opacity:.6}
 .lab-go.web{color:var(--blue-700);background:var(--blue-50);border-color:#93c5fd}.lab-go.web:hover{background:var(--blue-100)}
 .lab-go.ssh{color:#fff;background:var(--slate-900);border-color:var(--slate-900)}.lab-go.ssh:hover{background:var(--slate-700)}
 .lab-go.rdp{color:#fff;background:#0369a1;border-color:#0369a1}.lab-go.rdp:hover{background:#075985}
@@ -1510,11 +1516,10 @@ button.wr-range{border:none;background:none;font-family:inherit;font-size:15px;f
 .sv-stat tfoot td{font-weight:700}
 /* 사이트 파일 구분 고르기 (표 안 작은 선택 칸) */
 .dev-tbl select.rep-cat{height:26px;padding:0 6px;font-size:12px;border:1px solid var(--line);border-radius:4px;background:var(--card-bg);color:var(--slate-700)}
-/* 사이트 관리 요약: 칸이 많아 5칸씩 두 줄 */
-#site-summary{display:grid;grid-template-columns:repeat(6,minmax(0,1fr))}   /* 11칸: 6 + 5(마지막 칸 2열) */
-#site-summary .wr-sum-i:nth-child(6n), #site-summary .wr-sum-i:last-child{border-right:none}
-#site-summary .wr-sum-i:last-child{grid-column:span 2}
-#site-summary .wr-sum-i:nth-child(-n+6){border-bottom:1px solid #d5dce6}
+/* 사이트 관리 요약: 사이트·장비 + 확인할 것 묶음 4칸 = 한 줄 6칸 (04-sites.js _SITE_GROUPS) */
+#site-summary{display:grid;grid-template-columns:repeat(6,minmax(0,1fr))}
+#site-summary .wr-sum-i:last-child{border-right:none}
+.wr-sum-i.gray b{color:var(--slate-500)}
 /* 주간보고서 제출 상태 · 팀 주간보고서 */
 .wr-sub-st{display:inline-flex;align-items:center;gap:6px;font-size:12px}
 #page-team-report .wr-tbl tr.clickable{cursor:pointer}
@@ -1597,6 +1602,8 @@ th.act-h.r{text-align:right}
 .rk-findall{flex:0 1 300px;margin-left:0}
 .rk-findall input{padding:7px 12px;border:1px solid var(--line-strong);border-radius:7px;background:#fff;font-size:13px;font-family:inherit}
 .rk-findall input:focus{outline:none;border-color:var(--brand)}
+.rk-findall [hidden]{display:none!important}
+.rk-findall:has(#rk-gbtn:not([hidden])){flex:0 0 auto;min-width:0}   /* 버튼일 때는 버튼 폭만 */
 .rk-hit{display:flex;align-items:center;gap:8px;padding:6px 10px;border-top:1px solid var(--line);font-size:12.5px;cursor:pointer;color:var(--slate-800)}
 .rk-hit:first-child{border-top:none}
 .rk-hit:hover{background:var(--slate-50)}
@@ -1768,6 +1775,8 @@ th.act-h.r{text-align:right}
 .tv-dday.soon{color:var(--amber-600);font-weight:700}
 .tv-dday.over{color:var(--red-600);font-weight:700}
 .tv-name{display:flex;align-items:center;gap:6px}
+.ax-sw{display:flex;flex-wrap:wrap;gap:6px 18px;padding-top:2px}
+.ax-sw .ax-off{color:var(--slate-400)}
 .tv-name span{font-weight:700;color:var(--slate-500)}
 .tv-name input{flex:1}
 .tvs-h{font-size:12.5px;font-weight:700;color:var(--slate-700);margin:14px 0 6px;padding-top:10px;border-top:1px solid var(--line)}
@@ -1876,7 +1885,10 @@ button.badge.idoc-fu{border:none;cursor:pointer;font-family:inherit}
 .idoc-body td,.idoc-body th{border:1px solid var(--line);padding:6px 9px;vertical-align:top}
 .idoc-body th,.idoc-body tr:first-child td strong{background:var(--head-bg)}
 .idoc-body img{max-width:100%;height:auto;border:1px solid var(--line);border-radius:4px;margin:4px 0}
-.idoc-body pre{white-space:pre-wrap;word-break:break-all;font-family:Consolas,'D2Coding',monospace;font-size:12.5px;margin:0}
+.idoc-body pre{white-space:pre-wrap;word-break:break-all;font-family:"JetBrains Mono","Malgun Gothic",monospace;font-size:12.5px;margin:0}
+.idoc-body.idoc-html pre{margin:4px 0 12px;padding:10px 12px;background:var(--page-bg);border:1px solid var(--line);border-radius:6px;overflow-x:auto;white-space:pre;word-break:normal;line-height:1.55}
+.idoc-body.idoc-html code{font-family:"JetBrains Mono","Malgun Gothic",monospace;font-size:12.5px;background:var(--page-bg);border:1px solid var(--line);border-radius:4px;padding:0 4px}
+.idoc-body.idoc-html pre code{background:none;border:0;padding:0}
 .idoc-body.idoc-pdf{padding:0;overflow:hidden}
 .idoc-body.idoc-pdf iframe{width:100%;height:68vh;border:0;display:block}
 .idoc-body.idoc-image{text-align:center;background:var(--page-bg)}

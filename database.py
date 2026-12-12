@@ -453,6 +453,14 @@ class TestVM(Base):
     group_name    = Column(String, default="")            # 세트 이름 't-pcs' (VM 이름은 t-pcs-1, t-pcs-2 …)
     group_idx     = Column(Integer, default=0)            # 세트 안 순번 1~ (1번 = 공유 디스크 주인, 지울 때 마지막)
     vip           = Column(String, default="")            # 1번 VM: 클러스터 가상 IP 로 잡아 둔 IP
+    # AIX(PowerVC) 테스트 VM (마이그레이션 0014) — 공유 볼륨 id 는 shared_vols(1번 VM), ext_id = PowerVC 서버 id
+    pool          = Column(String, default="")            # 스토리지 풀 키 (SourcePool / DestPool)
+    software      = Column(String, default="")            # NIM 으로 설치할 소프트웨어 키 JSON ["powerha"]
+    data_vols     = Column(String, default="")            # 이 VM 만의 데이터 볼륨 id JSON
+    disk_map      = Column(String, default="")            # VM 안 디스크 이름표 "hdisk1=shared1 hdisk2=data1"
+    # 기한 처리 (마이그레이션 0015, testvm.expire_check): 기한 다음 날 끄고(stopped_at) 그다음 날 삭제, 연장하면 다시 켬
+    stopped_at    = Column(String, default="")            # 기한이 지나 꺼 둔 때 "YYYY-MM-DD HH:MM:SS" (비면 켜져 있음)
+    expire_note   = Column(String, default="")            # 보낸 기한 알림 '' / 'd3'(3일 전) / 'd0'(당일) / 'stopped'
 
 class TestVMSettings(Base):
     """테스트 VM 설정 1건 (id='main', data = JSON — routers/testvm.py DEFAULTS). 관리자만 고친다."""

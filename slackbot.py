@@ -28,6 +28,7 @@ from fastapi import HTTPException
 import secure_store
 from database import Engineer, SessionLocal, TestVM, User
 from routers import testvm
+import testvm_aix as aix
 
 log = logging.getLogger("slackbot")
 
@@ -38,13 +39,14 @@ WEEK = "월화수목금토일"
 EMOJI = {"만드는 중": "⏳", "사용 중": "✅", "실패": "❌", "삭제 중": "🗑️", "삭제됨": "🗑️"}
 HELP = ("*테스트 VM 봇*\n"
         "• `/testvm` — 새 VM 만들기 (OS·크기·디스크·이름 고르는 창)\n"
+        "• `/testvm aix` — 새 AIX VM 만들기 (PowerVC · AIX 버전·스토리지 풀·VM 1~5대·디스크·NIM 소프트웨어)\n"
         "• `/testvm list` — 내 VM 목록 · 연장 · 삭제\n"
         "• `/testvm extend 이름` — 기한 연장\n"
         "• `/testvm add 세트이름` — 쓰던 클러스터 세트에 VM 한 대 더 (공유 디스크·데이터 그대로)\n"
         "• `/testvm disk 세트이름 GB` — 쓰던 세트에 공유 디스크 하나 더 (VM 을 끄지 않고 모두에 붙임)\n"
         "• `/testvm diskrm 세트이름 shared2` — 세트의 공유 디스크 삭제 (경고 확인 후, 데이터 복구 불가)\n"
         "• `/testvm delete 이름` — 삭제 (확인 버튼)\n"
-        "클러스터 세트: 만들기 창에서 *VM 수* 2·3대 + *공유 디스크* (Linux 만). 세트는 함께 연장·삭제됩니다.\n"
+        "클러스터 세트: 만들기 창에서 *VM 수* 2대 이상 + *공유 디스크*. 세트는 함께 연장·삭제됩니다 (AIX 세트는 VM·공유 디스크 나중 추가 없음).\n"
         "비밀번호는 슬랙에 보내지 않습니다 — 포털 '사내 테스트서버 → 테스트 VM' 에서 보기·접속하세요.")
 
 
@@ -102,13 +104,18 @@ def _portal(cfg: dict) -> str:
 
 def vm_text(tv: TestVM, cfg: dict) -> str:
     e = EMOJI.get(tv.status, "•")
-    head = f"{e} *{tv.name}* — {tv.os_name} · {tv.size} · {testvm.disk_text(tv, cfg)}"
+    head = f"{e} *{tv.name}* — {tv.os_name} · {tv.size} · {testvm.disk_text(tv, cfg)}" + (_aix_extra(tv, cfg) if _is_aix(tv) else "")
     if tv.group_id:
         head += f"\n세트 *{tv.group_name}* {tv.group_idx}번" + (f" · 클러스터 IP `{tv.vip}`" if tv.vip else "")
     if tv.status == "만드는 중":
-        eta = "Windows 는 보통 3~10분" if tv.conn == "RDP" else "보통 1~3분"
+        eta = ("보통 5~15분 · 소프트웨어를 고르면 설치까지 더" if _is_aix(tv)
+               else "Windows 는 보통 3~10분" if tv.conn == "RDP" else "보통 1~3분")
         step = testvm.STEP_NAMES.get(tv.step or "", tv.step or "")
         return f"{head}\n만드는 중 · {step} ({eta}) · IP {tv.ip}"
+    if tv.status == "사용 중" and tv.stopped_at:
+        return (f"{head}\n⏸️ 기한({_day(tv.expires_at)})이 지나 꺼 두었습니다 · *{_day(testvm.delete_day(tv))} {testvm.EXPIRE_HOUR}시 삭제*\n"
+                + (f"연장하면 다시 켜집니다 (연장 {tv.extend_count or 0}/{cfg['extend_max']})" if (tv.extend_count or 0) < cfg["extend_max"]
+                   else "연장 횟수를 다 써서 더 연장할 수 없습니다 — 필요한 자료는 옮겨 두세요"))
     if tv.status == "사용 중":
         left = (date.fromisoformat(tv.expires_at) - date.today()).days if tv.expires_at else None
         dd = "" if left is None else (" · 오늘 기한" if left == 0 else f" · D-{left}" if left > 0 else f" · 기한 {-left}일 지남")
@@ -119,6 +126,16 @@ def vm_text(tv: TestVM, cfg: dict) -> str:
     if tv.status == "삭제 중":
         return f"{head}\n지우는 중…"
     return f"{head}\n삭제했습니다{' (' + tv.deleted_at[:16] + ')' if tv.deleted_at else ''}"
+
+
+def _is_aix(tv: TestVM) -> bool:
+    return (tv.platform or "") == aix.PLATFORM
+
+
+def _aix_extra(tv: TestVM, cfg: dict) -> str:
+    """AIX: 풀 · 소프트웨어 (메시지 머리 줄 뒤)."""
+    sw = aix.software_names(cfg, tv)
+    return f" · 풀 {tv.pool}" + (f" · {', '.join(sw)}" if sw else "")
 
 
 def is_set_head(tv: TestVM) -> bool:
@@ -145,7 +162,7 @@ def set_text(db, head: TestVM, cfg: dict) -> str:
     rows = _group(db, head)
     st = _set_state(rows)
     out = [f"{EMOJI.get(st, '•')} 클러스터 세트 *{head.group_name}* ({len([m for m in rows if m.status != '삭제됨']) or len(rows)}대) — "
-           f"{head.os_name} · {head.size} · {testvm.disk_text(head, cfg)}"]
+           f"{head.os_name} · {head.size} · {testvm.disk_text(head, cfg)}" + (_aix_extra(head, cfg) if _is_aix(head) else "")]
     for m in rows:
         if m.status == "만드는 중":
             info = f"만드는 중 · {testvm.STEP_NAMES.get(m.step or '', m.step or '')} · IP {m.ip}"
@@ -159,11 +176,14 @@ def set_text(db, head: TestVM, cfg: dict) -> str:
     if head.vip:
         out.append(f"클러스터 IP `{head.vip}` (VM 에는 설정하지 않음)")
     if st == "만드는 중":
-        out.append("한 대씩 켭니다 · 보통 세트 전체 2~4분")
+        out.append("PowerVC 배포 → 부팅 → 디스크 · 보통 세트 전체 10~20분 (소프트웨어 설치는 더)" if _is_aix(head)
+                   else "한 대씩 켭니다 · 보통 세트 전체 2~4분")
     elif st == "사용 중":
         left = (date.fromisoformat(head.expires_at) - date.today()).days if head.expires_at else None
         dd = "" if left is None else (" · 오늘 기한" if left == 0 else f" · D-{left}" if left > 0 else f" · 기한 {-left}일 지남")
-        out.append(f"공유 디스크는 VM 안 `/dev/disk/by-id/scsi-SQEMU_QEMU_HARDDISK_shared1` … · "
+        where = (f"디스크 `{head.disk_map}` (공유는 reserve_policy=no_reserve)" if _is_aix(head) and head.disk_map
+                 else "공유 디스크는 VM 안 `/dev/disk/by-id/scsi-SQEMU_QEMU_HARDDISK_shared1` …")
+        out.append(f"{where} · "
                    f"기한 {_day(head.expires_at)}{dd} (연장 {head.extend_count or 0}/{cfg['extend_max']}) · 비밀번호는 포털에서")
     elif st == "실패":
         out.append("세트를 만들지 못해 만든 VM 을 모두 정리했습니다. 다시 만들어 보세요")
@@ -181,10 +201,10 @@ def set_buttons(db, head: TestVM, cfg: dict) -> list:
         if (head.extend_count or 0) < cfg["extend_max"]:
             out.append({"type": "button", "action_id": "tv_extend", "value": head.id,
                         "text": {"type": "plain_text", "text": f"{cfg['extend_days']}일 연장"}})
-        if len(rows) < int(cfg["disks"]["set_max"]):
+        if not _is_aix(head) and len(rows) < int(cfg["disks"]["set_max"]):      # AIX 세트는 나중 추가 없음
             out.append(_add_button(head, rows))
         sh = [g for g in testvm.gb_list(head.shared_disks) if g]
-        if len(sh) < int(cfg["disks"]["shared_max_count"]) and sum(sh) < int(cfg["disks"]["shared_total_gb"]):
+        if not _is_aix(head) and len(sh) < int(cfg["disks"]["shared_max_count"]) and sum(sh) < int(cfg["disks"]["shared_total_gb"]):
             out.append({"type": "button", "action_id": "tv_disk", "value": head.id,
                         "text": {"type": "plain_text", "text": "공유 디스크 추가"}})
     if st in ("사용 중", "실패") and not any(m.status == "만드는 중" for m in rows):
@@ -298,7 +318,8 @@ def vm_blocks(tv: TestVM, cfg: dict) -> list:
 
 
 def state_key(tv: TestVM) -> str:
-    return "|".join([tv.status or "", tv.step or "", tv.expires_at or "", str(tv.extend_count or 0), (tv.error or "")[:40]])
+    return "|".join([tv.status or "", tv.step or "", tv.expires_at or "", str(tv.extend_count or 0), (tv.error or "")[:40],
+                     "off" if tv.stopped_at else ""])
 
 
 def create_view(cfg: dict, quota: str) -> dict:
@@ -350,19 +371,78 @@ def create_view(cfg: dict, quota: str) -> dict:
         ]}
 
 
+def aix_view(cfg: dict, quota: str) -> dict:
+    """/testvm aix — AIX VM 만들기 창 (규칙은 testvm_aix.request, 풀에 이미지가 없으면 그 칸에 오류)."""
+    o = aix.options(cfg)
+    d = o["disks"]
+    opt = lambda text, value: {"text": {"type": "plain_text", "text": text[:75]}, "value": value}  # noqa: E731
+    imgs = [i for i in o["images"] if i["pools"]]
+    pools = {x["key"]: x["name"] for x in o["pools"]}
+    sizes = o["sizes"]
+    sz0 = next((z for z in sizes if z["key"] == "small"), sizes[0])
+    sel = lambda bid, label, items, first, hint="": dict(  # noqa: E731
+        {"type": "input", "block_id": bid, "label": {"type": "plain_text", "text": label},
+         "element": {"type": "static_select", "action_id": "v", "initial_option": first, "options": items}},
+        **({"hint": {"type": "plain_text", "text": hint}} if hint else {}))
+    img_opts = [opt(i["name"], i["key"]) for i in imgs]
+    pool_keys = [k for k in pools if any(k in i["pools"] for i in imgs)]
+    pool_opts = [opt(pools[k], k) for k in pool_keys]
+    cnt_opts = [opt("1대 (단독 VM)", "1")] + [opt(f"{n}대 세트 (클러스터 시험)", str(n)) for n in range(2, int(o["set_max"]) + 1)]
+    ready = [x for x in o["software"] if x["ready"]]
+    blocks = [
+        sel("image", "AIX 이미지 (버전)", img_opts, img_opts[0]),
+        sel("pool", "스토리지 풀", pool_opts, pool_opts[0],
+            " · ".join(f"{i['name']}: {', '.join(pools[k] for k in i['pools'])}" for i in imgs)[:150]),
+        sel("size", "크기", [opt(f"{z['name']} · {z['cores']}코어 · {z['mem_gb']}GB", z["key"]) for z in sizes],
+            opt(f"{sz0['name']} · {sz0['cores']}코어 · {sz0['mem_gb']}GB", sz0["key"])),
+        {"type": "input", "block_id": "name", "label": {"type": "plain_text", "text": "이름 (앞에 t- 가 붙음)"},
+         "hint": {"type": "plain_text", "text": "영문 소문자·숫자·하이픈 — 호스트 이름이 됩니다 (세트는 18자, t-이름-1 …)"},
+         "element": {"type": "plain_text_input", "action_id": "v", "max_length": 22,
+                     "placeholder": {"type": "plain_text", "text": "예: ha-test"}}},
+        sel("count", "VM 수", cnt_opts, cnt_opts[0], "2대 이상 = 세트 — 모든 VM 에 붙는 공유 디스크·클러스터 서비스 IP 를 쓸 수 있음"),
+        {"type": "input", "block_id": "data", "optional": True, "label": {"type": "plain_text", "text": "데이터 디스크 (GB, 쉼표로 여러 개)"},
+         "hint": {"type": "plain_text", "text": f"예: 20,50 · VM 마다 따로 · {d['data_max_count']}개까지, 하나에 {d['data_max_gb']}GB, 합계 {d['data_total_gb']}GB"},
+         "element": {"type": "plain_text_input", "action_id": "v", "max_length": 40, "placeholder": {"type": "plain_text", "text": "비우면 없음"}}},
+        {"type": "input", "block_id": "shared", "optional": True, "label": {"type": "plain_text", "text": "공유 디스크 (GB, 쉼표로 여러 개) — 세트만"},
+         "hint": {"type": "plain_text", "text": f"예: 1,10 · 세트의 모든 VM 에 붙음(no_reserve) · {d['shared_max_count']}개까지, 하나에 {d['shared_max_gb']}GB, 합계 {d['shared_total_gb']}GB"},
+         "element": {"type": "plain_text_input", "action_id": "v", "max_length": 40, "placeholder": {"type": "plain_text", "text": "VM 수 2대 이상일 때"}}},
+        {"type": "input", "block_id": "vip", "optional": True, "label": {"type": "plain_text", "text": "클러스터 서비스 IP"},
+         "element": {"type": "checkboxes", "action_id": "v", "options": [
+             {"text": {"type": "plain_text", "text": "IP 1개 더 잡아 두기 (세트만 — PowerHA 서비스 IP 등, VM 에는 설정 안 함)"}, "value": "1"}]}},
+    ]
+    if ready:
+        blocks.append({"type": "input", "block_id": "sw", "optional": True, "label": {"type": "plain_text", "text": "설치할 소프트웨어 (NIM)"},
+                       "element": {"type": "checkboxes", "action_id": "v", "options": [
+                           {"text": {"type": "plain_text", "text": x["name"][:75]}, "value": x["key"]} for x in ready]}})
+    blocks += [
+        {"type": "input", "block_id": "memo", "optional": True, "label": {"type": "plain_text", "text": "메모"},
+         "element": {"type": "plain_text_input", "action_id": "v", "max_length": 300}},
+        {"type": "context", "elements": [{"type": "mrkdwn", "text":
+            f"IP·root 비밀번호는 자동 · 기한 {cfg['days']}일 (연장 {cfg['extend_days']}일 × {cfg['extend_max']}번) · {quota}"}]}]
+    return {"type": "modal", "callback_id": "testvm_aix", "title": {"type": "plain_text", "text": "AIX VM 만들기"},
+            "submit": {"type": "plain_text", "text": "만들기"}, "close": {"type": "plain_text", "text": "취소"}, "blocks": blocks}
+
+
+def _aix_quota(db, eng_id: str, cfg: dict) -> str:
+    act = [v for v in db.query(TestVM).filter(TestVM.status.in_(testvm.ACTIVE)).all() if _is_aix(v)]
+    p = cfg["powervc"]
+    return f"내 AIX VM {sum(1 for v in act if v.engineer_id == eng_id)}/{p['per_user']}대 · 전체 {len(act)}/{p['total']}대"
+
+
 def _size_label(s: dict) -> str:
     return f"{s['name']} · {s['cores']}코어 · {s['mem_gb']}GB · 디스크 {s['disk_gb']}GB"
 
 
 def _quota(db, eng_id: str, cfg: dict) -> str:
-    act = db.query(TestVM).filter(TestVM.status.in_(testvm.ACTIVE)).all()
+    act = [v for v in db.query(TestVM).filter(TestVM.status.in_(testvm.ACTIVE)).all() if not _is_aix(v)]
     return f"내 VM {sum(1 for v in act if v.engineer_id == eng_id)}/{cfg['per_user']}대 · 전체 {len(act)}/{cfg['total']}대"
 
 
 def list_blocks(db, eng_id: str, cfg: dict) -> list:
     rows = (db.query(TestVM).filter(TestVM.engineer_id == eng_id, TestVM.status != "삭제됨")
             .order_by(TestVM.created_at.desc()).all())
-    head = {"type": "section", "text": {"type": "mrkdwn", "text": f"*내 테스트 VM* — {_quota(db, eng_id, cfg)}"}}
+    q = _quota(db, eng_id, cfg) + (f" · {_aix_quota(db, eng_id, cfg)}" if aix.configured(cfg) else "")
+    head = {"type": "section", "text": {"type": "mrkdwn", "text": f"*내 테스트 VM* — {q}"}}
     if not rows:
         return [head, {"type": "section", "text": {"type": "mrkdwn", "text": "만든 VM 이 없습니다. `/testvm` 으로 만드세요."}}]
     out = [head]
@@ -410,7 +490,14 @@ def handle_command(db, web, p: dict):
     arg = words[1] if len(words) > 1 else ""
     if cmd in ("help", "도움말", "?"):
         return _eph(HELP)
-    if not testvm.configured(cfg):
+    if cmd in ("aix", "에익스"):
+        if not aix.configured(cfg):
+            return _eph("AIX 테스트 VM 기능이 아직 설정되지 않았습니다 (포털 관리자 설정).")
+        if not any(i["pools"] for i in aix.options(cfg)["images"]):
+            return _eph("고를 수 있는 AIX 이미지가 없습니다 (포털 관리자 설정).")
+        web.views_open(trigger_id=p["trigger_id"], view=aix_view(cfg, _aix_quota(db, u.engineer_id, cfg)))
+        return None
+    if not testvm.configured(cfg) and not (aix.configured(cfg) and cmd not in ("create", "new", "만들기")):
         return _eph("테스트 VM 기능이 아직 설정되지 않았습니다 (포털 관리자 설정).")
     if cmd in ("create", "new", "만들기"):
         if not [o for o in cfg["os"] if o.get("enabled")]:
@@ -501,6 +588,8 @@ def handle_submit(db, web, p: dict):
     view = p.get("view") or {}
     if view.get("callback_id") == "testvm_disk":
         return _disk_submit(db, web, u, view)
+    if view.get("callback_id") == "testvm_aix":
+        return _aix_submit(db, web, u, view)
     if not u:
         return {"response_action": "errors", "errors": {"name": "포털 계정과 연결되지 않은 슬랙 사용자입니다 (/testvm help)"}}
     v = _vals(view)
@@ -524,6 +613,34 @@ def handle_submit(db, web, p: dict):
         blk = next((b for w, b in ERR_BLOCK if w in str(e.detail)), "name")
         return {"response_action": "errors", "errors": {blk: str(e.detail)[:150]}}
     _post(db, web, u, tv, testvm.load_settings(db))
+    return None
+
+
+AIX_ERR = (("2대 이상", "count"), ("풀에 준비된", "pool"), ("풀", "pool"), ("이미지", "image"), ("데이터 디스크", "data"),
+           ("공유 디스크", "shared"), ("VM 수", "count"), ("한 사람당", "count"), ("전체", "count"), ("세트 이름", "name"),
+           ("매체", "sw"), ("소프트웨어", "sw"), ("크기", "size"), ("이름", "name"))
+
+
+def _aix_submit(db, web, u, view: dict):
+    """AIX 만들기 창 제출 → 규칙은 testvm_aix.request (via '슬랙'). 오류는 해당 칸에."""
+    if not u:
+        return {"response_action": "errors", "errors": {"name": "포털 계정과 연결되지 않은 슬랙 사용자입니다 (/testvm help)"}}
+    v = _vals(view)
+    data, shared = _gb_field(v.get("data")), _gb_field(v.get("shared"))
+    if data is None:
+        return {"response_action": "errors", "errors": {"data": "GB 숫자를 쉼표로 이어 쓰세요 (예: 20,50)"}}
+    if shared is None:
+        return {"response_action": "errors", "errors": {"shared": "GB 숫자를 쉼표로 이어 쓰세요 (예: 1,10)"}}
+    sw = v.get("sw") or []
+    try:
+        rows = aix.request(db, u.engineer_id, v.get("name", ""), v.get("image", ""), v.get("pool", ""), v.get("size", ""),
+                           int(v.get("count") or 1), data, shared, sw, "1" in (v.get("vip") or []), v.get("memo", "") or "", "슬랙")
+    except HTTPException as e:
+        blk = next((b for w, b in AIX_ERR if w in str(e.detail)), "name")
+        if blk == "sw" and "sw" not in (view.get("state") or {}).get("values", {}):
+            blk = "name"
+        return {"response_action": "errors", "errors": {blk: str(e.detail)[:150]}}
+    _post(db, web, u, rows[0], testvm.load_settings(db))
     return None
 
 
@@ -642,6 +759,72 @@ def sync(db, web) -> int:
             tv.slack_ts = ""                     # 끝 — 더 고치지 않음
         n += 1
     db.commit()
+    return n
+
+
+EXPIRE_HEAD = {"d3": "⏰ 기한 {left}일 전", "d0": "⏰ 오늘이 기한", "stopped": "⏸️ 기한이 지나 꺼 두었습니다", "deleted": "🗑️ 기한이 지나 지웠습니다"}
+
+
+def expire_message(db, tv: TestVM, kind: str, cfg: dict):
+    """기한 알림 DM (text, blocks). 대상 = 세트면 세트 전체."""
+    rows = [m for m in testvm.members(db, tv) if m.status != "삭제됨"] if tv.group_id else [tv]
+    what = f"세트 *{tv.group_name}* ({', '.join(m.name for m in rows)})" if tv.group_id else f"*{tv.name}* ({tv.ip})"
+    can_ext = (tv.extend_count or 0) < cfg["extend_max"]
+    hour = testvm.EXPIRE_HOUR
+    left = testvm.days_left(tv)
+    if kind == "d3":
+        body = f"{what} — 기한 {_day(tv.expires_at)}. 기한 다음 날 {hour}시에 꺼지고, 그다음 날 지워집니다."
+    elif kind == "d0":
+        body = f"{what} — 오늘({_day(tv.expires_at)})까지 씁니다. *내일 {hour}시에 꺼지고* 그다음 날 지워집니다."
+    elif kind == "stopped":
+        body = f"{what} — 기한({_day(tv.expires_at)})이 지나 꺼 두었습니다. *{_day(testvm.delete_day(tv))} {hour}시에 지웁니다.*"
+    else:
+        body = f"{what} — 기한({_day(tv.expires_at)})이 지나 지웠습니다 (디스크 포함)."
+    if kind != "deleted":
+        body += (f"\n계속 쓰려면 [{cfg['extend_days']}일 연장]" + (" — 꺼진 VM 은 다시 켜집니다" if kind == "stopped" else "")
+                 + f" (연장 {tv.extend_count or 0}/{cfg['extend_max']})" if can_ext
+                 else "\n연장 횟수를 다 써서 더 연장할 수 없습니다 — 필요한 자료는 미리 옮겨 두세요.")
+    title = EXPIRE_HEAD[kind].format(left=left if left is not None else "")
+    text = f"{title} — {tv.group_name + ' 세트' if tv.group_id else tv.name}"
+    blocks = [{"type": "section", "text": {"type": "mrkdwn", "text": f"*{title}*\n{body}"}}]
+    btn = []
+    if kind != "deleted" and tv.status == "사용 중":
+        if can_ext:
+            btn.append({"type": "button", "action_id": "tv_extend", "value": tv.id, "style": "primary",
+                        "text": {"type": "plain_text", "text": f"{cfg['extend_days']}일 연장"}})
+        btn.append(_delete_button(tv))
+    if btn:
+        blocks.append({"type": "actions", "block_id": f"exp-{tv.id}-{kind}", "elements": btn})
+    return text, blocks
+
+
+def notify_expire(events: list, web=None, db=None) -> int:
+    """testvm.expire_check 가 돌려준 알릴 일 → VM 주인에게 슬랙 DM (슬랙 멤버 ID 가 연결된 사람만). 보낸 수."""
+    if web is None:
+        c = _run["client"]
+        if not c or not events:
+            return 0
+        web = c.web_client
+    own = db is None
+    db = db or SessionLocal()
+    n = 0
+    try:
+        cfg = testvm.load_settings(db)
+        for vid, kind in events:
+            tv = db.get(TestVM, vid)
+            u = tv and db.query(User).filter(User.engineer_id == tv.engineer_id, User.approved == True,   # noqa: E712
+                                             User.slack_id != "", User.slack_id.isnot(None)).first()
+            if not u:
+                continue
+            text, blocks = expire_message(db, tv, kind, cfg)
+            try:
+                web.chat_postMessage(channel=u.slack_id, text=text, blocks=blocks)
+                n += 1
+            except Exception as e:              # noqa: BLE001
+                log.warning("기한 알림 보내기 실패 %s: %s", tv.name, e)
+    finally:
+        if own:
+            db.close()
     return n
 
 

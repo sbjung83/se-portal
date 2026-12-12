@@ -4,16 +4,17 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
 <title>SE Portal</title>
-<link rel="stylesheet" href="/static/css/style.css?v=134">
+<link rel="stylesheet" href="/static/css/style.css?v=137">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/9.1.2/marked.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/highlight.min.js"></script>
 <style>
   #view-tn-body h1, #view-tn-body h2, #view-tn-body h3 { margin-top: 1em; margin-bottom: 0.5em; font-weight: 700; color: #0f172a; }
   #view-tn-body p { margin-bottom: 1em; }
-  #view-tn-body pre { background: #f1f5f9; padding: 12px; border-radius: 6px; overflow-x: auto; margin-bottom: 1em; border: 1px solid #e2e8f0; }
-  #view-tn-body code { font-family: monospace; background: #f1f5f9; padding: 2px 4px; border-radius: 4px; font-size: 13px; color: #db2777; }
-  #view-tn-body pre code { background: transparent; padding: 0; color: inherit; }
+  #view-tn-body pre { background: var(--slate-50); padding: 12px 14px; border-radius: 6px; overflow-x: auto; margin-bottom: 1em; border: 1px solid var(--slate-300); line-height: 1.6; }
+  #view-tn-body code { font-family: "JetBrains Mono", "Malgun Gothic", monospace; background: #f1f5f9; padding: 2px 4px; border-radius: 4px; font-size: 13px; color: #db2777; }
+  #view-tn-body pre code { background: transparent; padding: 0; color: var(--slate-900); font-size: 13.5px; }
+  #view-tn-body .hljs-comment { color: var(--slate-600); font-style: normal; }
   #view-tn-body ul, #view-tn-body ol { margin-left: 24px; margin-bottom: 1em; }
   #view-tn-body blockquote { border-left: 4px solid #cbd5e1; padding-left: 12px; color: #64748b; margin-bottom: 1em; }
 </style>
@@ -306,7 +307,8 @@
         <div class="page-title">사이트 관리</div>
         <input type="text" id="site-search" class="st-search" placeholder="사이트명 · 위치 · 담당자 · 메모 검색">
         <div class="rk-findbox rk-findall">
-          <input type="search" id="rk-gq" placeholder="장비 위치 찾기 (시스템명 · S/N)" oninput="rkFindAll()" onfocus="rkFindAll()" autocomplete="off">
+          <button class="btn" id="rk-gbtn" onclick="rkFindOpen()" title="모든 사이트에서 장비가 어느 랙에 있는지 찾기 (시스템명 · S/N)">장비 위치 찾기</button>
+          <input type="search" id="rk-gq" placeholder="장비 위치 찾기 (시스템명 · S/N)" oninput="rkFindAll()" onfocus="rkFindAll()" onblur="rkFindClose()" autocomplete="off" hidden>
           <div class="en-devpop" id="rk-gfind-pop" style="display:none"><div class="en-devlist" id="rk-gfind-list"></div></div>
         </div>
         <button class="btn" onclick="exportSites()" title="사이트 목록과 전체 장비(워런티·OS 지원 종료 포함)를 엑셀로 내려받기">엑셀 내려받기</button>
@@ -579,17 +581,19 @@
     <div class="page" id="page-lab">
       <div class="lab-top">
         <div class="page-title">사내 테스트서버</div>
-        <div class="svh-tabs" id="lab-tabs"><button class="svh-tab active" data-t="servers" onclick="labTab('servers')">서버 목록</button><button class="svh-tab" data-t="vms" onclick="labTab('vms')">테스트 VM</button><button class="svh-tab" data-t="help" onclick="labTab('help')">사용법</button></div>
+        <div class="svh-tabs" id="lab-tabs"><button class="svh-tab active" data-t="servers" onclick="labTab('servers')">서버 목록</button><button class="svh-tab" data-t="vms" onclick="labTab('vms')">테스트 VM</button><button class="svh-tab" data-t="aix" onclick="labTab('aix')">AIX VM</button><button class="svh-tab" data-t="help" onclick="labTab('help')">사용법</button></div>
         <div class="lab-summary" id="lab-summary"></div>
         <button class="btn btn-primary" id="lab-add-btn" onclick="openAddLab()">+ 서버 추가</button>
         <button class="btn" id="tv-set-btn" style="display:none" onclick="openTvSettings()">설정</button>
         <button class="btn btn-primary" id="tv-add-btn" style="display:none" onclick="openTvAdd()">+ VM 만들기</button>
+        <button class="btn" id="ax-set-btn" style="display:none" onclick="openAxSettings()">설정</button>
+        <button class="btn btn-primary" id="ax-add-btn" style="display:none" onclick="openAxAdd()">+ AIX VM 만들기</button>
       </div>
       <div id="lab-pane-servers">
         <div class="search-bar"><input type="text" id="lab-q" placeholder="이름 · IP · 계정 · OS · 메모 검색" oninput="drawLab()"></div>
         <div id="lab-content"></div>
       </div>
-      <!-- 테스트 VM (routers/testvm.py, 26-testvm.js): 만든 VM 은 '서버 목록'의 '테스트 VM' 분류에도 자동으로 생겨 SSH/RDP 로 접속 -->
+      <!-- 테스트 VM (routers/testvm.py, 26-testvm.js): 만든 VM 은 이 탭 목록의 SSH/RDP 버튼으로 접속 (서버 목록 화면에는 안 보임) -->
       <div id="lab-pane-vms" style="display:none">
         <div class="tv-bar">
           <span class="tv-note" id="tv-note"></span>
@@ -597,6 +601,15 @@
           <label class="nt-chk"><input type="checkbox" id="tv-done" onchange="tvLoad()"> 지운 VM 도 보기</label>
         </div>
         <div id="tv-content"></div>
+      </div>
+      <!-- AIX VM (PowerVC, testvm_aix.py, 28-aixvm.js — 표는 26-testvm.js drawTv 가 같이 그림) -->
+      <div id="lab-pane-aix" style="display:none">
+        <div class="tv-bar">
+          <span class="tv-note" id="ax-note"></span>
+          <label class="nt-chk" id="ax-all-l" style="display:none"><input type="checkbox" id="ax-all" onchange="tvLoad()"> 모든 사람의 VM</label>
+          <label class="nt-chk"><input type="checkbox" id="ax-done" onchange="tvLoad()"> 지운 VM 도 보기</label>
+        </div>
+        <div id="ax-content"></div>
       </div>
       <!-- 테스트 VM 사용법 (26-testvm.js tvHelpFill: 포털 주소·슬랙 워크스페이스·규칙 숫자를 채움). 단계마다 어디서 하는지 배지: 슬랙 = b-purple, 포털 = b-blue -->
       <div id="lab-pane-help" class="tvh" style="display:none">
@@ -735,7 +748,20 @@
             <tr><td>지우기</td><td>메시지의 [삭제] → 확인 창에서 [삭제], 또는 <code>/testvm delete 이름</code></td><td>그 줄의 휴지통 버튼 (세트는 1번 VM 줄의 [세트 삭제])</td></tr>
             <tr><td>사용법 보기</td><td><code>/testvm help</code></td><td>이 '사용법' 탭</td></tr>
           </tbody></table>
-          <div class="tvh-foot">지우면 VM 과 디스크가 모두 사라지고 되돌릴 수 없습니다. 필요한 파일은 먼저 옮겨 두세요.</div>
+          <div class="tvh-foot"><b>기한이 지나면</b>: 기한 3일 전과 당일에 슬랙 DM·대시보드 '확인할 것'·아침 알림으로 알려 드립니다. 기한 날까지는 그대로 쓰고, <b>다음 날 아침 9시에 꺼지고 그다음 날 9시에 지워집니다</b>(세트는 함께). 꺼진 동안 [연장]하면 다시 켜집니다(연장 횟수가 남아 있을 때만).<br>지우면 VM 과 디스크가 모두 사라지고 되돌릴 수 없습니다. 필요한 파일은 먼저 옮겨 두세요.</div>
+        </div>
+
+        <div class="wr-box">
+          <div class="wr-box-head">AIX 테스트 VM <span class="badge b-blue">포털에서</span></div>
+          <ol class="tvh-steps">
+            <li class="p"><div class="tvh-sh"><span class="badge b-blue">포털에서</span><span class="badge b-purple">슬랙에서</span><b>AIX VM 탭 → [+ AIX VM 만들기] 또는 <code>/testvm aix</code></b></div>
+              <p>AIX 이미지(버전)·스토리지 풀·크기·VM 수(1~5대)·이름을 고르고, 필요하면 데이터 디스크, 2대 이상이면 공유 디스크·클러스터 서비스 IP, 설치할 소프트웨어(PowerHA 등 — NIM 서버에 매체가 있는 것만 고를 수 있음)를 넣습니다. 슬랙에서는 <code>/testvm aix</code> 로 같은 창을 열 수 있고, 다 되면 슬랙 DM 으로 알려 줍니다(목록·연장·삭제는 <code>/testvm list</code> 등 공통 명령).</p></li>
+            <li class="p"><div class="tvh-sh"><span class="badge b-blue">포털에서</span><b>10분 안팎 기다리기</b></div>
+              <p>PowerVC 배포 → 부팅 → 디스크 붙이기 순서로 진행되고 목록의 상태 칸에 단계가 보입니다. 소프트웨어를 고르면 NIM 설치가 끝날 때까지 더 걸립니다(설치가 실패해도 VM 은 쓸 수 있게 '사용 중' + 오류 글). 다 되면 목록의 <b>SSH</b> 버튼으로 <b>root</b> 접속합니다.</p></li>
+            <li class="p"><div class="tvh-sh"><span class="badge b-blue">포털에서</span><b>디스크 이름 보기</b></div>
+              <p>목록의 OS · 크기 칸에 <code>hdisk1=shared1 hdisk2=data1</code> 처럼 VM 안 이름이 나옵니다. 공유 디스크는 <code>reserve_policy=no_reserve</code> 로 바꿔 두었고, 세트의 VM 이름·서비스 IP 이름(<code>t-세트-vip</code>)은 /etc/hosts 에 들어 있습니다. PowerHA 클러스터 구성(/etc/cluster/rhosts·CAA 저장소 디스크 지정 등)은 직접 하세요.</p></li>
+          </ol>
+          <div class="tvh-foot">기한·연장·삭제는 위와 같습니다(세트는 함께). AIX 는 세트에 VM·공유 디스크를 나중에 더할 수 없습니다 — 필요하면 새로 만드세요.</div>
         </div>
 
         <div class="wr-box">
@@ -2011,6 +2037,116 @@
   </div>
 </div>
 
+<!-- AIX VM 만들기 (28-aixvm.js) -->
+<div class="overlay" id="modal-ax-add">
+  <div class="modal" style="width:min(640px,94vw)">
+    <div class="modal-head"><div class="modal-title">AIX VM 만들기</div><button class="btn btn-sm" onclick="closeModal('modal-ax-add')">✕</button></div>
+    <div class="grid2">
+      <div class="form-row"><label>AIX 이미지</label><select id="ax-image" onchange="axImageChanged()"></select></div>
+      <div class="form-row"><label>스토리지 풀 <span class="en-hint">부팅·추가 디스크 모두</span></label><select id="ax-pool"></select></div>
+    </div>
+    <div class="grid2">
+      <div class="form-row"><label>크기</label><select id="ax-size"></select></div>
+      <div class="form-row"><label>VM 수 <span class="en-hint" id="ax-count-hint"></span></label><select id="ax-count" onchange="axCountChanged()"></select></div>
+    </div>
+    <div class="form-row"><label>이름 <span class="en-hint" id="ax-name-hint"></span></label>
+      <div class="tv-name"><span>t-</span><input type="text" id="ax-name" maxlength="20" placeholder="ha" autocomplete="off" oninput="axNameHint()"></div></div>
+    <div class="form-row"><label>소프트웨어 설치 <span class="en-hint">NIM 서버의 설치 매체로 설치</span></label><div class="ax-sw" id="ax-sw"></div></div>
+    <div class="form-row"><label>데이터 디스크 <span class="en-hint" id="ax-data-hint"></span></label>
+      <table class="wr-tbl doc-tbl inc-parts tv-disks" id="ax-data-tbl">
+        <colgroup><col style="width:44px"><col style="width:110px"><col><col style="width:40px"></colgroup>
+        <thead><tr><th class="c">No.</th><th>크기 GB</th><th>이름표</th><th></th></tr></thead>
+        <tbody id="ax-data"></tbody>
+      </table>
+      <button type="button" class="btn btn-sm" style="margin-top:6px" onclick="axAddDisk('data')">+ 데이터 디스크 추가</button>
+    </div>
+    <div class="form-row" id="ax-shared-row" style="display:none"><label>공유 디스크 <span class="en-hint" id="ax-shared-hint"></span></label>
+      <table class="wr-tbl doc-tbl inc-parts tv-disks" id="ax-shared-tbl">
+        <colgroup><col style="width:44px"><col style="width:110px"><col><col style="width:40px"></colgroup>
+        <thead><tr><th class="c">No.</th><th>크기 GB</th><th>이름표 (세트의 모든 VM 에 붙음)</th><th></th></tr></thead>
+        <tbody id="ax-shared"></tbody>
+      </table>
+      <button type="button" class="btn btn-sm" style="margin-top:6px" onclick="axAddDisk('shared')">+ 공유 디스크 추가</button>
+      <label class="nt-chk" style="margin-top:8px"><input type="checkbox" id="ax-vip"> 클러스터 서비스 IP 1개 더 잡아 두기 <span class="en-hint">PowerHA 서비스 IP 등 — VM 에는 설정하지 않음</span></label>
+      <div class="cp-note">공유 디스크로 되는 시험: PowerHA(CAA 저장소 디스크·공유 VG), Storage Scale(NSD) 등. 공유 디스크는 만들 때 <b>reserve_policy=no_reserve</b> 로 바꿔 둡니다.</div>
+    </div>
+    <div class="form-row"><label>메모</label><input type="text" id="ax-memo" maxlength="300" placeholder="예: PowerHA 7.2.7 2노드 시험"></div>
+    <div class="cp-note" id="ax-add-note" style="margin:0 0 4px"></div>
+    <div class="form-actions">
+      <button class="btn" onclick="closeModal('modal-ax-add')">취소</button>
+      <button class="btn btn-primary" id="ax-add-save" onclick="saveAxAdd()">만들기</button>
+    </div>
+  </div>
+</div>
+
+<!-- AIX VM 설정 (관리자, 28-aixvm.js) -->
+<div class="overlay" id="modal-ax-settings">
+  <div class="modal" style="width:min(900px,96vw)">
+    <div class="modal-head"><div class="modal-title">AIX VM 설정</div><button class="btn btn-sm" onclick="closeModal('modal-ax-settings')">✕</button></div>
+    <div class="cp-note" style="margin:0 0 12px">PowerVC 로 AIX 이미지를 배포합니다. PowerVC·NIM 서버 계정은 내 사내 테스트서버에 등록된 계정에서 고릅니다(비밀번호는 거기 암호화 저장). 주소나 계정을 바꾸면 <b>연결 시험</b>을 다시 누르세요(그때 받은 서버 인증서로만 연결).<br>
+      풀마다 이미지가 따로 있어야 합니다 — 이미지 볼륨을 그 풀의 스토리지 템플릿으로 복제해 이미지로 등록한 것(기획서 12장). 이미지는 cloud-init 이 들어 있고 콘솔 선택·설치 지원 화면을 없앤 것이어야 자동으로 켜집니다.</div>
+    <div class="tvs-h">연결</div>
+    <div class="grid2">
+      <div class="form-row"><label>PowerVC 주소</label><input type="text" id="axs-url" placeholder="https://powervc.example"></div>
+      <div class="form-row"><label>PowerVC 계정</label><select id="axs-acc"></select></div>
+    </div>
+    <div class="grid2">
+      <div class="form-row"><label>프로젝트</label><input type="text" id="axs-project"></div>
+      <div class="form-row"><label>네트워크 <span class="en-hint">IP 는 이 네트워크가 줌</span></label><input type="text" id="axs-net"></div>
+    </div>
+    <div class="tvs-test"><label class="nt-chk"><input type="checkbox" id="axs-enabled"> <b>사용</b></label><button class="btn btn-sm" onclick="axsTest()">연결 시험</button><span id="axs-test-out" class="tv-note"></span></div>
+    <datalist id="axs-img-list"></datalist><datalist id="axs-lpp-list"></datalist>
+    <div class="tvs-h">스토리지 풀 <span class="en-hint">PowerVC 스토리지 템플릿 이름</span></div>
+    <table class="wr-tbl doc-tbl inc-parts" style="max-width:620px">
+      <thead><tr><th>키</th><th>이름</th><th>스토리지 템플릿</th></tr></thead>
+      <tbody id="axs-pools"></tbody>
+    </table>
+    <div class="tvs-h">이미지 <button class="btn btn-sm" style="margin-left:8px" onclick="axsAddImage()">+ 이미지 줄</button></div>
+    <table class="wr-tbl doc-tbl inc-parts">
+      <thead><tr id="axs-img-head"></tr></thead>
+      <tbody id="axs-images"></tbody>
+    </table>
+    <div class="tvs-h">크기 <span class="en-hint">PowerVC 플레이버(컴퓨트 템플릿) 이름</span></div>
+    <table class="wr-tbl doc-tbl inc-parts" style="max-width:520px">
+      <thead><tr><th>키</th><th>플레이버</th><th>vCPU</th><th>메모리 GB</th></tr></thead>
+      <tbody id="axs-sizes"></tbody>
+    </table>
+    <div class="tvs-h">규칙 · 디스크</div>
+    <div class="tvs-net">
+      <div class="form-row"><label>부팅 (분)</label><input type="number" id="axs-boot" min="5"></div>
+      <div class="form-row"><label>1인 한도</label><input type="number" id="axs-per-user" min="1"></div>
+      <div class="form-row"><label>전체 한도</label><input type="number" id="axs-total" min="1"></div>
+      <div class="form-row"><label>VM 수 최대</label><input type="number" id="axs-set-max" min="1" max="5"></div>
+      <div class="form-row"></div><div class="form-row"></div>
+      <div class="form-row"><label>데이터 개수</label><input type="number" id="axs-data-n" min="0"></div>
+      <div class="form-row"><label>데이터 하나 GB</label><input type="number" id="axs-data-gb" min="1"></div>
+      <div class="form-row"><label>데이터 합계 GB</label><input type="number" id="axs-data-tot" min="1"></div>
+      <div class="form-row"><label>공유 개수</label><input type="number" id="axs-sh-n" min="0"></div>
+      <div class="form-row"><label>공유 하나 GB</label><input type="number" id="axs-sh-gb" min="1"></div>
+      <div class="form-row"><label>공유 합계 GB</label><input type="number" id="axs-sh-tot" min="1"></div>
+    </div>
+    <div class="tvs-h">NIM 서버 <span class="en-hint">소프트웨어 설치용 — VM 을 NIM 클라이언트로 등록(nimsh)하고 nim -o cust, 지울 때 등록도 지움</span></div>
+    <div class="grid2">
+      <div class="form-row"><label>NIM 서버 계정</label><select id="axs-nim-acc"></select></div>
+      <div class="form-row"><label>NIM 서버 주소 <span class="en-hint">포털이 SSH 로 붙는 주소</span></label><input type="text" id="axs-nim-host"></div>
+    </div>
+    <div class="grid2">
+      <div class="form-row"><label>NIM master 이름 <span class="en-hint">VM 이 보는 NIM 서버 호스트 이름</span></label><input type="text" id="axs-nim-master"></div>
+      <div class="form-row"><label>NIM master IP <span class="en-hint">VM 과 같은 망</span></label><input type="text" id="axs-nim-mip"></div>
+    </div>
+    <div class="tvs-h">소프트웨어 <span class="en-hint">lpp_source 가 비면 '매체 준비 안 됨' · 패치가 있으면 기본 → 패치 순서로 띄어 씀(예 xlc_base_16_1_0 xlc_fp_16_1_0_21) — 첫째는 파일셋 설치, 뒤는 update_all</span></div>
+    <table class="wr-tbl doc-tbl inc-parts">
+      <colgroup><col style="width:44px"><col style="width:12%"><col style="width:24%"><col style="width:16%"><col></colgroup>
+      <thead><tr><th class="c">사용</th><th>키</th><th>이름</th><th>lpp_source</th><th>파일셋 (기본 설치본에서, 띄어 씀)</th></tr></thead>
+      <tbody id="axs-sw"></tbody>
+    </table>
+    <div class="form-actions">
+      <button class="btn" onclick="closeModal('modal-ax-settings')">취소</button>
+      <button class="btn btn-primary" onclick="saveAxSettings()">저장</button>
+    </div>
+  </div>
+</div>
+
 <!-- 테스트 VM: 쓰던 세트의 공유 디스크 추가·삭제 -->
 <div class="overlay" id="modal-tv-disk">
   <div class="modal" style="width:min(560px,94vw)">
@@ -2186,33 +2322,34 @@
 <div class="toast" id="toast"></div>
 
 <!-- 화면 스크립트: static/js/app/ 를 번호 순서대로 (일반 script — 전역 함수 공유, 99-boot 가 마지막). 바꾸면 v 를 함께 올린다 -->
-<script src="/static/js/app/01-core.js?v=218"></script>
-<script src="/static/js/app/02-dashboard.js?v=218"></script>
-<script src="/static/js/app/03-checklist.js?v=218"></script>
-<script src="/static/js/app/04-sites.js?v=218"></script>
-<script src="/static/js/app/05-svc-common.js?v=218"></script>
-<script src="/static/js/app/06-entry.js?v=218"></script>
-<script src="/static/js/app/07-incidents.js?v=218"></script>
-<script src="/static/js/app/08-svc-history.js?v=218"></script>
-<script src="/static/js/app/09-weekly.js?v=218"></script>
-<script src="/static/js/app/10-schedules.js?v=218"></script>
-<script src="/static/js/app/11-projects.js?v=218"></script>
-<script src="/static/js/app/12-technotes.js?v=218"></script>
-<script src="/static/js/app/13-gcal.js?v=218"></script>
-<script src="/static/js/app/14-admin.js?v=218"></script>
-<script src="/static/js/app/15-lab.js?v=218"></script>
-<script src="/static/js/app/16-docs.js?v=218"></script>
-<script src="/static/js/app/17-eos.js?v=218"></script>
-<script src="/static/js/app/18-licenses.js?v=218"></script>
-<script src="/static/js/app/19-project-detail.js?v=218"></script>
-<script src="/static/js/app/20-san.js?v=218"></script>
-<script src="/static/js/app/21-team-report.js?v=218"></script>
-<script src="/static/js/app/22-racks.js?v=218"></script>
-<script src="/static/js/app/23-contracts.js?v=218"></script>
-<script src="/static/js/app/24-rack-print.js?v=218"></script>
-<script src="/static/js/app/25-vulns.js?v=218"></script>
-<script src="/static/js/app/26-testvm.js?v=218"></script>
-<script src="/static/js/app/27-issuedocs.js?v=218"></script>
-<script src="/static/js/app/99-boot.js?v=218"></script>
+<script src="/static/js/app/01-core.js?v=230"></script>
+<script src="/static/js/app/02-dashboard.js?v=230"></script>
+<script src="/static/js/app/03-checklist.js?v=230"></script>
+<script src="/static/js/app/04-sites.js?v=230"></script>
+<script src="/static/js/app/05-svc-common.js?v=230"></script>
+<script src="/static/js/app/06-entry.js?v=230"></script>
+<script src="/static/js/app/07-incidents.js?v=230"></script>
+<script src="/static/js/app/08-svc-history.js?v=230"></script>
+<script src="/static/js/app/09-weekly.js?v=230"></script>
+<script src="/static/js/app/10-schedules.js?v=230"></script>
+<script src="/static/js/app/11-projects.js?v=230"></script>
+<script src="/static/js/app/12-technotes.js?v=230"></script>
+<script src="/static/js/app/13-gcal.js?v=230"></script>
+<script src="/static/js/app/14-admin.js?v=230"></script>
+<script src="/static/js/app/15-lab.js?v=230"></script>
+<script src="/static/js/app/16-docs.js?v=230"></script>
+<script src="/static/js/app/17-eos.js?v=230"></script>
+<script src="/static/js/app/18-licenses.js?v=230"></script>
+<script src="/static/js/app/19-project-detail.js?v=230"></script>
+<script src="/static/js/app/20-san.js?v=230"></script>
+<script src="/static/js/app/21-team-report.js?v=230"></script>
+<script src="/static/js/app/22-racks.js?v=230"></script>
+<script src="/static/js/app/23-contracts.js?v=230"></script>
+<script src="/static/js/app/24-rack-print.js?v=230"></script>
+<script src="/static/js/app/25-vulns.js?v=230"></script>
+<script src="/static/js/app/26-testvm.js?v=230"></script>
+<script src="/static/js/app/27-issuedocs.js?v=230"></script>
+<script src="/static/js/app/28-aixvm.js?v=230"></script>
+<script src="/static/js/app/99-boot.js?v=230"></script>
 </body>
 </html>

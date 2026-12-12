@@ -19,13 +19,43 @@ html,body{margin:0;height:100%;background:#0b1220;color:#e2e8f0;font-family:'Not
 #bar button:hover{background:#3a618f}
 .xterm .xterm-viewport{scrollbar-width:thin;scrollbar-color:#334155 #0b1220}
 #view{position:absolute;top:40px;left:0;right:0;bottom:0}
-#term-box{position:absolute;inset:0;padding:6px 4px 4px 8px;background:#0b1220}
+#term-box{position:absolute;inset:0;box-sizing:content-box;padding:6px 4px 22px 8px;background:#0b1220}
 #rdp-box{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;overflow:hidden;background:#000;cursor:none}
 #msg{position:absolute;inset:0;display:none;align-items:center;justify-content:center;flex-direction:column;gap:14px;background:rgba(11,18,32,.88);z-index:10;text-align:center;padding:20px}
 #msg.on{display:flex}
 #msg .t{font-size:16px;font-weight:700}
 #msg .d{font-size:13px;color:#b6c6da;max-width:640px;line-height:1.6;word-break:break-word}
 #msg button{background:#2563eb;color:#fff;border:none;border-radius:7px;padding:8px 18px;font-size:13px;font-family:inherit;cursor:pointer}
+/* 파일 주고받기 (SSH — routers/remote.py /api/remote/ft) : 오른쪽 창, 열면 터미널 폭을 줄임 */
+#bar button.on{background:#2563eb;border-color:#60a5fa}
+#ft{position:absolute;top:0;right:0;bottom:0;width:440px;display:none;flex-direction:column;background:#111a2e;border-left:1px solid #26354f;font-size:12.5px;z-index:5}
+#ft.on{display:flex}
+#view.ft-open #term-box{right:440px}
+#ft .ft-head{display:flex;align-items:center;gap:8px;padding:9px 10px 7px;font-weight:700;font-size:13px}
+#ft .ft-head .sp{flex:1}
+#ft .ft-head small{font-weight:400;color:#8ea3bf}
+#ft button{background:#2c4f7c;color:#fff;border:1px solid #47698f;border-radius:5px;padding:3px 9px;font-size:12px;font-family:inherit;cursor:pointer;white-space:nowrap}
+#ft button:hover{background:#3a618f}
+#ft button.x{background:none;border:none;font-size:16px;color:#b6c6da;padding:0 4px}
+#ft .ft-path{display:flex;gap:5px;padding:0 10px 8px}
+#ft .ft-path input{flex:1;min-width:0;background:#0b1220;color:#e2e8f0;border:1px solid #334766;border-radius:5px;padding:4px 7px;font-family:'SF Mono','Fira Code',Consolas,monospace;font-size:12px}
+#ft .ft-list{flex:1;overflow:auto;border-top:1px solid #26354f;border-bottom:1px solid #26354f;position:relative;scrollbar-width:thin;scrollbar-color:#334155 #111a2e}
+#ft table{width:100%;border-collapse:collapse;table-layout:fixed}
+#ft td{padding:5px 8px;border-bottom:1px solid #1b2840;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#ft tr.row{cursor:pointer}#ft tr.row:hover td{background:#1a2a45}
+#ft td.n{font-family:'SF Mono','Fira Code',Consolas,monospace}
+#ft td.s,#ft td.m{color:#8ea3bf;text-align:right;font-size:11.5px}
+#ft .ico{display:inline-block;width:16px;color:#fbbf24}
+#ft .ico.f{color:#8ea3bf}
+#ft .empty{padding:24px;text-align:center;color:#8ea3bf}
+#ft .err{padding:16px;color:#fca5a5;line-height:1.6}
+#ft.drag .ft-list{outline:2px dashed #60a5fa;outline-offset:-4px;background:#13233d}
+#ft .ft-foot{padding:8px 10px;display:flex;flex-direction:column;gap:6px}
+#ft .ft-foot .row1{display:flex;gap:6px;align-items:center}
+#ft .ft-foot .hint{color:#8ea3bf;font-size:11.5px;line-height:1.5}
+#ft .up{font-size:11.5px;color:#b6c6da;display:flex;gap:6px;align-items:center}
+#ft .up .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:'SF Mono','Fira Code',Consolas,monospace}
+#ft .up.ok .st{color:#4ade80}#ft .up.bad .st{color:#fca5a5}
 </style>
 </head>
 <body>
@@ -37,6 +67,7 @@ html,body{margin:0;height:100%;background:#0b1220;color:#e2e8f0;font-family:'Not
   <span class="sp"></span>
   <button id="b-cad" style="display:none" onclick="sendCAD()" title="원격 서버에 Ctrl+Alt+Del 보내기">Ctrl+Alt+Del</button>
   <button id="b-paste" style="display:none" onclick="pushClipboard(true)" title="내 PC 클립보드 내용을 원격 서버로 보내기">클립보드 보내기</button>
+  <button id="b-ft" style="display:none" onclick="ftToggle()" title="이 서버와 파일 주고받기 (SFTP — 지금 로그인한 계정 권한)">파일</button>
   <button onclick="toggleFull()">전체 화면</button>
   <button onclick="reconnect()">다시 접속</button>
   <button onclick="window.close()">닫기</button>
@@ -45,6 +76,25 @@ html,body{margin:0;height:100%;background:#0b1220;color:#e2e8f0;font-family:'Not
   <div id="term-box" style="display:none"></div>
   <div id="rdp-box" style="display:none"></div>
   <div id="msg"><div class="t" id="msg-t"></div><div class="d" id="msg-d"></div><button onclick="reconnect()">다시 접속</button></div>
+  <div id="ft">
+    <div class="ft-head">파일 주고받기 <small id="ft-who"></small><span class="sp"></span><button class="x" onclick="ftToggle(false)" title="닫기">✕</button></div>
+    <div class="ft-path">
+      <button onclick="ftUp()" title="위 폴더">↑</button>
+      <input id="ft-path" spellcheck="false" onkeydown="if(event.key==='Enter') ftGo(this.value.trim())" title="경로를 적고 Enter">
+      <button onclick="ftGo(ftPath)" title="다시 읽기">↻</button>
+      <button onclick="ftGo('')" title="홈 폴더">~</button>
+    </div>
+    <div class="ft-list" id="ft-list"></div>
+    <div class="ft-foot">
+      <div class="row1">
+        <button onclick="$('ft-file').click()">파일 올리기</button>
+        <button onclick="ftCd()" title="터미널에서 이 폴더로 이동 (cd 명령을 입력)">터미널에서 이 폴더로</button>
+        <input type="file" id="ft-file" multiple style="display:none" onchange="ftUpload([...this.files]); this.value=''">
+      </div>
+      <div class="hint">파일 이름을 누르면 내려받습니다. 파일을 이 창(또는 터미널)에 끌어 놓으면 지금 폴더에 올립니다 — 한 번에 20GB까지, 폴더는 tar 로 묶어서.</div>
+      <div id="ft-ups"></div>
+    </div>
+  </div>
 </div>
 <script src="/static/vendor/xterm.js?v=1"></script>
 <script src="/static/vendor/xterm-addon-fit.js?v=1"></script>
@@ -66,7 +116,7 @@ function toggleFull(){ if(document.fullscreenElement) document.exitFullscreen();
 function reconnect(){ location.reload(); }
 
 // ── SSH (xterm.js) ───────────────────────────────────────────
-var term, fit, sock;
+var term, fit, sock, bsKey = '\x7f';
 function startSSH(){
   $('term-box').style.display = '';
   term = new Terminal({cursorBlink: true, fontSize: 14, scrollback: 10000,
@@ -84,18 +134,27 @@ function startSSH(){
   sock.onmessage = ev => {
     if(typeof ev.data !== 'string'){ term.write(new Uint8Array(ev.data)); return; }
     let m; try { m = JSON.parse(ev.data); } catch(e){ return; }
-    if(m.t === 'ready'){ ready = true; setState('연결됨', 'ok'); send({t: 'r', c: term.cols, r: term.rows}); }
+    if(m.t === 'ready'){
+      // AIX: smitty 는 명령 실행 중 대체 화면에서 나와 결과를 찍는다(옛 단말 기준) → 대체 화면 전환을 무시해 한 화면에 그림.
+      // 키(F1~F10·방향키)는 xterm 그대로라 TERM 은 바꾸지 않는다.
+      if(m.os === 'AIX') for(const f of ['h', 'l'])
+        term.parser.registerCsiHandler({prefix: '?', final: f}, p => p.length === 1 && [47, 1047, 1049].includes(p[0]));
+      // AIX 는 terminfo 의 백스페이스가 ^H 라 DEL(^?)이면 smitty 에서 안 지워짐 → ^H 로 보냄(서버도 지우기 키를 ^H 로 맞춤, remote.py _erase_char)
+      bsKey = m.os === 'AIX' ? '\b' : '\x7f';
+      ready = true; setState('연결됨', 'ok'); send({t: 'r', c: term.cols, r: term.rows});
+      if(m.ft){ FT = m.ft; $('b-ft').style.display = ''; } }
     else if(m.t === 'error'){ failed = true; setState('접속 실패', 'bad'); showMsg('접속하지 못했습니다', m.msg); }
-    else if(m.t === 'closed'){ failed = true; setState('종료됨', 'bad'); term.write('\r\n\x1b[33m[접속이 종료되었습니다]\x1b[0m\r\n'); }
-    else if(m.t === 'kicked'){ failed = true; setState('종료됨', 'bad'); term.write('\r\n\x1b[33m[' + m.msg + ']\x1b[0m\r\n'); showMsg('접속을 종료했습니다', m.msg); }
+    else if(m.t === 'closed'){ failed = true; ftOff(); setState('종료됨', 'bad'); term.write('\r\n\x1b[33m[접속이 종료되었습니다]\x1b[0m\r\n'); }
+    else if(m.t === 'kicked'){ failed = true; ftOff(); setState('종료됨', 'bad'); term.write('\r\n\x1b[33m[' + m.msg + ']\x1b[0m\r\n'); showMsg('접속을 종료했습니다', m.msg); }
   };
   sock.onclose = () => {
+    ftOff();
     if(failed) return;
     setState('끊김', 'bad');
     if(ready) term.write('\r\n\x1b[33m[연결이 끊겼습니다]\x1b[0m\r\n');
     else showMsg('연결하지 못했습니다', '포털 로그인이 만료되었거나 서버에 닿지 않습니다. 포털에 다시 로그인한 뒤 시도해주세요.');
   };
-  term.onData(d => send({t: 'i', d}));
+  term.onData(d => send({t: 'i', d: d === '\x7f' ? bsKey : d}));
   term.onResize(s => send({t: 'r', c: s.cols, r: s.rows}));
   // 드래그해서 고르면 바로 복사, 오른쪽 버튼은 붙여넣기 (PuTTY 방식)
   term.onSelectionChange(() => { const t = term.getSelection(); if(t && navigator.clipboard) navigator.clipboard.writeText(t).catch(() => {}); });
@@ -105,6 +164,96 @@ function startSSH(){
   });
   let rt; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => fit.fit(), 120); });
 }
+
+// ── 파일 주고받기 (SSH 터미널의 연결을 같이 씀 — 터미널이 끊기면 못 씀) ──────────────
+var FT = '', ftPath = '', ftItems = [];
+const FT_MAX = 20 * 1024 ** 3;     // 올리기 한도 20GB (routers/remote.py FT_MAX_UP · nginx 와 같게)
+const ftUrl = (what, q) => `/api/remote/ft/${encodeURIComponent(FT)}/${what}?` + new URLSearchParams(q).toString();
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const fsize = n => n < 1024 ? n + 'B' : n < 1048576 ? (n / 1024).toFixed(1) + 'KB' : n < 1073741824 ? (n / 1048576).toFixed(1) + 'MB' : (n / 1073741824).toFixed(2) + 'GB';
+function ftOff(){ FT = ''; $('b-ft').style.display = 'none'; ftToggle(false); }
+function ftToggle(on){
+  on = on === undefined ? !$('ft').classList.contains('on') : on;
+  if(on && !FT) return;
+  $('ft').classList.toggle('on', on); $('view').classList.toggle('ft-open', on); $('b-ft').classList.toggle('on', on);
+  if(fit) setTimeout(() => fit.fit(), 30);
+  if(on && !ftItems.length) ftGo(ftPath);
+  if(!on && term) term.focus();
+}
+async function ftGo(path){
+  const el = $('ft-list');
+  el.innerHTML = '<div class="empty">읽는 중…</div>';
+  let r;
+  try {
+    const res = await fetch(ftUrl('list', {path: path || ''}), {credentials: 'same-origin'});
+    r = await res.json();
+    if(!res.ok) throw new Error(r.detail || res.status);
+  } catch(e){ el.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+  ftPath = r.path; ftItems = r.items; $('ft-path').value = r.path;
+  if(!r.items.length){ el.innerHTML = '<div class="empty">빈 폴더입니다</div>'; return; }
+  el.innerHTML = `<table><colgroup><col><col style="width:74px"><col style="width:112px"></colgroup>${r.items.map((x, i) => `
+    <tr class="row" onclick="ftOpen(${i})" title="${esc(x.name)}${x.link ? ' (링크)' : ''}${x.dir ? '' : ' — 눌러서 내려받기'}">
+      <td class="n"><span class="ico ${x.dir ? '' : 'f'}">${x.dir ? '▸' : '·'}</span>${esc(x.name)}${x.dir ? '/' : ''}${x.link ? ' ↪' : ''}</td>
+      <td class="s">${x.dir ? '' : fsize(x.size)}</td><td class="m">${esc(x.mtime)}</td></tr>`).join('')}</table>`
+    + (r.more ? '<div class="empty">항목이 많아 앞 2000개만 보입니다</div>' : '');
+}
+function ftJoin(name){ return (ftPath.endsWith('/') ? ftPath : ftPath + '/') + name; }
+function ftUp(){ if(ftPath && ftPath !== '/') ftGo(ftPath.replace(/\/[^\/]*\/?$/, '') || '/'); }
+function ftOpen(i){
+  const x = ftItems[i]; if(!x) return;
+  if(x.dir) return ftGo(ftJoin(x.name));
+  const a = document.createElement('a');           // 브라우저 내려받기 (큰 파일도 바로 흘려보냄)
+  a.href = ftUrl('download', {path: ftJoin(x.name)}); a.download = x.name;
+  document.body.appendChild(a); a.click(); a.remove();
+}
+function ftCd(){
+  if(!ftPath || !sock || sock.readyState !== 1) return;
+  sock.send(JSON.stringify({t: 'i', d: `cd '${ftPath.replace(/'/g, "'\\''")}'\r`}));
+  term.focus();
+}
+function ftUploadOne(file, overwrite){
+  return new Promise(done => {
+    const row = document.createElement('div');
+    row.className = 'up';
+    row.innerHTML = `<span class="nm">${esc(file.name)}</span><span class="st">0%</span>`;
+    $('ft-ups').prepend(row);
+    const st = row.querySelector('.st');
+    const fin = (ok, msg) => { row.classList.add(ok ? 'ok' : 'bad'); st.textContent = msg; done(ok); };
+    if(file.size > FT_MAX) return fin(false, '20GB 넘음 — 나눠서 올리세요');
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', ftUrl('upload', {dir: ftPath, name: file.name, overwrite: overwrite ? 1 : 0}));
+    xhr.upload.onprogress = e => { if(e.lengthComputable) st.textContent = Math.floor(e.loaded / e.total * 100) + '%'; };
+    xhr.onload = () => {
+      let r = {}; try { r = JSON.parse(xhr.responseText); } catch(e){}
+      if(xhr.status === 409 && !overwrite){
+        row.remove();
+        if(confirm(`'${file.name}' 이(가) 이미 있습니다. 덮어쓸까요?`)) ftUploadOne(file, true).then(done); else done(false);
+        return;
+      }
+      xhr.status === 200 ? fin(true, '완료 · ' + fsize(r.size || file.size)) : fin(false, r.detail || ('실패 ' + xhr.status));
+    };
+    xhr.onerror = () => fin(false, '연결 실패');
+    xhr.send(file);
+  });
+}
+async function ftUpload(files){
+  if(!FT || !files.length) return;
+  if(!$('ft').classList.contains('on')) ftToggle(true);
+  if(!ftPath) await ftGo('');
+  for(const f of files) await ftUploadOne(f);
+  ftGo(ftPath);
+}
+// 파일을 창(터미널·파일 창)에 끌어 놓으면 지금 폴더로 올림
+['dragover', 'dragenter'].forEach(t => document.addEventListener(t, e => {
+  if(!FT || !e.dataTransfer || ![...e.dataTransfer.types].includes('Files')) return;
+  e.preventDefault(); $('ft').classList.add('drag');
+}));
+document.addEventListener('dragleave', e => { if(!e.relatedTarget) $('ft').classList.remove('drag'); });
+document.addEventListener('drop', e => {
+  if(!FT || !e.dataTransfer || !e.dataTransfer.files.length) return;
+  e.preventDefault(); $('ft').classList.remove('drag');
+  ftUpload([...e.dataTransfer.files]);
+});
 
 // ── RDP (guacamole) ──────────────────────────────────────────
 var client, lastClip = '';

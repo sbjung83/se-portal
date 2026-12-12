@@ -1,0 +1,439 @@
+"""AIX 테스트 VM (testvm_aix.py, PowerVC) — 가짜 PowerVC·가짜 SSH 로 요청 규칙·단계 진행·삭제 안전장치를 확인한다.
+
+실제 PowerVC·NIM·VM 에는 붙지 않는다(client 대신 FakePvc 를 tick 에 넘기고 aixssh.run 을 바꿔 끼움).
+"""
+import copy
+import json
+
+import pytest
+from cryptography.fernet import Fernet
+from fastapi import HTTPException
+
+import secure_store
+import testvm_aix as aix
+from database import LabAccessLog, LabAccount, LabServer, TestVM
+from routers import testvm
+
+NIM_HOST = "192.168.0.194"
+
+
+class FakePvc:
+    def __init__(self):
+        self.servers, self.vols, self.ports_, self.calls, self.n = {}, {}, [], [], 0
+
+    def close(self):
+        pass
+
+    def networks(self):
+        return [{"name": "TEST-VM VLAN2", "id": "net1"}]
+
+    def flavors(self):
+        return [{"name": n, "id": "f-" + n} for n in ("tiny", "small", "medium")]
+
+    def volume_types(self):
+        return [{"name": "testvm SourcePool", "id": "vt-src"}, {"name": "testvm DestPool", "id": "vt-dst"}]
+
+    def create_server(self, name, image, flavor, network, user_data, metadata, fixed_ip=""):
+        self.n += 1
+        sid, boot = f"srv-{self.n}", f"boot-{self.n}"
+        self.vols[boot] = {"id": boot, "name": name + " boot", "size": 146, "status": "in-use", "metadata": {},
+                           "attachments": [{"server_id": sid}], "multiattach": False}
+        self.servers[sid] = {"id": sid, "name": name, "status": "BUILD", "metadata": dict(metadata), "addresses": {},
+                             "image": image, "flavor": flavor, "user_data": user_data,
+                             "os-extended-volumes:volumes_attached": [{"id": boot}]}
+        self.calls.append(("create_server", name, image, flavor))
+        return sid
+
+    def activate(self, status="ACTIVE"):
+        for i, s in enumerate(self.servers.values()):
+            if s["status"] == "BUILD":
+                s["status"] = status
+                if status == "ACTIVE":
+                    s["addresses"] = {"TEST-VM VLAN2": [{"addr": f"10.10.10.{30 + int(s['id'].split('-')[1])}", "version": 4}]}
+                else:
+                    s["fault"] = {"message": "No valid host"}
+
+    def server(self, sid):
+        return copy.deepcopy(self.servers.get(sid))
+
+    def volume(self, vid):
+        return copy.deepcopy(self.vols.get(vid))
+
+    def create_volume(self, name, gb, vtype, metadata, multiattach=False):
+        vid = f"vol-{len(self.vols) + 1}"
+        self.vols[vid] = {"id": vid, "name": name, "size": gb, "status": "available", "volume_type": vtype, "multiattach": multiattach,
+                          "metadata": dict(metadata, volume_wwn=f"6005076802830A0850000000000{len(self.vols):05X}"), "attachments": []}
+        self.calls.append(("create_volume", name, gb, vtype, multiattach))
+        return vid
+
+    def attach(self, sid, vid):
+        v = self.vols[vid]
+        assert v["status"] == "available" or v["multiattach"]
+        v["attachments"].append({"server_id": sid})
+        v["status"] = "in-use"
+        self.servers[sid]["os-extended-volumes:volumes_attached"].append({"id": vid})
+        self.calls.append(("attach", sid, vid))
+
+    def stop(self, sid):
+        self.calls.append(("stop", sid))
+        self.servers[sid]["status"] = "SHUTOFF"
+
+    def start(self, sid):
+        self.calls.append(("start", sid))
+        self.servers[sid]["status"] = "ACTIVE"
+
+    def delete_server(self, sid):
+        self.calls.append(("delete_server", sid))
+        self.servers.pop(sid, None)
+        for vid in list(self.vols):
+            v = self.vols[vid]
+            v["attachments"] = [a for a in v["attachments"] if a["server_id"] != sid]
+            if vid.startswith("boot-") and not v["attachments"]:
+                del self.vols[vid]
+            elif not v["attachments"]:
+                v["status"] = "available"
+
+    def delete_volume(self, vid):
+        assert not self.vols[vid]["attachments"], "붙어 있는 볼륨을 지움"
+        self.calls.append(("delete_volume", self.vols[vid]["name"]))
+        del self.vols[vid]
+
+    def create_port(self, network, name):
+        self.ports_.append({"id": f"port-{len(self.ports_) + 1}", "name": name, "device_owner": "", "ip": "10.10.10.49"})
+        return self.ports_[-1]["id"], "10.10.10.49"
+
+    def ports(self, name):
+        return [p for p in self.ports_ if p["name"] == name]
+
+    def delete_port(self, pid):
+        self.calls.append(("delete_port", pid))
+        self.ports_ = [p for p in self.ports_ if p["id"] != pid]
+
+
+class FakeSsh:
+    """VM·NIM 서버 SSH 흉내 — 명령을 기록하고, 디스크 목록은 가짜 PowerVC 에 붙은 볼륨으로 답한다."""
+    def __init__(self, pvc):
+        self.pvc, self.cmds, self.cust_done, self.cust_rc = pvc, [], False, "0"
+
+    def __call__(self, host, user, pw, cmd, timeout=120):
+        self.cmds.append((host, cmd))
+        if host == NIM_HOST:
+            if ".rc 2>/dev/null" in cmd:
+                return 0, (f"{self.cust_rc}\n==\nInstallation Summary\n" if self.cust_done else "\n==\ninstalling cluster.es.server\n")
+            return 0, ""
+        if "lsdev -Cc disk" in cmd:
+            srv = next(s for s in self.pvc.servers.values() if any(a["addr"] == host for al in s["addresses"].values() for a in al))
+            out = []
+            for i, a in enumerate(srv["os-extended-volumes:volumes_attached"]):
+                w = (self.pvc.vols[a["id"]]["metadata"].get("volume_wwn") or "600507680000BOOT").upper()
+                out.append(f"D hdisk{i} 3321360{w}04214503IBMfcp")
+            return 0, "\n".join(out)
+        return 0, ""
+
+
+@pytest.fixture(autouse=True)
+def _env(monkeypatch):
+    monkeypatch.setattr(secure_store, "_fernet", Fernet(Fernet.generate_key()))
+    monkeypatch.setattr(testvm, "ip_alive", lambda ip: False)
+    monkeypatch.setattr(testvm, "port_open", lambda ip, port: True)
+    monkeypatch.setattr(testvm, "login_ok", lambda ip, user, pw: True)
+
+
+@pytest.fixture
+def pvc():
+    return FakePvc()
+
+
+@pytest.fixture
+def ssh(monkeypatch, pvc):
+    s = FakeSsh(pvc)
+    monkeypatch.setattr(aix.aixssh, "run", s)
+    return s
+
+
+@pytest.fixture
+def cfg(db, eng):
+    """PowerVC·NIM 계정과 인증서·이미지(SourcePool 만)·PowerHA 매체가 설정된 상태."""
+    db.add_all([LabServer(id="pvcs", engineer_id=eng.id, group_name="IBM Power", name="PowerVC"),
+                LabAccount(id="pvc1", server_id="pvcs", username="root", password=secure_store.encrypt("x")),
+                LabServer(id="nims", engineer_id=eng.id, group_name="IBM Power", name="NIM"),
+                LabAccount(id="nim1", server_id="nims", username="root", password=secure_store.encrypt("y"))])
+    db.commit()
+    c = testvm.load_settings(db)
+    p = c["powervc"]
+    p.update(enabled=True, account_id="pvc1", cert="PEM",
+             images=[{"key": "aix72512", "name": "AIX 7.2 TL5 SP12", "pools": {"SourcePool": "img-src"}, "enabled": True}],
+             nim={"account_id": "nim1", "host": NIM_HOST, "master": "nimserver_bk", "master_ip": "10.10.10.188"})
+    p["software"][0]["lpp_source"] = "powerha_7_2_7"
+    testvm.save_settings(db, c)
+    return c
+
+
+def _run(db, pvc, n=30, activate=True):
+    for _ in range(n):
+        if activate:
+            pvc.activate()
+        testvm.tick(db, pvc=pvc)
+
+
+def test_request_rules(db, eng, cfg):
+    def req(**kw):
+        a = dict(name="aix", image="aix72512", pool="SourcePool", size="small")
+        a.update(kw)
+        return aix.request(db, eng.id, **a)
+
+    for kw, msg in ((dict(image="nope"), "이미지"), (dict(pool="DestPool"), "DestPool 풀에 준비된 이미지"),
+                    (dict(size="huge"), "크기"), (dict(count=6), "1~5"), (dict(shared_disks=[10]), "2대 이상"),
+                    (dict(vip=True), "2대 이상"), (dict(software=["scale"]), "매체"), (dict(name="Bad_Name"), "이름은"),
+                    (dict(data_disks=[500]), "데이터 디스크는 하나에")):
+        with pytest.raises(HTTPException) as e:
+            req(**kw)
+        assert msg in e.value.detail, (kw, e.value.detail)
+    rows = req(count=2, shared_disks=[10], data_disks=[5], software=["powerha"], vip=True)
+    assert [r.name for r in rows] == ["t-aix-1", "t-aix-2"] and rows[0].vip == aix.VIP_PENDING and not rows[1].vip
+    assert all(r.platform == "powervc" and r.username == "root" and r.step == "pvc_deploy" and r.ip == "" for r in rows)
+    with pytest.raises(HTTPException) as e:                   # 한도: AIX 5대 (2대 사용 중 + 4대 요청)
+        req(name="more", count=4)
+    assert "AIX VM 은 한 사람당 5대" in e.value.detail
+    with pytest.raises(HTTPException) as e:                   # 이름은 플랫폼과 상관없이 겹치면 안 됨
+        req(name="aix-1")
+    assert "이미 있는 이름" in e.value.detail
+    # Proxmox 한도에는 AIX VM 이 들어가지 않는다
+    q = testvm.list_vms(eng.id, db=db, user={"engineer_id": eng.id})
+    assert q["quota"]["mine"] == 0 and q["aix"]["quota"]["mine"] == 2
+    assert [s["key"] for s in q["aix"]["options"]["software"] if s["ready"]] == ["powerha"]
+    assert q["aix"]["options"]["images"][0]["pools"] == ["SourcePool"]
+
+
+def test_set_of_five(db, eng, cfg):
+    """VM 수 최대 5대 (12-11) — 세트 이름 t-이름-1…5, 1인 한도도 5대."""
+    rows = aix.request(db, eng.id, "five", "aix72512", "SourcePool", "tiny", count=5, shared_disks=[10])
+    assert [r.name for r in rows] == [f"t-five-{i}" for i in range(1, 6)]
+    with pytest.raises(HTTPException) as e:                     # 6대째는 1인 한도
+        aix.request(db, eng.id, "more", "aix72512", "SourcePool", "tiny")
+    assert e.value.status_code == 400
+
+
+def test_set_create_volumes_nim_and_delete(db, eng, cfg, pvc, ssh):
+    rows = aix.request(db, eng.id, "ha", "aix72512", "SourcePool", "small", 2, [5], [10, 20], ["powerha"], True)
+    one, two = rows
+    _run(db, pvc, 14)
+    db.refresh(one); db.refresh(two)
+    assert one.step == "software" and two.step == "software", (one.step, one.error, two.step, two.error)
+    # 배포: 이미지·플레이버·cloud-init(호스트 이름·비밀번호)·포털 표시
+    s1 = pvc.servers[one.ext_id]
+    assert s1["image"] == "img-src" and s1["flavor"] == "f-small" and s1["metadata"] == {"se-portal": "1", "se-portal-id": one.id}
+    assert "hostname: t-ha-1" in s1["user_data"] and secure_store.decrypt(one.password) in s1["user_data"]
+    assert one.vip == "10.10.10.49" and one.os_disk_gb == 146 and one.ip and two.ip
+    # 볼륨: 공유는 1번이 multiattach 로 한 번만, 데이터는 VM 마다, 모두 SourcePool 템플릿
+    made = [c for c in pvc.calls if c[0] == "create_volume"]
+    assert sorted((c[1], c[4]) for c in made) == [("t-ha-1-data1", False), ("t-ha-2-data1", False),
+                                                  ("t-ha-shared1", True), ("t-ha-shared2", True)]
+    assert {c[3] for c in made} == {"vt-src"}
+    shared = json.loads(one.shared_vols)
+    assert all({a["server_id"] for a in pvc.vols[v]["attachments"]} == {one.ext_id, two.ext_id} for v in shared)
+    # VM 안: hdisk 이름표, 공유 디스크만 no_reserve, 세트 /etc/hosts
+    assert one.disk_map == "hdisk1=shared1 hdisk2=shared2 hdisk3=data1"
+    chdev = [c for h, c in ssh.cmds if h == one.ip and "chdev" in c]
+    assert chdev == ["chdev -l hdisk1 -a reserve_policy=no_reserve; chdev -l hdisk2 -a reserve_policy=no_reserve"]
+    setup = next(c for h, c in ssh.cmds if h == one.ip and "lsdev -Cc disk" in c)
+    assert all(x in setup for x in ("t-ha-1", "t-ha-2", "t-ha-vip", "nimserver_bk", "10.10.10.49"))
+    # NIM: 서버 /etc/hosts 에 표시와 함께 → VM niminit → 서버에서 nim -o cust (뒤에서)
+    nimc = [c for h, c in ssh.cmds if h == NIM_HOST]
+    assert any("# se-portal" in c and "t-ha-1" in c for c in nimc)
+    assert any("niminit -a name=t-ha-1" in c and "connect=nimsh" in c and "installp -ug bos.sysmgt.nim.master" in c
+               for h, c in ssh.cmds if h == one.ip)
+    cust = next(c for c in nimc if "nim -o cust" in c and "t-ha-1.sh" in c)
+    assert "lpp_source=powerha_7_2_7" in cust and "cluster.es.server" in cust and "nohup" in cust
+    assert "fixes=update_all" not in cust                       # 패치 매체가 없으면 기본만
+    # 설치가 끝나면 사용 중 + 사내 테스트서버 등록 (root, SSH)
+    ssh.cust_done = True
+    _run(db, pvc, 2)
+    db.refresh(one); db.refresh(two)
+    assert one.status == two.status == "사용 중" and not one.error
+    srv = db.query(LabServer).filter(LabServer.id == one.lab_server_id).one()
+    assert srv.accounts[0].username == "root" and srv.conns[0].kind == "SSH" and "hdisk1=shared1" in srv.memo
+    assert "IBM PowerHA SystemMirror" in srv.memo and "풀 SourcePool" in srv.memo
+
+    # 삭제: 세트 전체 — 서버 → 데이터 볼륨, 1번은 2번이 지워진 뒤 공유 볼륨·클러스터 IP
+    testvm.delete_vm(db, one)
+    _run(db, pvc, 10, activate=False)
+    db.refresh(one); db.refresh(two)
+    assert one.status == two.status == "삭제됨", (one.error, two.error)
+    assert not pvc.servers and not pvc.vols and not pvc.ports_
+    order = [c[1] for c in pvc.calls if c[0] == "delete_volume"]
+    assert order.index("t-ha-2-data1") < order.index("t-ha-shared1")
+    assert any("nim -o remove" in c and "t-ha-2" in c for h, c in ssh.cmds if h == NIM_HOST)
+    assert db.query(LabServer).filter(LabServer.group_name == "테스트 VM").count() == 0
+
+
+def test_software_failure_still_usable(db, eng, cfg, pvc, ssh):
+    tv = aix.request(db, eng.id, "one", "aix72512", "SourcePool", "tiny", software=["powerha"])[0]
+    ssh.cust_done, ssh.cust_rc = True, "1"
+    _run(db, pvc, 8)
+    db.refresh(tv)
+    assert tv.status == "사용 중" and "소프트웨어 설치 일부 실패" in tv.error and tv.disk_map == ""
+    # 단독 VM 도 자기 이름을 VM /etc/hosts 에 (없으면 nimsh 가 멈춤)
+    assert any(f"{tv.ip} t-one >> /etc/hosts" in c for h, c in ssh.cmds if h == tv.ip)
+
+
+def test_deploy_error_cleans_set(db, eng, cfg, pvc, ssh):
+    one, two = aix.request(db, eng.id, "bad", "aix72512", "SourcePool", "tiny", 2, shared_disks=[10])
+    testvm.tick(db, pvc=pvc)
+    pvc.activate("ERROR")
+    _run(db, pvc, 8, activate=False)
+    db.refresh(one); db.refresh(two)
+    assert one.status == two.status == "실패" and "No valid host" in (one.error + two.error)
+    assert not pvc.servers and not pvc.vols
+    assert db.query(LabAccessLog).filter(LabAccessLog.kind == "VM 생성 실패").count() >= 1
+
+
+def test_failed_record_can_be_removed(db, eng, cfg, pvc, ssh):
+    """만들다 실패해 정리까지 끝난 줄은 삭제 = 목록에서 지우기 (다시 '실패'로 돌아오지 않음)."""
+    tv = aix.request(db, eng.id, "gone", "aix72512", "SourcePool", "tiny")[0]
+    _run(db, pvc, 1)
+    db.refresh(tv)
+    tv.status, tv.error, tv.deleted_at, tv.ready_at = "실패", "만들기 실패", "2026-12-11 08:00:00", ""
+    db.commit()
+    testvm.delete_vm(db, tv, "시험")
+    _run(db, pvc, 4)
+    db.refresh(tv)
+    assert tv.status == "삭제됨"
+
+
+def test_software_base_then_fixpack(db, eng, cfg, pvc, ssh):
+    """lpp_source 를 '기본 패치' 로 띄어 쓰면 기본 = 파일셋 설치, 패치 = update_all 순서."""
+    c = testvm.load_settings(db)
+    for sw in c["powervc"]["software"]:
+        if sw["key"] == "openxlc":
+            sw.update(lpp_source="xlc_base_16_1_0 xlc_fp_16_1_0_21", filesets="xlCcmp.16.1.0 libc++.rte", enabled=True)
+    testvm.save_settings(db, c)
+    aix.request(db, eng.id, "xl", "aix72512", "SourcePool", "tiny", software=["openxlc"])
+    _run(db, pvc, 8)
+    cust = next(c for h, c in ssh.cmds if "nim -o cust" in c)
+    a, b = cust.index("lpp_source=xlc_base_16_1_0 "), cust.index("lpp_source=xlc_fp_16_1_0_21 ")
+    assert a < b and "filesets='xlCcmp.16.1.0 libc++.rte'" in cust[a:b] and "fixes=update_all" in cust[b:]
+    out = aix.clean_settings({"software": [{"key": "openxlc", "lpp_source": "  xlc_base_16_1_0   xlc_fp_16_1_0_21 ", "enabled": True}]},
+                             testvm.load_settings(db)["powervc"])
+    assert out["software"][0]["lpp_source"] == "xlc_base_16_1_0 xlc_fp_16_1_0_21"
+
+
+def test_delete_refuses_foreign_server(db, eng, cfg, pvc, ssh):
+    tv = aix.request(db, eng.id, "safe", "aix72512", "SourcePool", "tiny")[0]
+    _run(db, pvc, 6)
+    db.refresh(tv)
+    assert tv.status == "사용 중"
+    pvc.servers[tv.ext_id]["metadata"]["se-portal-id"] = "someone-else"
+    testvm.delete_vm(db, tv)
+    _run(db, pvc, 3, activate=False)
+    db.refresh(tv)
+    assert tv.status == "실패" and "안전 확인" in tv.error and tv.ext_id in pvc.servers
+
+
+def test_pvc_down_does_not_block_proxmox(db, eng, cfg, monkeypatch):
+    """PowerVC 연결이 안 돼도 Proxmox VM 은 계속 진행 (플랫폼마다 따로 연결)."""
+    from tests.test_testvm import FakePve
+    db.add_all([LabServer(id="srv1", engineer_id=eng.id, group_name="Proxmox", name="PVE01"),
+                LabAccount(id="tok1", server_id="srv1", username="a@pve!t", password=secure_store.encrypt("s"))])
+    db.commit()
+    c = testvm.load_settings(db)
+    c["proxmox"].update(account_id="tok1", cert="PEM")
+    testvm.save_settings(db, c)
+    a = aix.request(db, eng.id, "down", "aix72512", "SourcePool", "tiny")[0]
+    p = testvm.request_vm(db, eng.id, "lin", "rocky9", "small")
+    monkeypatch.setattr(aix, "client", lambda db, cfg: (_ for _ in ()).throw(aix.powervc.PvcError("연결 안 됨")))
+    testvm.tick(db, pve=FakePve())
+    db.refresh(a); db.refresh(p)
+    assert p.step == "cloning" and a.step == "pvc_deploy" and a.status == "만드는 중"
+
+
+def test_settings_clean(db, eng, cfg):
+    cur = testvm.load_settings(db)["powervc"]
+    out = aix.clean_settings({"images": [{"key": "aix72512", "name": "x", "pools": {"SourcePool": "68cce8b8-17ae-48a3-9176-944fc8ec66c2",
+                                                                                   "Nope": "68cce8b8-17ae-48a3-9176-944fc8ec66c2"}, "enabled": True}],
+                              "software": [{"key": "powerha", "name": "HA", "lpp_source": "powerha_7_2_7", "filesets": "cluster.es.server", "enabled": True},
+                                           {"key": "openxlc", "name": "XL C", "lpp_source": "xlc_16_1_0_21", "filesets": "libc++.rte xlC.rte", "enabled": True}],
+                              "nim": {"master": "nimserver_bk", "master_ip": "10.10.10.188"}}, cur)
+    assert out["images"][0]["pools"] == {"SourcePool": "68cce8b8-17ae-48a3-9176-944fc8ec66c2"}
+    for bad in ({"software": [{"key": "x1", "lpp_source": "a;rm -rf /"}]}, {"software": [{"key": "x1", "filesets": "a$(id)"}]},
+                {"nim": {"master": "a b"}}, {"images": [{"key": "k1", "pools": {"SourcePool": "not-an-id"}}]},
+                {"url": "http://x"}):
+        with pytest.raises(ValueError):
+            aix.clean_settings(bad, cur)
+
+
+# ── 슬랙 /testvm aix ─────────────────────────────
+def _slack(db, eng):
+    from database import User
+    from tests.test_testvm import FakeWeb
+    db.add(User(id="su1", username="sl", password="x", engineer_id=eng.id, email="me@corp.com", approved=True, slack_id="US1"))
+    db.commit()
+    return FakeWeb()
+
+
+def _aix_submit(**kw):
+    a = dict(image="aix72512", pool="SourcePool", size="small", name="ha", count="2", data="5", shared="10", vip=True, sw=["powerha"])
+    a.update(kw)
+    sel = lambda x: {"v": {"selected_option": {"value": x}}}  # noqa: E731
+    v = {"image": sel(a["image"]), "pool": sel(a["pool"]), "size": sel(a["size"]), "count": sel(a["count"]),
+         "name": {"v": {"value": a["name"]}}, "data": {"v": {"value": a["data"]}}, "shared": {"v": {"value": a["shared"]}},
+         "vip": {"v": {"selected_options": [{"value": "1"}] if a["vip"] else []}},
+         "sw": {"v": {"selected_options": [{"value": k} for k in a["sw"]]}}, "memo": {"v": {"value": None}}}
+    return {"type": "view_submission", "user": {"id": "US1"}, "view": {"callback_id": "testvm_aix", "state": {"values": v}}}
+
+
+def test_slack_aix_create(db, eng, cfg, pvc, ssh):
+    import slackbot
+    web = _slack(db, eng)
+    assert slackbot.handle_command(db, web, {"user_id": "US1", "text": "aix", "trigger_id": "t"}) is None
+    view = web.calls[-1][1]
+    ids = [b.get("block_id") for b in view["blocks"]]
+    assert view["callback_id"] == "testvm_aix" and ids[:8] == ["image", "pool", "size", "name", "count", "data", "shared", "vip"]
+    assert "sw" in ids and len(view["blocks"][4]["element"]["options"]) == 5            # VM 수 1~5
+    # 칸별 오류: 이미지가 없는 풀 → pool 칸, 1대에 공유 디스크 → count 칸
+    r = slackbot.handle_submit(db, web, _aix_submit(pool="DestPool"))
+    assert r["response_action"] == "errors" and "pool" in r["errors"]
+    r = slackbot.handle_submit(db, web, _aix_submit(count="1"))
+    assert "count" in r["errors"]
+    assert slackbot.handle_submit(db, web, _aix_submit()) is None
+    rows = db.query(TestVM).filter(TestVM.platform == "powervc").order_by(TestVM.group_idx).all()
+    assert [r.name for r in rows] == ["t-ha-1", "t-ha-2"] and all(r.via == "슬랙" for r in rows)
+    head = rows[0]
+    assert head.slack_ts and not rows[1].slack_ts                                    # 세트 메시지는 1번에만
+    post = [c for c in web.calls if c[0] == "post"][-1][1]
+    assert "t-ha" in post["text"] and "풀 SourcePool" in post["text"] and secure_store.decrypt(head.password) not in str(post)
+    # 다 만든 뒤: AIX 세트는 연장·삭제만 (VM 추가·공유 디스크 추가 버튼 없음)
+    _run(db, pvc, 14)
+    ssh.cust_done = True                                       # NIM 설치 끝
+    _run(db, pvc, 4)
+    for r in rows:
+        db.refresh(r)
+    assert all(r.status == "사용 중" for r in rows), [(r.step, r.error) for r in rows]
+    acts = [b.get("action_id") for b in slackbot.set_buttons(db, head, testvm.load_settings(db))]
+    assert "tv_extend" in acts and "tv_delete" in acts and "tv_add" not in acts and "tv_disk" not in acts
+    assert slackbot.sync(db, web) >= 1
+    assert any(c[0] == "post" and c[1].get("thread_ts") and "준비 완료" in c[1]["text"] for c in web.calls)   # 완료 알림
+    # 목록·삭제는 공통 명령 그대로
+    lst = slackbot.handle_command(db, web, {"user_id": "US1", "text": "list", "trigger_id": "t"})
+    assert "내 AIX VM 2/5대" in lst["blocks"][0]["text"]["text"]
+    assert "tv_delete" in str(slackbot.handle_command(db, web, {"user_id": "US1", "text": "delete ha-1", "trigger_id": "t"}))
+
+
+def test_expire_stops_and_restarts_aix(db, eng, cfg, pvc, ssh):
+    """기한 처리는 AIX 도 같다 — PowerVC 로 끄고(os-stop), 연장하면 켬(os-start), metadata 가 다르면 손대지 않음."""
+    from datetime import date, datetime, timedelta
+    tv = aix.request(db, eng.id, "exp", "aix72512", "SourcePool", "tiny")[0]
+    _run(db, pvc, 8)
+    db.refresh(tv)
+    assert tv.status == "사용 중"
+    today = date.today()
+    tv.expires_at = (today - timedelta(days=1)).isoformat(); db.commit()
+    at = datetime(today.year, today.month, today.day, 10)
+    pvc.servers[tv.ext_id]["metadata"]["se-portal-id"] = "other"
+    assert testvm.expire_check(db, pvc=pvc, now=at) == [] and ("stop", tv.ext_id) not in pvc.calls
+    pvc.servers[tv.ext_id]["metadata"]["se-portal-id"] = tv.id
+    assert testvm.expire_check(db, pvc=pvc, now=at) == [(tv.id, "stopped")]
+    assert pvc.servers[tv.ext_id]["status"] == "SHUTOFF"
+    testvm.extend_vm(db, tv, pvc=pvc)
+    db.refresh(tv)
+    assert pvc.servers[tv.ext_id]["status"] == "ACTIVE" and not tv.stopped_at

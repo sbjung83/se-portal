@@ -198,3 +198,21 @@ def test_site_issues_not_for_checked_or_other_engineer(db, eng, make_site):
     assert vulns.sync_issues(db, other.id) == 0                     # 장비가 없는 엔지니어
     assert vulns.sync_issues(db, eng.id) == 1
     assert db.query(database.Issue).one().severity == "보통"
+
+
+def test_site_list_counts_vuln_issues_apart(db, eng, make_site):
+    """사이트 목록·개요: 보안 권고가 만든 이슈는 '이슈'(open_issues)에 세지 않고 vuln_issues 로 따로, 개요에서는 직접 이슈 뒤로."""
+    from routers import sites
+    a = make_site("가나병원")
+    _dev(db, a, "esx01", os="ESXi 8.0")
+    _vmsa(db, "VMSA-1", "VMware ESXi 업데이트", datetime.now().strftime("%Y-%m-%d"))
+    assert vulns.sync_issues(db, eng.id) == 1
+    db.add(database.Issue(id=str(uuid.uuid4()), engineer_id=eng.id, site_id=a.id, title="디스크 교체",
+                          severity="보통", status="오픈", created_at="2099-01-01"))
+    db.add(database.Issue(id=str(uuid.uuid4()), engineer_id=eng.id, site_id=a.id, title="끝난 일",
+                          severity="보통", status="완료"))
+    db.commit(); db.expire_all()
+    row = sites.list_sites(eng.id, db)[0]
+    assert (row["open_issues"], row["vuln_issues"]) == (1, 1)
+    ov = sites.site_overview(eng.id, a.id, db)
+    assert [(i["title"][:6], i["vuln"]) for i in ov["issues"]] == [("디스크 교체", False), ("[보안 권고", True)]

@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
 from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy.orm import Session
 from database import get_db, Site, Device, Access, Report, Note, Schedule, Issue, SiteChecklist, WorkPlan, Incident, remove
-from database import Engineer, Entry, covered_checks, lead_kind
+from database import Engineer, Entry, VulnIssue, covered_checks, lead_kind
 from sqlalchemy.orm import object_session
 import secure_store
 from routers.auth import get_current_user
@@ -32,7 +32,12 @@ def list_sites(eng_id: str, db: Session = Depends(get_db)):
     today = datetime.now().strftime("%Y-%m-%d")
     ym    = today[:7]
     idx = eos_match.load_index(db)
-    return [{**_site_dict(s, idx), **_site_status(s, today, ym)} for s in sites]
+    vids = vuln_issue_ids(db, eng_id)
+    return [{**_site_dict(s, idx), **_site_status(s, today, ym, vids)} for s in sites]
+
+def vuln_issue_ids(db, eng_id: str) -> set:
+    """보안 권고가 자동으로 만든 이슈 id (routers/vulns.py 가 vuln_issues 에 남김) — 사이트 목록·개요에서 직접 등록한 이슈와 따로 센다."""
+    return {r[0] for r in db.query(VulnIssue.issue_id).filter(VulnIssue.engineer_id == eng_id, VulnIssue.issue_id != "")}
 
 def contract_active(s, today: str) -> bool:
     """보관하지 않았고 계약 기간 안(비어 있으면 그쪽은 제한 없음)."""
@@ -74,8 +79,9 @@ def contract_days(s):
     except (TypeError, ValueError):
         return None
 
-def _site_status(s, today, ym):
-    """사이트 상태 요약 (미해결 이슈, 지연 점검, 이번 달 점검, 남은 체크리스트, 점검 누락, 계약 만료)"""
+def _site_status(s, today, ym, vids=frozenset()):
+    """사이트 상태 요약 (미해결 이슈(직접 등록 / 보안 권고 vids), 지연 점검, 이번 달 점검, 남은 체크리스트, 점검 누락, 계약 만료)"""
+    open_iss = [i for i in s.issues if i.status != "완료"]
     pending = [x for x in s.schedules if x.status != "완료"]
     month = [x for x in s.schedules if (x.sched_date or "").startswith(ym)]
     others = [c for c in _covered(s) if c["day"].startswith(ym)]
@@ -84,7 +90,8 @@ def _site_status(s, today, ym):
     return {
         "check_missing": 1 if miss else 0, "check_missing_label": miss,
         "contract_due": 1 if (cd is not None and cd <= CONTRACT_WARN and not s.archived) else 0,
-        "open_issues": sum(1 for i in s.issues if i.status != "완료"),
+        "open_issues": sum(1 for i in open_iss if i.id not in vids),
+        "vuln_issues": sum(1 for i in open_iss if i.id in vids),
         "late_sched": sum(1 for x in pending if x.sched_date < today),
         "month_sched": {"done": sum(1 for x in month if x.status == "완료") + sum(1 for c in others if c["status"] == "완료"),
                         "total": len(month) + len(others),
@@ -208,7 +215,8 @@ def site_overview(eng_id: str, site_id: str, db: Session = Depends(get_db)):
                      "status": x.status, "memo": x.memo or "", "site_id": x.site_id, "site_name": s.name}
     pending = sorted((x for x in s.schedules if x.status != "완료"), key=lambda x: x.sched_date)
     done    = sorted((x for x in s.schedules if x.status == "완료"), key=lambda x: x.sched_date, reverse=True)
-    issues  = sorted((i for i in s.issues if i.status != "완료"), key=lambda i: i.created_at or "")
+    vids = vuln_issue_ids(db, eng_id)   # 보안 권고 이슈는 직접 등록한 이슈 뒤로
+    issues  = sorted((i for i in s.issues if i.status != "완료"), key=lambda i: (i.id in vids, i.created_at or ""))
     plans = support_only(WorkPlan.query(db).filter(WorkPlan.engineer_id == eng_id, WorkPlan.site == s.name)) \
         .order_by(WorkPlan.work_date.desc()).limit(5).all()
     incs = Incident.query(db).filter(Incident.engineer_id == eng_id, Incident.site == s.name) \
@@ -229,7 +237,7 @@ def site_overview(eng_id: str, site_id: str, db: Session = Depends(get_db)):
         "schedules_pending": [sch(x) for x in pending[:6]],
         "schedules_done": [sch(x) for x in done[:3]],
         "issues": [{"id": i.id, "title": i.title, "body": i.body or "", "severity": i.severity, "status": i.status,
-                    "created_at": i.created_at, "site_id": i.site_id, "site_name": s.name} for i in issues],
+                    "created_at": i.created_at, "site_id": i.site_id, "site_name": s.name, "vuln": i.id in vids} for i in issues],
         "checklists": [{**_cl_dict(c), "site_name": s.name} for c in s.checklists],
         "workplans": [{"id": p.id, "title": p.title, "work_date": p.work_date, "status": p.status,
                        "support_type": p.support_type or ""} for p in plans],

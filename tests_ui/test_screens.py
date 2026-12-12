@@ -304,6 +304,21 @@ def test_testvm_tab_and_windows(page):
     _settle(page)
     assert page.is_visible("#modal-tv-disk") and "shared2" in page.inner_text("#tvd-name")
     page.evaluate("() => { closeModal('modal-tv-disk'); _tvData.vms.pop(); }")
+    # AIX VM 탭 (PowerVC) — 설정 전이라 이미지가 없어 화면에만 넣은 가짜 이미지로 만들기 창
+    page.evaluate("() => labTab('aix')")
+    _settle(page)
+    assert page.is_visible("#lab-pane-aix") and page.is_visible("#ax-set-btn") and not page.is_visible("#lab-pane-vms")
+    page.evaluate("() => { _tvData.aix.options.images = [{key: 'aix72512', name: 'AIX 7.2', pools: ['DestPool']}]; openAxAdd(); }")
+    _settle(page)
+    assert page.is_visible("#modal-ax-add") and page.input_value("#ax-pool") == "DestPool"
+    page.select_option("#ax-count", "2")                   # 세트: 공유 디스크 칸
+    assert page.is_visible("#ax-shared-row") and page.locator("#ax-shared tr").count() == 1
+    assert page.locator("#ax-sw input:disabled").count() == 4      # NIM 매체가 없으면 고를 수 없음
+    page.evaluate("() => closeModal('modal-ax-add')")
+    page.evaluate("() => openAxSettings()")
+    _settle(page)
+    assert page.is_visible("#modal-ax-settings") and page.locator("#axs-sw tr").count() == 4
+    page.evaluate("() => closeModal('modal-ax-settings')")
     page.evaluate("() => labTab('help')")
     _settle(page)
     assert page.is_visible("#lab-pane-help") and not page.is_visible("#lab-pane-vms")

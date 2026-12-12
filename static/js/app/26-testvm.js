@@ -1,7 +1,7 @@
 // SE Portal 화면 스크립트 — 사내 테스트서버 > 테스트 VM 탭 (routers/testvm.py)
 // static/js/app/ 의 파일들은 index.html 이 번호 순서대로 일반 <script> 로 불러온다(전역 함수·변수 공유, onclick 에서 바로 부름).
 // 만들기는 요청만 남기고 서버 주기 작업이 단계별로 진행 → 진행 중인 VM 이 있으면 4초마다 다시 읽는다.
-// 다 만든 VM 은 '서버 목록'의 '테스트 VM' 분류에 자동으로 생기고, 접속은 그 줄의 SSH/RDP(labConnect)를 그대로 쓴다.
+// 다 만든 VM 은 사내 테스트서버 줄로 자동 등록되고(서버 목록 화면에는 안 보임 — lab 응답 testvm), 이 표의 SSH/RDP 버튼이 그 줄로 접속(labConnect)한다.
 let _labTab = 'servers', _tvData = null, _tvTimer = null;
 const _tvPw = {};
 const TV_ST = {'만드는 중': 'b-blue', '사용 중': 'b-green', '실패': 'b-red', '삭제 중': 'b-gray', '삭제됨': 'b-gray'};
@@ -11,19 +11,23 @@ function labTab(t){
   document.querySelectorAll('#lab-tabs .svh-tab').forEach(b => b.classList.toggle('active', b.dataset.t === t));
   $('lab-pane-servers').style.display = t === 'servers' ? '' : 'none';
   $('lab-pane-vms').style.display = t === 'vms' ? '' : 'none';
+  $('lab-pane-aix').style.display = t === 'aix' ? '' : 'none';
   $('lab-pane-help').style.display = t === 'help' ? '' : 'none';
   if(t === 'help') $('lab-summary').textContent = '';
   $('lab-add-btn').style.display = t === 'servers' ? '' : 'none';
   $('tv-add-btn').style.display = t === 'vms' ? '' : 'none';
   $('tv-set-btn').style.display = t === 'vms' && IS_ADMIN ? '' : 'none';
+  $('ax-add-btn').style.display = t === 'aix' ? '' : 'none';
+  $('ax-set-btn').style.display = t === 'aix' && IS_ADMIN ? '' : 'none';
   $('tv-all-l').style.display = IS_ADMIN ? '' : 'none';
-  if(t === 'vms') tvLoad(); else if(t === 'help') { clearTimeout(_tvTimer); tvHelpFill(); } else { clearTimeout(_tvTimer); drawLab(); }
+  $('ax-all-l').style.display = IS_ADMIN ? '' : 'none';
+  if(t === 'vms' || t === 'aix') tvLoad(); else if(t === 'help') { clearTimeout(_tvTimer); tvHelpFill(); } else { clearTimeout(_tvTimer); drawLab(); }
 }
 
 async function tvLoad(){
   clearTimeout(_tvTimer);
-  const el = $('tv-content');
-  const q = new URLSearchParams({all: $('tv-all').checked ? 1 : 0, done: $('tv-done').checked ? 1 : 0});
+  const P = _labTab === 'aix' ? 'ax' : 'tv', el = $(P + '-content');
+  const q = new URLSearchParams({all: $(P + '-all').checked ? 1 : 0, done: $(P + '-done').checked ? 1 : 0});
   try { _tvData = await _apiSend('GET', `/api/engineers/${ENG_ID}/testvms?${q}`); }
   catch(e){ el.innerHTML = `<div class="empty" style="color:var(--red-600)">${esc(e.message)}</div>`; return; }
   // 새로 다 만든 VM 의 접속 버튼(서버 목록 줄)이 아직 없으면 서버 목록을 다시 읽는다
@@ -31,42 +35,53 @@ async function tvLoad(){
     try { _labItems = await _apiSend('GET', `/api/engineers/${ENG_ID}/lab`); } catch(e){}
   }
   drawTv();
-  if(_labTab === 'vms' && document.querySelector('#page-lab.active') && _tvData.vms.some(v => v.status === '만드는 중' || v.status === '삭제 중'))
+  if((_labTab === 'vms' || _labTab === 'aix') && document.querySelector('#page-lab.active') && _tvData.vms.some(v => v.status === '만드는 중' || v.status === '삭제 중'))
     _tvTimer = setTimeout(tvLoad, 4000);
 }
 
+// 기한: 기한 날까지 사용 → 다음 날 9시 꺼짐(stopped_at) → 그다음 날 9시 삭제 (routers/testvm.py expire_check)
 function _tvDday(v){
   if(v.days_left === null || v.days_left === undefined) return v.expires_at ? `<span class="tv-sub">${esc(v.expires_at)}</span>` : '';
+  const md = s => s.slice(5).replace('-', '/');
+  if(v.stopped_at) return `<span class="tv-dday over" title="기한 ${esc(v.expires_at)} 이 지나 ${esc(v.stopped_at.slice(0, 16))} 에 꺼 두었습니다 — 연장하면 다시 켜집니다">꺼 둠</span>
+    <div class="tv-sub">${esc(md(v.delete_on))} ${v.expire_hour}시 삭제</div>`;
   const d = v.days_left, cls = d < 0 ? 'over' : d <= 3 ? 'soon' : '';
+  const plan = d < 0 ? '<div class="tv-sub">곧 꺼짐</div>' : d === 0 ? `<div class="tv-sub">내일 ${v.expire_hour}시 꺼짐</div>` : '';
   return `<span class="tv-dday ${cls}" title="${esc(v.expires_at)} 까지">${d < 0 ? `D+${-d}` : d === 0 ? 'D-day' : `D-${d}`}</span>
-    <div class="tv-sub">${esc(v.expires_at.slice(5).replace('-', '/'))}${v.extend_count ? ` · 연장 ${v.extend_count}/${_tvData.options.extend_max}` : ''}</div>`;
+    <div class="tv-sub">${esc(md(v.expires_at))}${v.extend_count ? ` · 연장 ${v.extend_count}/${_tvData.options.extend_max}` : ''}</div>${plan}`;
 }
 
+// 테스트 VM 탭(Proxmox)과 AIX VM 탭(PowerVC)이 같은 표를 쓴다 — 목록 응답 하나를 platform 으로 나눔
 function drawTv(){
-  const d = _tvData, el = $('tv-content');
+  const ax = _labTab === 'aix', P = ax ? 'ax' : 'tv', el = $(P + '-content');
+  const d = {..._tvData, vms: _tvData.vms.filter(v => (v.platform === 'powervc') === ax)};
+  const cfgd = ax ? d.aix.configured : d.configured, quota = ax ? d.aix.quota : d.quota;
   const live = d.vms.filter(v => v.status !== '삭제됨');
   const n = st => live.filter(v => v.status === st).length;
   const soon = live.filter(v => v.status === '사용 중' && v.days_left !== null && v.days_left <= 3).length;
-  if(_labTab === 'vms') $('lab-summary').textContent = live.length ? `사용 중 ${n('사용 중')}대${n('만드는 중') ? ` · 만드는 중 ${n('만드는 중')}` : ''}${soon ? ` · 3일 안 기한 ${soon}` : ''}${n('실패') ? ` · 실패 ${n('실패')}` : ''}` : '';
-  $('tv-note').innerHTML = d.configured
-    ? `내 VM <b>${d.quota.mine}/${d.quota.per_user}</b>대 · 전체 ${d.quota.used}/${d.quota.total}대 · 기본 기한 ${d.options.days}일 (연장 ${d.options.extend_days}일 × ${d.options.extend_max}번)`
-    : `아직 설정되지 않았습니다${IS_ADMIN ? ' — [설정]에서 Proxmox 연결을 시험하고 저장하세요' : ' (관리자 설정 필요)'}`;
-  $('tv-add-btn').disabled = !d.configured;
+  if(_labTab === 'vms' || ax) $('lab-summary').textContent = live.length ? `사용 중 ${n('사용 중')}대${n('만드는 중') ? ` · 만드는 중 ${n('만드는 중')}` : ''}${soon ? ` · 3일 안 기한 ${soon}` : ''}${n('실패') ? ` · 실패 ${n('실패')}` : ''}` : '';
+  $(P + '-note').innerHTML = cfgd
+    ? `내 ${ax ? 'AIX ' : ''}VM <b>${quota.mine}/${quota.per_user}</b>대 · 전체 ${quota.used}/${quota.total}대 · 기본 기한 ${d.options.days}일 (연장 ${d.options.extend_days}일 × ${d.options.extend_max}번)`
+    : `아직 설정되지 않았습니다${IS_ADMIN ? ` — [설정]에서 ${ax ? 'PowerVC' : 'Proxmox'} 연결을 시험하고 저장하세요` : ' (관리자 설정 필요)'}`;
+  $(P + '-add-btn').disabled = !cfgd;
   if(!d.vms.length){
-    el.innerHTML = `<div class="empty">${d.configured ? '만든 테스트 VM 이 없습니다. [+ VM 만들기]로 Linux·Windows 테스트 서버를 만드세요 (Linux 1분 안팎)' : '테스트 VM 기능이 아직 설정되지 않았습니다'}</div>`;
+    el.innerHTML = `<div class="empty">${!cfgd ? `${ax ? 'AIX ' : ''}테스트 VM 기능이 아직 설정되지 않았습니다`
+      : ax ? '만든 AIX VM 이 없습니다. [+ AIX VM 만들기]로 PowerVC 에 AIX 테스트 서버를 만드세요 (10분 안팎, 소프트웨어 설치는 더 걸림)'
+      : '만든 테스트 VM 이 없습니다. [+ VM 만들기]로 Linux·Windows 테스트 서버를 만드세요 (Linux 1분 안팎)'}</div>`;
     return;
   }
-  const all = $('tv-all').checked;
+  const all = $(P + '-all').checked;
+  const swName = k => ((d.aix.options.software || []).find(x => x.key === k) || {name: k}).name;
   const go = v => {
     const s = _labItems.find(x => x.id === v.lab_server_id), c = s && s.conns[0];
-    return c && v.engineer_id === ENG_ID ? `<button class="lab-go ${c.kind === 'RDP' ? 'rdp' : 'ssh'}" title="${esc(v.ip)} ${esc(c.kind)} 접속" onclick="labConnect('${s.id}','${c.id}')">${esc(c.kind)}</button>` : '';
+    return c && v.engineer_id === ENG_ID ? `<button class="lab-go ${c.kind === 'RDP' ? 'rdp' : 'ssh'}" data-conn="${c.id}" title="${esc(v.ip)} ${esc(c.kind)} 접속" onclick="labConnect('${s.id}','${c.id}')"><i class="lab-dot"></i>${esc(c.kind)}</button>` : '';
   };
   const acc = v => v.status !== '사용 중' ? `<span class="lab-none">${esc(v.username)}</span>` : `<div class="lab-acc">
       <span class="lab-copy mono" title="눌러서 복사" onclick="labCopy(this)">${esc(v.username)}</span>
       <span class="pw-cell" id="tvpw-${v.id}">••••••</span>
       <button class="btn btn-sm pw-btn" id="tvpwb-${v.id}" onclick="tvTogglePw('${v.id}')">보기</button>
       <button class="btn btn-sm pw-btn" onclick="tvCopyPw('${v.id}')">복사</button></div>`;
-  const st = v => `<span class="badge ${TV_ST[v.status] || 'b-gray'}">${esc(v.status)}</span>
+  const st = v => `<span class="badge ${v.stopped_at ? 'b-amber' : TV_ST[v.status] || 'b-gray'}">${v.stopped_at ? '꺼 둠 (기한 지남)' : esc(v.status)}</span>
       ${v.step_name ? `<div class="tv-sub">${esc(v.step_name)}</div>` : ''}
       ${v.error ? `<div class="${v.status === '만드는 중' ? 'tv-sub' : 'tv-err'}" title="${esc(v.error)}">${esc(v.error.length > 140 ? v.error.slice(0, 140) + '…' : v.error)}</div>` : ''}`;
   const acts = v => {
@@ -82,7 +97,7 @@ function drawTv(){
       ? `<button class="btn btn-sm btn-danger" title="${esc(set.map(x => x.name).join(', '))} 와 공유 디스크를 함께 삭제" onclick="tvDelete('${v.id}')">세트 삭제</button>`
       : `<button class="icon-btn del" title="삭제" onclick="tvDelete('${v.id}')">${ICO_DEL}</button>`;
     // 쓰던 세트에 VM 한 대 더 (1번 줄, 모두 사용 중이고 세트 최대 수 전)
-    const canAdd = mine && set && canDel && set.every(x => x.status === '사용 중') && set.length < d.options.disks.set_max;
+    const canAdd = !ax && mine && set && canDel && set.every(x => x.status === '사용 중') && set.length < d.options.disks.set_max;
     return `${canExt && mine ? `<button class="btn btn-sm" title="${d.options.extend_days}일 연장" onclick="tvExtend('${v.id}')">연장</button>` : ''}
       ${canAdd ? `<button class="btn btn-sm" title="세트에 VM 한 대 추가 — 공유 디스크(지금 데이터 그대로)를 붙임" onclick="tvAddToSet('${v.id}')">VM 추가</button>` : ''}
       ${del}`;
@@ -92,19 +107,20 @@ function drawTv(){
     <thead><tr><th>이름</th><th>OS · 크기</th><th>IP · 접속</th><th>상태</th><th>계정 / 비밀번호</th><th>기한</th>${all ? '<th>만든 사람</th>' : ''}<th class="act-h">관리</th></tr></thead>
     <tbody>${d.vms.map(v => `<tr>
       <td class="lab-name">${esc(v.name)}${v.group_id ? ` <span class="badge b-purple" title="클러스터 세트 — 연장·삭제는 세트 전체 (세트 삭제 버튼은 맨 앞 VM 줄에)">세트 ${esc(v.group_name)} · ${v.group_idx}번</span>` : ''}${v.memo ? `<div class="tv-sub">${esc(v.memo)}</div>` : ''}<div class="tv-sub">${esc(v.created_at.slice(0, 16))} · ${esc(v.via)}</div></td>
-      <td>${esc(v.os_name)}<div class="tv-sub">${esc(v.size)} · ${esc(_tvDisks(v))}</div>${v.node && v.status !== '삭제됨' ? `<div class="tv-sub" title="이 VM 이 있는 Proxmox 노드 — 세트는 VM 마다 다른 노드">노드 ${esc(v.node)}</div>` : ''}${_tvCanDisk(v) ? `<button class="btn btn-sm" style="margin-top:4px" title="세트의 공유 디스크 추가·삭제 (켜진 채로)" onclick="openTvDisk('${v.id}')">공유 디스크</button>` : ''}</td>
-      <td><span class="lab-copy mono" title="눌러서 복사" onclick="labCopy(this)">${esc(v.ip || '-')}</span>${v.vip ? `<div class="tv-sub" title="클러스터 가상 IP 로 잡아 둔 IP (VM 에는 설정하지 않음)">클러스터 IP <span class="lab-copy mono" onclick="labCopy(this)">${esc(v.vip)}</span></div>` : ''}<div class="lab-gos">${go(v)}</div></td>
+      <td>${esc(v.os_name)}<div class="tv-sub">${esc([v.size, ax ? `풀 ${v.pool}` : '', _tvDisks(v)].filter(x => x).join(' · '))}</div>${ax && v.software.length ? `<div class="tv-sub">설치 ${esc(v.software.map(swName).join(', '))}</div>` : ''}${v.disk_map ? `<div class="tv-sub mono" title="VM 안 디스크 이름 (공유 디스크는 reserve_policy=no_reserve)">${esc(v.disk_map)}</div>` : ''}${v.node && v.status !== '삭제됨' ? `<div class="tv-sub" title="${ax ? '이 VM 이 있는 Power 서버(PowerVC 호스트)' : '이 VM 이 있는 Proxmox 노드 — 세트는 VM 마다 다른 노드'}">${ax ? '호스트' : '노드'} ${esc(v.node)}</div>` : ''}${!ax && _tvCanDisk(v) ? `<button class="btn btn-sm" style="margin-top:4px" title="세트의 공유 디스크 추가·삭제 (켜진 채로)" onclick="openTvDisk('${v.id}')">공유 디스크</button>` : ''}</td>
+      <td><span class="lab-copy mono" title="눌러서 복사" onclick="labCopy(this)">${esc(v.ip || '-')}</span>${v.vip ? `<div class="tv-sub" title="클러스터 가상(서비스) IP 로 잡아 둔 IP (VM 에는 설정하지 않음)">클러스터 IP <span class="lab-copy mono" onclick="labCopy(this)">${esc(v.vip)}</span></div>` : ''}<div class="lab-gos">${go(v)}</div></td>
       <td>${st(v)}</td>
       <td>${acc(v)}</td>
       <td>${v.status === '삭제됨' ? `<span class="tv-sub">${esc((v.deleted_at || '').slice(0, 10))} 삭제</span>` : _tvDday(v)}</td>
       ${all ? `<td>${esc(v.owner)}</td>` : ''}
       <td class="lab-act">${acts(v)}</td></tr>`).join('')}
     </tbody></table>`;
+  if(typeof labApplyStatus === 'function') labApplyStatus();   // 접속 버튼 점 (15-lab.js)
 }
 
 function _tvDisks(v){
-  const sz = (_tvData.options.sizes.find(z => z.key === v.size) || {}).disk_gb;
-  const out = [`OS ${v.os_disk_gb || sz || '?'}G`];
+  const sz = v.platform === 'powervc' ? 0 : (_tvData.options.sizes.find(z => z.key === v.size) || {}).disk_gb;
+  const out = v.platform === 'powervc' && !v.os_disk_gb ? [] : [`OS ${v.os_disk_gb || sz || '?'}G`];
   if(v.data_disks.length) out.push(`데이터 ${v.data_disks.join('+')}G`);
   const sh = v.shared_disks.filter(g => g);
   if(sh.length) out.push(`공유 ${sh.join('+')}G`);
@@ -126,8 +142,8 @@ async function tvCopyPw(id){
 }
 async function tvExtend(id){
   const v = _tvData.vms.find(x => x.id === id);
-  if(!confirm(`${v.group_id ? `세트 ${v.group_name} 의 VM 모두를` : `${v.name} 을(를)`} ${_tvData.options.extend_days}일 연장할까요?`)) return;
-  try { const r = await _apiSend('POST', `/api/engineers/${ENG_ID}/testvms/${id}/extend`); toast(`${r.expires_at} 까지 연장했습니다`); }
+  if(!confirm(`${v.group_id ? `세트 ${v.group_name} 의 VM 모두를` : `${v.name} 을(를)`} ${_tvData.options.extend_days}일 연장할까요?${v.stopped_at ? '\n기한이 지나 꺼 둔 VM 은 다시 켭니다.' : ''}`)) return;
+  try { const r = await _apiSend('POST', `/api/engineers/${ENG_ID}/testvms/${id}/extend`); toast(`${r.expires_at} 까지 연장했습니다${v.stopped_at ? ' — 다시 켜는 중 (1~2분 뒤 접속)' : ''}`); }
   catch(e){ toast(e.message); return; }
   tvLoad();
 }
@@ -262,7 +278,7 @@ function tvCountChanged(){
   _tvDiskDraw();
   const o = _tvData.options;
   $('tv-add-note').innerHTML = `IP·비밀번호는 자동으로 정해집니다. ${os.conn === 'RDP' ? 'Windows 는 첫 부팅 설정 때문에 <b>10분 안팎</b>' : `Linux 는 <b>${set ? '2~3분' : '1분 안팎'}</b>`}이면 사용할 수 있고,
-    다 되면 '서버 목록'의 <b>테스트 VM</b> 분류에도 생겨 바로 ${esc(os.conn || 'SSH')} 접속할 수 있습니다. 기한은 오늘부터 <b>${o.days}일</b>.
+    다 되면 이 목록의 <b>${esc(os.conn || 'SSH')}</b> 버튼으로 바로 접속할 수 있습니다. 기한은 오늘부터 <b>${o.days}일</b>.
     ${set ? '<br>세트는 <b>함께 연장·삭제</b>됩니다 (공유 디스크는 1번 VM 이 갖고 있어 지울 때 1번이 마지막).' : ''}
     새 디스크는 비어 있습니다 — VM 안에서 파티션·포맷하세요.`;
 }
@@ -414,6 +430,6 @@ async function tvHelpFill(){
   if($('tvh-disk')) $('tvh-disk').textContent = `OS 디스크 최대 ${dk.os_max_gb}GB · 데이터 디스크 ${dk.data_max_count}개(하나에 ${dk.data_max_gb}GB, 합계 ${dk.data_total_gb}GB)`;
   if($('tvh-set')) $('tvh-set').textContent = `VM ${dk.set_min}~${dk.set_max}대 · 공유 디스크 ${dk.shared_max_count}개까지(하나에 ${dk.shared_max_gb}GB, 합계 ${dk.shared_total_gb}GB)`;
   $('tvh-rules').innerHTML = [[`${q.per_user}대`, '한 사람이 동시에 쓸 수 있는 VM'], [`${q.win_per_user}대`, '그중 Windows'],
-    [`${o.days}일`, '처음 기한'], [`${o.extend_days}일 × ${o.extend_max}번`, '연장할 수 있는 만큼']]
+    [`${o.days}일`, '처음 기한'], [`${o.extend_days}일 × ${o.extend_max}번`, '연장할 수 있는 만큼'], ['다음 날 9시', '기한이 지나면 꺼짐 (그다음 날 삭제)']]
     .map(([a, b]) => `<div><b>${esc(a)}</b><span>${esc(b)}</span></div>`).join('');
 }

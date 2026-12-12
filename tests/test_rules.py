@@ -222,3 +222,42 @@ def test_san_restore_confirm_answers():
         for i, l in enumerate(block):
             if l.split()[0] in ("cfgsave", "cfgenable", "cfgdisable", "cfgclear"):
                 assert block[i + 1] == "y", l
+
+
+def test_remote_os_detects_aix_and_tolerates_no_exec():
+    """웹 SSH: AIX 면 브라우저가 대체 화면 전환을 무시(smitty 결과 화면 깨짐 방지) — OS 확인이 실패해도 터미널은 열림."""
+    import asyncio
+    from routers import remote
+
+    class R:
+        def __init__(self, out): self.stdout = out
+
+    class Conn:
+        def __init__(self, out=None, err=None): self.out, self.err = out, err
+        async def run(self, cmd, check=False):
+            assert cmd == "uname -s"
+            if self.err:
+                raise self.err
+            return R(self.out)
+
+    run = lambda c: asyncio.run(remote._remote_os(c))  # noqa: E731
+    assert run(Conn("AIX\n")) == "AIX"
+    assert run(Conn(b"Linux\n")) == "Linux"
+    assert run(Conn(err=OSError("exec 거부"))) == ""          # 스위치 등 명령 실행을 막은 장비
+    # 지우기 키: AIX 는 terminfo 백스페이스가 ^H (smitty 에서 DEL 이면 안 지워짐), 나머지는 DEL
+    assert remote._erase_char("AIX") == 0x08
+    assert remote._erase_char("Linux") == 0x7f and remote._erase_char("") == 0x7f
+
+
+def test_project_done_finishes_tasks():
+    from routers.projects import finish_tasks
+    t1, t2 = NS(status="완료"), NS(status="진행중")
+    p = NS(status="완료", tasks=[t1, t2])
+    finish_tasks(p, "진행 중")
+    assert t2.status == "완료"
+    t3 = NS(status="대기")
+    finish_tasks(NS(status="완료", tasks=[t3]), "완료")   # 이미 완료였던 프로젝트를 다시 저장 = 그대로
+    assert t3.status == "대기"
+    t4 = NS(status="대기")
+    finish_tasks(NS(status="보류", tasks=[t4]), "진행 중")
+    assert t4.status == "대기"
