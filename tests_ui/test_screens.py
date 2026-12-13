@@ -235,6 +235,31 @@ def test_entry_window(page):
     _check(page, "공통 입력 창")
 
 
+def test_technote_windows(page):
+    page.evaluate("p => _navTo(p)", "technotes")
+    _settle(page)
+    nid = page.evaluate("() => (_allTechNotes[0] || {}).id")
+    assert nid
+    page.evaluate("id => openViewTechNote(id)", nid)                          # 보기 창 → 고정 → 수정 창
+    _settle(page)
+    assert page.is_visible("#modal-view-technote")
+    page.evaluate("() => toggleTechNotePin()")
+    _settle(page)
+    assert page.evaluate("() => _allTechNotes[0].pinned") is True
+    page.evaluate("() => editViewedTechNote()")
+    _settle(page)
+    assert page.is_visible("#modal-add-technote")
+    page.evaluate("() => closeModal('modal-add-technote')")
+    page.evaluate("id => openEntry(id)", page.info["entry"])                  # 작업 기록 → 노트 초안
+    _settle(page)
+    page.evaluate("() => noteFromEntry()")
+    _settle(page)
+    assert page.is_visible("#modal-add-technote")
+    assert page.input_value("#tn-entry-id") == page.info["entry"]
+    page.evaluate("() => document.querySelectorAll('.overlay.open').forEach(o => closeModal(o.id))")
+    _check(page, "기술 노트 창")
+
+
 def test_device_history(page):
     page.evaluate("s => openSiteDetail(s, 'devices')", page.info["site"])
     _settle(page)

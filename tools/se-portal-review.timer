@@ -1,0 +1,11 @@
+# 매일 03시 (일요일 = 영역 리뷰, 나머지 = 새 커밋이 있을 때만 변경분). 꺼져 있다 켜져도 놓친 것을 낮에 돌리지 않음(Persistent=false).
+[Unit]
+Description=SE Portal - scheduled code review at 03:00
+
+[Timer]
+OnCalendar=*-*-* 03:00:00
+RandomizedDelaySec=10min
+Persistent=false
+
+[Install]
+WantedBy=timers.target

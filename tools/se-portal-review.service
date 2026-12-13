@@ -1,0 +1,18 @@
+# 정기 코드 리뷰 (tools/code_review.py) — se-portal-review.timer 가 매일 03시에 부름. 읽기 전용 Claude, 결과는 슬랙 DM·/var/lib/se-portal-review/
+# 실행 파일은 root 소유 사본(/usr/local/lib/se-portal-claude/ ← tools/code_review.py·claude_bridge.py, 고친 뒤 다시 복사).
+# 설치: 이 파일과 .timer 를 /etc/systemd/system/ 에 복사 → systemctl daemon-reload → systemctl enable --now se-portal-review.timer
+[Unit]
+Description=SE Portal - scheduled code review (Claude Code, read-only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/opt/se-portal
+EnvironmentFile=/etc/se-portal-claude.env
+Environment=HOME=/root
+Environment=PATH=/root/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/local/lib/se-portal-claude/venv/bin/python -u /usr/local/lib/se-portal-claude/code_review.py
+TimeoutStartSec=50min
+Nice=10

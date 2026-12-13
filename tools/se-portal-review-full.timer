@@ -1,0 +1,10 @@
+# 수요일 23시 — 주간 사용 한도가 목요일 06시에 새로 채워지므로 이번 주 남은 몫으로 전체 리뷰.
+[Unit]
+Description=SE Portal - Wednesday 23:00 full code review
+
+[Timer]
+OnCalendar=Wed *-*-* 23:00:00
+Persistent=false
+
+[Install]
+WantedBy=timers.target

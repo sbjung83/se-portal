@@ -1,0 +1,109 @@
+"""기술 노트 — 수정일·고정·정렬, 태그 정리, 작업 기록(Entry) → 노트 초안·연결, 분류 어림."""
+import json
+import time
+
+import pytest
+from fastapi import HTTPException
+
+from routers.entries import EntryIn, _save
+from routers.technotes import (TechNoteIn, TechNoteUpdate, create_tech_note, update_tech_note, get_tech_notes,
+                               delete_tech_note, technote_draft, guess_category)
+
+
+def new(db, eng, title="노트", **kw):
+    return create_tech_note(eng.id, TechNoteIn(title=title, body=kw.pop("body", "본문"), **kw), db)
+
+
+def test_create_sets_dates_and_cleans_tags(db, eng):
+    n = new(db, eng, tags=" #Linux, DB,linux , ,#DB")
+    assert n["created_at"] and n["updated_at"] == n["created_at"]
+    assert n["tags"] == "Linux, DB, linux"          # '#'·빈칸·겹친 것 정리 (대소문자는 다른 태그)
+    assert n["pinned"] is False and n["entry_id"] == "" and n["entry"] is None
+
+
+def test_empty_body_rejected(db, eng):
+    with pytest.raises(HTTPException) as e:
+        new(db, eng, body="  \n ")
+    assert e.value.status_code == 400
+
+
+def test_pin_does_not_touch_updated_at(db, eng):
+    n = new(db, eng)
+    time.sleep(0.002)
+    p = update_tech_note(eng.id, n["id"], TechNoteUpdate(pinned=True), db)
+    assert p["pinned"] is True and p["updated_at"] == n["updated_at"]
+    same = update_tech_note(eng.id, n["id"], TechNoteUpdate(title=" 노트 ", body="본문"), db)   # 값이 같으면 수정 아님
+    assert same["updated_at"] == n["updated_at"]
+    time.sleep(0.002)
+    u = update_tech_note(eng.id, n["id"], TechNoteUpdate(body="고친 본문"), db)
+    assert u["updated_at"] > n["updated_at"] and u["created_at"] == n["created_at"]
+
+
+def test_list_order_pinned_then_recent(db, eng):
+    a = new(db, eng, "가")
+    time.sleep(0.002)
+    b = new(db, eng, "나")
+    time.sleep(0.002)
+    c = new(db, eng, "다")
+    time.sleep(0.002)
+    update_tech_note(eng.id, a["id"], TechNoteUpdate(body="가 고침"), db)       # 가 = 가장 최근 수정
+    update_tech_note(eng.id, b["id"], TechNoteUpdate(pinned=True), db)          # 나 = 고정
+    assert [n["title"] for n in get_tech_notes(eng.id, "", db)] == ["나", "가", "다"]
+
+
+def _entry(db, eng, site, **kw):
+    data = EntryIn(types=kw.pop("types", ["기술지원"]), title=kw.pop("title", "작업"), day="2026-12-02",
+                   site_id=site.id, status="완료", **kw)
+    return _save(db, eng.id, data, None)
+
+
+def test_draft_from_incident_entry(db, eng, make_site):
+    s = make_site("가나병원")
+    r = _entry(db, eng, s, types=["기술지원", "장애처리"], title="DB01 디스크 교체",
+               inc_device="DB01", symptom="디스크 LED 주황", cause="HDD 불량", action="핫스왑 교체 후 리빌드",
+               inc_parts=[{"name": "600GB SAS HDD", "part_no": "00YK013", "qty": 1, "old_sn": "A|1", "new_sn": "B2"}],
+               mop_content=json.dumps([{"task": "리빌드 확인", "detail": "storcli /c0 show rebuild", "time": "10분"}]))
+    d = technote_draft(eng.id, r["id"], db)
+    assert d["title"] == "DB01 디스크 교체" and d["entry_id"] == r["id"]
+    assert d["category"] == "HW장애/교체"                      # 사용 파트가 있으면 부품 교체
+    assert d["tags"] == "가나병원, 장애처리"
+    body = d["body"]
+    for part in ("2026-12-02", "가나병원", "장비 DB01", "## 장애 증상", "HDD 불량", "## 조치 내용",
+                 "| 600GB SAS HDD | 00YK013 | 1 | A\\|1 | B2 |", "### 1. 리빌드 확인 (소요 10분)", "storcli /c0 show rebuild"):
+        assert part in body
+    assert d["existing"] == []
+
+
+def test_note_linked_to_entry(db, eng, make_site):
+    s = make_site("가나병원")
+    r = _entry(db, eng, s, title="vCenter 패치", memo="vCenter 8.0 U3 패치 적용")
+    d = technote_draft(eng.id, r["id"], db)
+    assert d["category"] == "펌웨어/패치"
+    n = create_tech_note(eng.id, TechNoteIn(title=d["title"], body=d["body"], category=d["category"], entry_id=r["id"]), db)
+    assert n["entry"] == {"id": r["id"], "day": "2026-12-02", "title": "vCenter 패치", "site": "가나병원"}
+    assert [x["id"] for x in technote_draft(eng.id, r["id"], db)["existing"]] == [n["id"]]
+    assert [x["id"] for x in get_tech_notes(eng.id, r["id"], db)] == [n["id"]]
+    delete_tech_note(eng.id, n["id"], db)
+    assert technote_draft(eng.id, r["id"], db)["existing"] == []
+
+
+def test_note_entry_must_be_mine(db, eng):
+    with pytest.raises(HTTPException) as e:
+        new(db, eng, entry_id="없는-작업")
+    assert e.value.status_code == 404
+    with pytest.raises(HTTPException):
+        technote_draft(eng.id, "없는-작업", db)
+
+
+@pytest.mark.parametrize("text, cat", [
+    ("RHEL 9 설치 및 커널 파라미터 설정", "OS/서버구축"),
+    ("FC 스위치 조닝 변경, LUN 매핑", "Storage/SAN"),
+    ("XCC 펌웨어 업데이트", "펌웨어/패치"),
+    ("코어 스위치 VLAN 추가, 케이블 정리", "네트워크/케이블"),
+    ("파워 서플라이 불량 교체", "HW장애/교체"),
+    ("정기 회의", "기타"),
+    ("cost 검토 (os 아님)", "OS/서버구축"),          # 영문은 단어 단위: 'cost' 의 'os' 는 세지 않음
+    ("cost 검토", "기타"),
+])
+def test_guess_category(text, cat):
+    assert guess_category(text) == cat

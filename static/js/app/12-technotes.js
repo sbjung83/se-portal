@@ -4,6 +4,13 @@
 const TN_CATS = ['OS/서버구축', 'HW장애/교체', '펌웨어/패치', 'Storage/SAN', '네트워크/케이블', '기타'];
 const TN_CAT_CLS = {'OS/서버구축':'b-blue', 'HW장애/교체':'b-red', '펌웨어/패치':'b-amber', 'Storage/SAN':'b-purple', '네트워크/케이블':'b-green', '기타':'b-gray'};
 const TN_PAGE_SIZE = 20;
+const ICO_PIN = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76V6h6v4.76l2.5 3.24H6.5z"/><path d="M8 3h8"/></svg>`;
+// 본문 양식 (작성 창 '양식 넣기') — 빈 본문이면 그대로, 아니면 커서 자리에 넣는다
+const TN_TEMPLATES = {
+  trouble: '## 증상\n- \n\n## 환경\n- 장비 / OS / 버전: \n\n## 원인\n- \n\n## 조치\n1. \n\n```\n# 명령어\n```\n\n## 확인\n- \n\n## 참고\n- ',
+  procedure: '## 목적\n- \n\n## 사전 준비\n- [ ] 백업 확인\n- [ ] 작업 공지\n\n## 절차\n### 1. \n```\n\n```\n\n### 2. \n```\n\n```\n\n## 확인\n- \n\n## 원복 방법\n- ',
+  commands: '## 명령어 모음\n\n| 목적 | 명령 |\n|---|---|\n|  | `` |\n\n### 상세\n```\n\n```',
+};
 let _allTechNotes = [];
 let _tnPage = 1;
 let _tnViewId = '';
@@ -18,6 +25,12 @@ function _tnDate(v){
 // 목록 미리보기: 마크다운 기호를 걷어낸 한 줄
 function _tnPreview(body){
   return (body || '').replace(/```\w*/g, ' ').replace(/[#>*`_~|]/g, '').replace(/\s+/g, ' ').trim().slice(0, 160);
+}
+// 만든 작업 한 줄: '12/01 사이트 - 제목'
+function _tnEntryLabel(en){
+  if(!en) return '';
+  const d = (en.day || '').slice(5).replace('-', '/');
+  return [d, [en.site, en.title].filter(Boolean).join(' - ')].filter(Boolean).join(' ');
 }
 // 마크다운 → HTML (스크립트·이벤트 속성 제거)
 function _tnRender(el, body){
@@ -46,11 +59,22 @@ async function renderTechNotes(){
 
 function tnSetTag(tag){ $('tn-tag').dataset.want = tag; drawTechNotes(1); }
 
+// 정렬: 고정한 노트는 늘 맨 위
+function _tnSorted(list){
+  const how = $('tn-sort').value;
+  const key = how === 'created' ? (n => n.created_at || '') : (n => n.updated_at || n.created_at || '');
+  return [...list].sort((a, b) => (b.pinned - a.pinned)
+    || (how === 'title' ? (a.title || '').localeCompare(b.title || '', 'ko', {numeric: true}) : key(b).localeCompare(key(a))));
+}
+
 function drawTechNotes(page){
   if(page) _tnPage = page;
-  const q = $('tn-search').value.toLowerCase().trim();
-  const base = _allTechNotes.filter(n => !q || (n.title || '').toLowerCase().includes(q)
-    || (n.body || '').toLowerCase().includes(q) || (n.tags || '').toLowerCase().includes(q));
+  // 검색: 띄어쓴 낱말이 모두 들어간 노트 (제목·본문·태그·분류)
+  const words = $('tn-search').value.toLowerCase().split(/\s+/).filter(Boolean);
+  const base = _allTechNotes.filter(n => {
+    const hay = [n.title, n.body, n.tags, n.category].join('\n').toLowerCase();
+    return words.every(w => hay.includes(w));
+  });
 
   // 분류 선택: 이름 옆에 건수 (고른 값 유지)
   const cSel = $('tn-cat'), pc = cSel.value;
@@ -70,27 +94,30 @@ function drawTechNotes(page){
   tSel.value = tc.has(pt) ? pt : '';
   const tag = tSel.value;
 
-  const list = inCat.filter(n => !tag || _tnTags(n).includes(tag));
-  $('tn-count').textContent = `노트 ${list.length}건`;
+  const list = _tnSorted(inCat.filter(n => !tag || _tnTags(n).includes(tag)));
+  const pinned = list.filter(n => n.pinned).length;
+  $('tn-count').textContent = `노트 ${list.length}건${pinned ? ` · 고정 ${pinned}` : ''}`;
 
   const pages = Math.max(1, Math.ceil(list.length / TN_PAGE_SIZE));
   if(_tnPage > pages) _tnPage = pages;
   const rows = list.slice((_tnPage - 1) * TN_PAGE_SIZE, _tnPage * TN_PAGE_SIZE);
+  const dateKey = $('tn-sort').value === 'created' ? 'created_at' : 'updated_at';
 
-  const cols = '<colgroup><col style="width:136px"><col><col style="width:22%"><col style="width:112px"><col style="width:96px"></colgroup>';
+  const cols = '<colgroup><col style="width:136px"><col><col style="width:22%"><col style="width:112px"><col style="width:120px"></colgroup>';
   const body = rows.map(n => {
     const c = n.category || '기타', pv = _tnPreview(n.body);
+    const src = n.entry ? `<span class="tn-src">작업 ${esc(_tnEntryLabel(n.entry))}</span>` : '';
     return `<tr onclick="openViewTechNote('${n.id}')">
       <td class="c"><span class="badge ${TN_CAT_CLS[c] || 'b-gray'}">${esc(c)}</span></td>
-      <td class="tn-t"><div class="tn-title">${esc(n.title)}</div>${pv ? `<div class="tn-pv">${esc(pv)}</div>` : ''}</td>
+      <td class="tn-t"><div class="tn-title">${n.pinned ? '<span class="badge b-amber tn-pin-b">고정</span>' : ''}${esc(n.title)}</div>${pv || src ? `<div class="tn-pv">${src}${esc(pv)}</div>` : ''}</td>
       <td class="tn-tags">${_tnTags(n).map(g => `<span class="tn-tag" title="이 태그만 보기" onclick="event.stopPropagation();tnSetTag(this.dataset.t)" data-t="${esc(g)}">#${esc(g)}</span>`).join('') || '<span class="tn-none">-</span>'}</td>
-      <td class="sm-d">${_tnDate(n.created_at)}</td>
-      <td class="c cl-act"><button class="icon-btn edit" title="수정" onclick="event.stopPropagation();openEditTechNote('${n.id}')">${ICO_EDIT}</button><button class="icon-btn del" title="삭제" onclick="event.stopPropagation();deleteTechNote('${n.id}')">${ICO_DEL}</button></td>
+      <td class="sm-d" title="작성 ${_tnDate(n.created_at)} · 수정 ${_tnDate(n.updated_at)}">${_tnDate(n[dateKey])}</td>
+      <td class="c cl-act"><button class="icon-btn pin${n.pinned ? ' on' : ''}" title="${n.pinned ? '고정 해제' : '맨 위에 고정'}" onclick="event.stopPropagation();toggleTechNotePin('${n.id}')">${ICO_PIN}</button><button class="icon-btn edit" title="수정" onclick="event.stopPropagation();openEditTechNote('${n.id}')">${ICO_EDIT}</button><button class="icon-btn del" title="삭제" onclick="event.stopPropagation();deleteTechNote('${n.id}')">${ICO_DEL}</button></td>
     </tr>`;
   }).join('');
   $('technote-list').innerHTML = `<table class="cl-table sm-table sh-table sh-inhead tn-table">${cols}
-    <thead><tr><th class="c">분류</th><th>제목 / 내용</th><th>태그</th><th>작성일</th><th class="c">관리</th></tr></thead>
-    <tbody>${body || `<tr class="cl-msg"><td colspan="5">${_allTechNotes.length ? '조건에 맞는 기술 노트가 없습니다' : '등록된 기술 노트가 없습니다. 오른쪽 위 "+ 노트 추가"로 첫 노트를 남겨보세요'}</td></tr>`}</tbody></table>`;
+    <thead><tr><th class="c">분류</th><th>제목 / 내용</th><th>태그</th><th>${dateKey === 'created_at' ? '작성일' : '수정일'}</th><th class="c">관리</th></tr></thead>
+    <tbody>${body || `<tr class="cl-msg"><td colspan="5">${_allTechNotes.length ? '조건에 맞는 기술 노트가 없습니다' : '등록된 기술 노트가 없습니다. 오른쪽 위 "+ 노트 추가"로 첫 노트를 남기거나, 점검·기술지원·장애 입력 창의 "기술 노트로 남기기"를 눌러보세요'}</td></tr>`}</tbody></table>`;
   renderPagination('tn-page', list.length, _tnPage, 'drawTechNotes', TN_PAGE_SIZE);
 }
 
@@ -103,47 +130,128 @@ function tnEditTab(tab){
   if(pv) _tnRender($('tn-preview'), $('tn-body').value || '_내용이 없습니다_');
 }
 
-function openAddTechNote() {
-  $('tn-modal-title').textContent = '기술 노트 작성';
-  $('tn-id').value = '';
-  $('tn-title').value = '';
-  $('tn-category').value = TN_CATS.includes($('tn-cat').value) ? $('tn-cat').value : 'OS/서버구축';
-  $('tn-tags').value = '';
-  $('tn-body').value = '';
+// 작성 창 채우기 (n = {title, category, tags, body, entry_id}, id 가 있으면 수정)
+function _tnFill(head, n = {}, id = ''){
+  $('tn-modal-title').textContent = head;
+  $('tn-id').value = id;
+  $('tn-entry-id').value = id ? '' : (n.entry_id || '');
+  $('tn-title').value = n.title || '';
+  $('tn-category').value = TN_CATS.includes(n.category) ? n.category : '기타';
+  $('tn-tags').value = n.tags || '';
+  $('tn-body').value = n.body || '';
+  $('tn-tpl').value = '';
+  const en = $('tn-entry-id').value;
+  $('tn-from').style.display = en ? '' : 'none';
+  $('tn-from').textContent = en ? '작업 기록의 메모·장애 보고서·작업 절차를 옮긴 초안입니다. 고쳐서 저장하면 노트에 그 작업이 연결됩니다.' : '';
   tnEditTab('edit');
   openModal('modal-add-technote');
 }
 
+function openAddTechNote() {
+  _tnFill('기술 노트 작성', {category: TN_CATS.includes($('tn-cat').value) ? $('tn-cat').value : 'OS/서버구축'});
+}
+
 function openEditTechNote(id) {
   const n = _allTechNotes.find(x => x.id === id);
-  if(!n) return;
-  $('tn-modal-title').textContent = '기술 노트 수정';
-  $('tn-id').value = n.id;
-  $('tn-title').value = n.title;
-  $('tn-category').value = TN_CATS.includes(n.category) ? n.category : '기타';
-  $('tn-tags').value = n.tags || '';
-  $('tn-body').value = n.body || '';
+  if(n) _tnFill('기술 노트 수정', n, n.id);
+}
+
+// 양식 넣기: 빈 본문이면 그대로, 아니면 커서 자리에
+function tnInsertTemplate(){
+  const key = $('tn-tpl').value, t = TN_TEMPLATES[key];
+  $('tn-tpl').value = '';
+  if(!t) return;
+  const ta = $('tn-body');
   tnEditTab('edit');
-  openModal('modal-add-technote');
+  if(!ta.value.trim()) ta.value = t;
+  else {
+    const s = ta.selectionStart, e = ta.selectionEnd;
+    ta.setRangeText((s && ta.value[s - 1] !== '\n' ? '\n\n' : '') + t, s, e, 'end');
+  }
+  ta.dispatchEvent(new Event('input', {bubbles: true}));
+  ta.focus();
+}
+
+// 작성 칸: Tab = 들여쓰기(빈칸 2개, 여러 줄이면 줄마다 · Shift+Tab 은 내어쓰기), Ctrl+S = 저장
+function tnEditorKey(ev){
+  const ta = ev.target;
+  if((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 's'){ ev.preventDefault(); saveTechNote(); return; }
+  if(ev.key !== 'Tab' || ev.ctrlKey || ev.altKey || ev.metaKey) return;
+  ev.preventDefault();
+  const v = ta.value, s = ta.selectionStart, e = ta.selectionEnd;
+  if(s === e && !ev.shiftKey){ ta.setRangeText('  ', s, e, 'end'); return; }
+  const ls = v.lastIndexOf('\n', s - 1) + 1;
+  const block = v.slice(ls, e);
+  const done = ev.shiftKey ? block.replace(/^ {1,2}/gm, '') : block.replace(/^/gm, '  ');
+  ta.setRangeText(done, ls, e, 'select');
 }
 
 function openViewTechNote(id) {
   const n = _allTechNotes.find(x => x.id === id);
   if(!n) return;
   _tnViewId = id;
+  _tnViewFill(n);
+  openModal('modal-view-technote');
+}
+
+function _tnViewFill(n){
   const c = n.category || '기타';
   $('view-tn-title').textContent = n.title;
   $('view-tn-category').textContent = c;
   $('view-tn-category').className = 'badge ' + (TN_CAT_CLS[c] || 'b-gray');
-  $('view-tn-date').textContent = '작성일 ' + _tnDate(n.created_at);
-  $('view-tn-tags').innerHTML = _tnTags(n).map(g => `<span class="tn-tag static">#${esc(g)}</span>`).join('');
+  const ed = n.updated_at && _tnDate(n.updated_at) !== _tnDate(n.created_at) ? ` · 수정 ${_tnDate(n.updated_at)}` : '';
+  $('view-tn-date').textContent = `작성 ${_tnDate(n.created_at)}${ed}`;
+  $('view-tn-tags').innerHTML = (n.pinned ? '<span class="badge b-amber tn-pin-b">고정</span>' : '') + _tnTags(n).map(g => `<span class="tn-tag static">#${esc(g)}</span>`).join('');
+  $('view-tn-src').style.display = n.entry ? '' : 'none';
+  $('view-tn-src').innerHTML = n.entry ? `만든 작업: <b>${esc(_tnEntryLabel(n.entry))}</b>` : '';
+  $('view-tn-src-btn').style.display = n.entry ? '' : 'none';
+  $('view-tn-pin').textContent = n.pinned ? '고정 해제' : '맨 위에 고정';
   _tnRender($('view-tn-body'), n.body);
-  openModal('modal-view-technote');
 }
 
 function editViewedTechNote(){
   closeModal('modal-view-technote');
   openEditTechNote(_tnViewId);
+}
+
+// 보고 있는 노트를 사본으로 새로 쓰기 (비슷한 절차를 다른 장비에 쓸 때)
+function duplicateTechNote(){
+  const n = _allTechNotes.find(x => x.id === _tnViewId);
+  if(!n) return;
+  closeModal('modal-view-technote');
+  _tnFill('기술 노트 작성 (사본)', {title: n.title + ' (사본)', category: n.category, tags: n.tags, body: n.body});
+}
+
+// 만든 작업(점검·기술지원·장애) 입력 창 열기
+function openTechNoteEntry(){
+  const n = _allTechNotes.find(x => x.id === _tnViewId);
+  if(n && n.entry) openEntry(n.entry.id);
+}
+
+// 마크다운 파일(.md)로 내려받기
+function downloadTechNote(){
+  const n = _allTechNotes.find(x => x.id === _tnViewId);
+  if(!n) return;
+  const meta = [`분류: ${n.category || '기타'}`, _tnTags(n).length ? `태그: ${_tnTags(n).map(g => '#' + g).join(' ')}` : '',
+                `작성: ${_tnDate(n.created_at)}`, n.updated_at ? `수정: ${_tnDate(n.updated_at)}` : ''].filter(Boolean).join(' · ');
+  const text = `# ${n.title}\n\n> ${meta}\n\n${n.body || ''}\n`;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], {type: 'text/markdown;charset=utf-8'}));
+  a.download = `${(n.title || '기술노트').replace(/[\\/*?:"<>|]/g, '_').slice(0, 80)}.md`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+async function toggleTechNotePin(id){
+  const n = _allTechNotes.find(x => x.id === (id || _tnViewId));
+  if(!n) return;
+  let r;
+  try { r = await _apiSend('PATCH', `/api/engineers/${ENG_ID}/technotes/${n.id}`, {pinned: !n.pinned}); }
+  catch(e) { toast('바꾸지 못했습니다: ' + e.message); return; }
+  Object.assign(n, r);
+  toast(n.pinned ? '맨 위에 고정했습니다' : '고정을 풀었습니다');
+  if(!id) _tnViewFill(n);
+  drawTechNotes();
 }
 
 async function copyTechNote(){
@@ -169,12 +277,13 @@ async function saveTechNote() {
   const tags = [...new Set($('tn-tags').value.split(',').map(x => x.trim().replace(/^#/, '')).filter(Boolean))].join(', ');
   const payload = { title, category: $('tn-category').value, tags, body: $('tn-body').value };
   const id = $('tn-id').value;
+  if(!id && $('tn-entry-id').value) payload.entry_id = $('tn-entry-id').value;
   try {
     if(id) await _apiSend('PATCH', `/api/engineers/${ENG_ID}/technotes/${id}`, payload);
     else   await _apiSend('POST', `/api/engineers/${ENG_ID}/technotes`, payload);
   } catch (e) { toast('저장 실패: ' + e.message); return; }
   closeModal('modal-add-technote');
-  toast(id ? '수정되었습니다' : '저장되었습니다');
+  toast(id ? '수정되었습니다' : '기술 노트에 저장되었습니다');
   await renderTechNotes();
 }
 
@@ -187,3 +296,16 @@ async function deleteTechNote(id) {
   await renderTechNotes();
 }
 
+// 공통 입력 창(점검·기술지원·장애) '기술 노트로 남기기': 창 내용을 먼저 저장하고, 메모·장애 보고서·작업 절차로 노트 초안을 만든다
+async function noteFromEntry(){
+  const r = await _entrySave();
+  if(!r) return;
+  $('wp-id').value = r.id; _entryIncId = r.inc_id || '';
+  entryTypesChanged(); _entryRefresh();
+  let d;
+  try { d = await api.get(`/api/engineers/${ENG_ID}/entries/${r.id}/technote-draft`); }
+  catch(e) { toast('노트 초안을 만들지 못했습니다: ' + e.message); return; }
+  if(d.existing && d.existing.length
+     && !confirm(`이 작업으로 만든 기술 노트가 이미 있습니다.\n- ${d.existing.map(x => x.title).join('\n- ')}\n\n새 노트를 하나 더 만들까요?`)) return;
+  _tnFill('기술 노트로 남기기', d);
+}

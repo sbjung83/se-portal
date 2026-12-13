@@ -151,3 +151,55 @@ def test_file_transfer(db, eng, tmp_path):
     assert ("파일 받기", "/home/a.log", "5B") in logs
     assert ("파일 올리기", "/home/b.txt", "8B") in logs and ("파일 올리기", "/home/b.txt", "7B") in logs
     assert not any(k == "파일 올리기" and res.startswith("실패") and "409" in res for k, _, res in logs)
+
+
+def test_blocked_target_ipv4_mapped():
+    """IPv6 안에 IPv4 를 넣은 표기(::ffff:a.b.c.d)도 안의 IPv4 로 검사 — 컨테이너 내부망·루프백 모두 막힘."""
+    assert remote.blocked_target("::ffff:10.88.0.2", resolve=False)
+    assert remote.blocked_target("[::ffff:10.88.0.2]", resolve=False)
+    assert remote.blocked_target("::ffff:127.0.0.1", resolve=False)
+    assert remote.blocked_target("::ffff:10.10.10.5", resolve=False) is None       # 보통 사내 주소는 그대로 허용
+
+
+def test_file_transfer_growing_file_and_overwrite_keeps_mode(db, eng, tmp_path):
+    """① 받는 도중 커지는 파일 = 받기 시작할 때 크기만큼만 보냄(Content-Length 와 맞음), 기록은 다 보낸 뒤
+    ② 덮어 올리기는 원래 파일 권한을 유지, 링크를 덮으면 링크는 두고 가리키는 파일을 바꿈."""
+    root = tmp_path / "root"
+    (root / "home").mkdir(parents=True)
+    log = root / "home" / "grow.log"
+    log.write_bytes(b"12345")
+    run = root / "home" / "run.sh"
+    run.write_bytes(b"echo old\n")
+    os.chmod(run, 0o750)
+    (root / "home" / "real.conf").write_bytes(b"old")
+    os.symlink("real.conf", root / "home" / "link.conf")
+
+    async def main():
+        key = asyncssh.generate_private_key("ssh-ed25519")
+        server = await asyncssh.listen("127.0.0.1", 0, server_factory=_Srv, server_host_keys=[key],
+                                       sftp_factory=lambda chan: asyncssh.SFTPServer(chan, chroot=str(root).encode()))
+        port = server.sockets[0].getsockname()[1]
+        conn = await asyncssh.connect("127.0.0.1", port, username="u", password="p", known_hosts=None,
+                                      client_keys=None, agent_path=None, config=None)
+        remote._FT["tok"] = {"conn": conn, "sftp": None, "sid": "S1", "eng": eng.id, "state": {"last": 0, "kick": ""},
+                             "server": "시험 서버", "username": "u", "host": f"127.0.0.1:{port}", "lock": asyncio.Lock()}
+        try:
+            resp = await remote.ft_download("tok", "/home/grow.log", _req())
+            assert db.query(LabAccessLog).filter_by(kind="파일 받기").count() == 0        # 아직 안 보냄 → 기록 없음
+            with open(log, "ab") as f:                                                  # 받기 사이에 로그가 쌓임
+                f.write(b"67890" * 1000)
+            got = await _body(resp)
+            assert resp.headers["content-length"] == "5" and got == b"12345"
+            await remote.ft_upload("tok", _req(body=b"echo new\n"), dir="/home", name="run.sh", overwrite=True)
+            await remote.ft_upload("tok", _req(body=b"new"), dir="/home", name="link.conf", overwrite=True)
+        finally:
+            remote._FT.pop("tok", None)
+            conn.close()
+            server.close()
+
+    asyncio.run(main())
+    assert run.read_bytes() == b"echo new\n" and (os.stat(run).st_mode & 0o777) == 0o750
+    assert os.path.islink(root / "home" / "link.conf") and (root / "home" / "real.conf").read_bytes() == b"new"
+    assert not [n for n in os.listdir(root / "home") if "se-portal" in n]
+    logs = {(r.kind, r.target, r.result) for r in db.query(LabAccessLog).all()}
+    assert ("파일 받기", "/home/grow.log", "5B") in logs

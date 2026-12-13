@@ -1,0 +1,20 @@
+# 슬랙 /claude → Claude Code. 실행 파일은 root 소유 사본(/usr/local/lib/se-portal-claude/ ← tools/claude_bridge.py, 고친 뒤 다시 복사) — 저장소는 appuser 가 쓸 수 있어 바로 실행하면 appuser→root 가 됨.
+# 파이썬도 root 소유 venv(/usr/local/lib/se-portal-claude/venv, slack_sdk 만 — 포털 venv 는 appuser 소유). 설치: /etc/systemd/system/ 에 복사 → systemctl enable --now se-portal-claude
+# 설정(root 600): /etc/se-portal-claude.env — SLACK_BOT_TOKEN=xoxb-… SLACK_APP_TOKEN=xapp-… SLACK_ALLOWED_USER=U…
+[Unit]
+Description=SE Portal - Slack /claude bridge (Claude Code)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=root
+WorkingDirectory=/opt/se-portal
+EnvironmentFile=/etc/se-portal-claude.env
+Environment=HOME=/root
+Environment=PATH=/root/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/local/lib/se-portal-claude/venv/bin/python -u /usr/local/lib/se-portal-claude/claude_bridge.py
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

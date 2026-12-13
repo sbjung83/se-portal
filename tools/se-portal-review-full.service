@@ -1,0 +1,18 @@
+# 수요일 전체 코드 리뷰 (tools/code_review.py --full) — se-portal-review-full.timer 가 수요일 23시에 부름.
+# 영역마다 `claude -p /usage` 로 사용량을 보고: 5시간 85%↑ = 그 창 초기화까지 기다림, 주간 95%↑ 또는 주간 초기화 30분 전 = 멈춤.
+# 설치: se-portal-review.service 와 같음 (사본 /usr/local/lib/se-portal-claude/, 이 파일과 .timer 를 /etc/systemd/system/)
+[Unit]
+Description=SE Portal - Wednesday full code review (uses leftover weekly Claude usage)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/opt/se-portal
+EnvironmentFile=/etc/se-portal-claude.env
+Environment=HOME=/root
+Environment=PATH=/root/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/local/lib/se-portal-claude/venv/bin/python -u /usr/local/lib/se-portal-claude/code_review.py --full
+TimeoutStartSec=8h
+Nice=10

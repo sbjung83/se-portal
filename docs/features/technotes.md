@@ -1,0 +1,20 @@
+# 기술 노트 (`page-technotes`)
+
+라우터 `routers/technotes.py`(앞부분), 화면 `static/js/app/12-technotes.js`, 창 `modal-add-technote`(작성·수정) / `modal-view-technote`(보기). 테스트 `tests/test_technotes.py`.
+
+## 표 `technotes`
+- `id`(`tn-xxxxxxxx`)·`engineer_id`·`title`·`category`(`TN_CATEGORIES`: OS/서버구축·HW장애/교체·펌웨어/패치·Storage/SAN·네트워크/케이블·기타 — 화면 `TN_CATS`·index.html 선택지와 함께)·`tags`(쉼표, `_clean_tags` 가 `#`·빈칸·중복 정리)·`body`(마크다운)·`created_at`.
+- 마이그레이션 0016: `updated_at`(제목·분류·태그·본문 값이 실제로 바뀐 때만 새로 적음 — 고정만 바꾸면 그대로, 예전 노트는 빈 값이라 응답은 `created_at` 으로 채움), `pinned`(맨 위 고정), `entry_id`(노트를 만든 작업 = `entries.id`, 없으면 빈 값).
+- 시각은 모두 UTC ISO 문자열, 화면 `_tnDate` 가 이곳 날짜로 바꿈.
+
+## API
+- `GET /technotes[?entry_id=]` — 고정 먼저, 그다음 `updated_at`(없으면 `created_at`) 최근 순. 응답 `entry` = 만든 작업 `{id, day, title, site}`(작업이 지워졌으면 `null`, `entry_id` 는 남음).
+- `POST /technotes` — `entry_id` 를 주면 내 작업인지 확인(없으면 404). 제목·본문 빈 값은 400.
+- `PATCH /technotes/{id}` — `pinned` 포함 부분 수정. `DELETE` 는 `{"ok": True}`.
+- `GET /entries/{entry_id}/technote-draft` — 작업 기록 → 노트 초안(저장하지 않음) `{title, category, tags, body, entry_id, existing:[{id,title}]}`. `entry_note_draft`: 맨 위 `> 작업: 날짜 / 사이트 / 구분 / 장비`, 그다음 작업 내용(memo)·장애 증상·원인·조치·사용 파트(표)·재발 방지·영향도·사전 준비·작업 절차(MOP 줄마다 `### n. 작업 내용 (소요 …)` + 작업 상세 코드 상자)·확인사항·비상 계획 중 내용 있는 것만. 제목은 장애명(있으면) 또는 작업 제목, 태그 = 사이트 이름(+장애처리). 분류는 `guess_category`(`_CAT_WORDS` 낱말 수가 가장 많은 분류, 영문은 단어 단위, 사용 파트가 있으면 HW장애/교체, 없으면 기타).
+
+## 화면
+- 목록: 분류·태그·정렬(`tn-sort`: 최근 수정순/작성순/제목순, 고정은 늘 위)·검색(띄어 쓴 낱말 모두 포함, 제목·본문·태그·분류). 고정 노트는 제목 앞 `고정` 배지, 관리 칸 `icon-btn pin`(누르면 고정/해제). 만든 작업이 있으면 미리보기 줄 앞에 '작업 12/01 사이트 - 제목'.
+- 작성 창: '양식 넣기'(`TN_TEMPLATES` 트러블슈팅·작업 절차·명령어 모음 — 빈 본문이면 그대로, 아니면 커서 자리에), Tab = 빈칸 2개 들여쓰기(여러 줄 선택 시 줄마다, Shift+Tab 내어쓰기), Ctrl+S = 저장. 작업에서 만든 초안이면 위에 안내(`tn-from`)와 숨은 `tn-entry-id`.
+- 보기 창: 작성·수정일, 만든 작업 줄 + [작업 열기](`openEntry`), [맨 위에 고정], [.md 내려받기](브라우저에서 만듦), [복제](사본으로 작성 창), [본문 복사], [수정].
+- 공통 입력 창 머리의 [기술 노트로 남기기](`noteFromEntry`): 창 내용을 먼저 저장(`_entrySave`, 작업계획서 Excel 버튼과 같은 방식) → 초안 → 이미 이 작업으로 만든 노트가 있으면 확인 → 노트 작성 창이 입력 창 위에 열림.

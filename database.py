@@ -834,6 +834,9 @@ class TechNote(Base):
     tags        = Column(String, default="")
     body        = Column(Text, default="")
     created_at  = Column(String, default="")
+    updated_at  = Column(String, default="")      # 제목·분류·태그·본문을 고친 때 (UTC ISO, 고정만 바꾸면 그대로)
+    pinned      = Column(Boolean, default=False)  # 목록 맨 위에 고정
+    entry_id    = Column(String, default="")      # 이 노트를 만든 작업(점검·기술지원·장애 Entry id, 없으면 빈 값)
 
 # ── 주간보고서 제출 (팀장 취합용) ─────────────────
 class WeeklySubmission(Base):

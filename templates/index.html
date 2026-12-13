@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
 <title>SE Portal</title>
-<link rel="stylesheet" href="/static/css/style.css?v=137">
+<link rel="stylesheet" href="/static/css/style.css?v=138">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/9.1.2/marked.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/highlight.min.js"></script>
@@ -567,7 +567,8 @@
           <span class="sm-panel-title">노트 목록</span>
           <select id="tn-cat" class="filter-select" onchange="drawTechNotes(1)"><option value="">전체 분류</option></select>
           <select id="tn-tag" class="filter-select" onchange="drawTechNotes(1)"><option value="">전체 태그</option></select>
-          <input type="text" id="tn-search" class="pj-search" placeholder="제목, 내용, 태그 검색..." oninput="drawTechNotes(1)">
+          <select id="tn-sort" class="filter-select" onchange="drawTechNotes(1)" title="고정한 노트는 늘 맨 위"><option value="updated">최근 수정순</option><option value="created">작성순</option><option value="title">제목순</option></select>
+          <input type="text" id="tn-search" class="pj-search" placeholder="제목, 내용, 태그 검색 (띄어 쓰면 모두 포함)" oninput="drawTechNotes(1)">
           <span style="flex:1"></span>
           <span class="sm-panel-info"><span id="tn-count" class="sh-mon-cnt"></span></span>
           <button class="btn btn-primary" onclick="openAddTechNote()">+ 노트 추가</button>
@@ -1632,7 +1633,7 @@
 <div class="overlay" id="modal-add-workplan">
   <div class="modal modal-lg">
     <div class="modal-head"><div class="modal-title" id="wp-modal-title">일정 등록</div>
-      <div style="display:flex;gap:6px"><button class="btn btn-sm" id="wp-excel" style="display:none;color:#16a34a;border-color:#16a34a" onclick="downloadEntryExcel()">작업계획서 Excel</button><button class="btn btn-sm" id="wp-inc-excel" style="display:none;color:#b91c1c;border-color:#b91c1c" onclick="downloadEntryIncReport()">장애처리 보고서 Excel</button><button class="btn btn-sm" onclick="closeModal('modal-add-workplan')">✕</button></div></div>
+      <div style="display:flex;gap:6px"><button class="btn btn-sm" id="wp-excel" style="display:none;color:#16a34a;border-color:#16a34a" onclick="downloadEntryExcel()">작업계획서 Excel</button><button class="btn btn-sm" id="wp-inc-excel" style="display:none;color:#b91c1c;border-color:#b91c1c" onclick="downloadEntryIncReport()">장애처리 보고서 Excel</button><button class="btn btn-sm" onclick="noteFromEntry()" title="이 작업의 메모·장애 보고서·작업 절차로 기술 노트 초안을 만듭니다 (창 내용을 먼저 저장)">기술 노트로 남기기</button><button class="btn btn-sm" onclick="closeModal('modal-add-workplan')">✕</button></div></div>
     <input type="hidden" id="wp-id">
     <div class="en-review" id="wp-review-note" style="display:none"><b>내용 확인</b> 구글 캘린더에서 가져온 일정입니다. 제목(주간보고서 지원요약에 들어감)과 내용을 확인·수정하고 <b>저장</b>하면 확인된 것으로 바뀌고, 그 뒤로는 캘린더가 내용을 덮어쓰지 않습니다.</div>
 
@@ -2274,7 +2275,8 @@
 <div class="overlay" id="modal-add-technote">
   <div class="modal modal-lg">
     <div class="modal-head"><div class="modal-title" id="tn-modal-title">기술 노트 작성</div><button class="btn btn-sm" onclick="closeModal('modal-add-technote')">✕</button></div>
-    <input type="hidden" id="tn-id">
+    <input type="hidden" id="tn-id"><input type="hidden" id="tn-entry-id">
+    <div class="en-review" id="tn-from" style="display:none"></div>
     <div class="form-row"><label>제목 *</label><input type="text" id="tn-title" placeholder="노트 제목을 입력하세요"></div>
     <div class="grid2">
       <div class="form-row"><label>분류</label><select id="tn-category"><option>OS/서버구축</option><option>HW장애/교체</option><option>펌웨어/패치</option><option>Storage/SAN</option><option>네트워크/케이블</option><option>기타</option></select></div>
@@ -2283,11 +2285,12 @@
     <div class="form-row">
       <div class="tn-edit-head">
         <label>내용 *</label>
-        <span class="tn-hint">마크다운 사용 가능 - 명령어는 ``` 로 감싸면 코드 상자로 표시</span>
+        <span class="tn-hint">마크다운 사용 가능 - 명령어는 ``` 로 감싸면 코드 상자로 표시 · Tab 들여쓰기 · Ctrl+S 저장</span>
         <span style="flex:1"></span>
+        <select id="tn-tpl" class="filter-select" onchange="tnInsertTemplate()" title="본문에 양식 넣기"><option value="">양식 넣기</option><option value="trouble">트러블슈팅</option><option value="procedure">작업 절차</option><option value="commands">명령어 모음</option></select>
         <div class="svh-tabs"><button type="button" class="svh-tab active" id="tn-tab-edit" onclick="tnEditTab('edit')">작성</button><button type="button" class="svh-tab" id="tn-tab-preview" onclick="tnEditTab('preview')">미리보기</button></div>
       </div>
-      <textarea id="tn-body" class="tn-editor" placeholder="기술 내용, 트러블슈팅 이력, 명령어, 코드 등을 자유롭게 작성하세요"></textarea>
+      <textarea id="tn-body" class="tn-editor" onkeydown="tnEditorKey(event)" placeholder="기술 내용, 트러블슈팅 이력, 명령어, 코드 등을 자유롭게 작성하세요"></textarea>
       <div id="tn-preview" class="tn-body" style="display:none"></div>
     </div>
     <div class="form-actions">
@@ -2310,8 +2313,14 @@
       <span style="flex:1"></span>
       <span class="tn-date" id="view-tn-date"></span>
     </div>
+    <div class="tn-date" id="view-tn-src" style="display:none;margin:-4px 0 10px"></div>
     <div id="view-tn-body" class="tn-body"></div>
     <div class="form-actions" style="margin-top:16px;">
+      <button class="btn" id="view-tn-pin" onclick="toggleTechNotePin()">맨 위에 고정</button>
+      <button class="btn" id="view-tn-src-btn" onclick="openTechNoteEntry()" style="display:none">작업 열기</button>
+      <span style="flex:1"></span>
+      <button class="btn" onclick="downloadTechNote()" title="마크다운 파일(.md)로 내려받기">.md 내려받기</button>
+      <button class="btn" onclick="duplicateTechNote()" title="이 노트를 사본으로 새로 쓰기">복제</button>
       <button class="btn" onclick="copyTechNote()">본문 복사</button>
       <button class="btn" onclick="editViewedTechNote()">수정</button>
       <button class="btn btn-primary" onclick="closeModal('modal-view-technote')">닫기</button>
@@ -2322,34 +2331,34 @@
 <div class="toast" id="toast"></div>
 
 <!-- 화면 스크립트: static/js/app/ 를 번호 순서대로 (일반 script — 전역 함수 공유, 99-boot 가 마지막). 바꾸면 v 를 함께 올린다 -->
-<script src="/static/js/app/01-core.js?v=230"></script>
-<script src="/static/js/app/02-dashboard.js?v=230"></script>
-<script src="/static/js/app/03-checklist.js?v=230"></script>
-<script src="/static/js/app/04-sites.js?v=230"></script>
-<script src="/static/js/app/05-svc-common.js?v=230"></script>
-<script src="/static/js/app/06-entry.js?v=230"></script>
-<script src="/static/js/app/07-incidents.js?v=230"></script>
-<script src="/static/js/app/08-svc-history.js?v=230"></script>
-<script src="/static/js/app/09-weekly.js?v=230"></script>
-<script src="/static/js/app/10-schedules.js?v=230"></script>
-<script src="/static/js/app/11-projects.js?v=230"></script>
-<script src="/static/js/app/12-technotes.js?v=230"></script>
-<script src="/static/js/app/13-gcal.js?v=230"></script>
-<script src="/static/js/app/14-admin.js?v=230"></script>
-<script src="/static/js/app/15-lab.js?v=230"></script>
-<script src="/static/js/app/16-docs.js?v=230"></script>
-<script src="/static/js/app/17-eos.js?v=230"></script>
-<script src="/static/js/app/18-licenses.js?v=230"></script>
-<script src="/static/js/app/19-project-detail.js?v=230"></script>
-<script src="/static/js/app/20-san.js?v=230"></script>
-<script src="/static/js/app/21-team-report.js?v=230"></script>
-<script src="/static/js/app/22-racks.js?v=230"></script>
-<script src="/static/js/app/23-contracts.js?v=230"></script>
-<script src="/static/js/app/24-rack-print.js?v=230"></script>
-<script src="/static/js/app/25-vulns.js?v=230"></script>
-<script src="/static/js/app/26-testvm.js?v=230"></script>
-<script src="/static/js/app/27-issuedocs.js?v=230"></script>
-<script src="/static/js/app/28-aixvm.js?v=230"></script>
-<script src="/static/js/app/99-boot.js?v=230"></script>
+<script src="/static/js/app/01-core.js?v=231"></script>
+<script src="/static/js/app/02-dashboard.js?v=231"></script>
+<script src="/static/js/app/03-checklist.js?v=231"></script>
+<script src="/static/js/app/04-sites.js?v=231"></script>
+<script src="/static/js/app/05-svc-common.js?v=231"></script>
+<script src="/static/js/app/06-entry.js?v=231"></script>
+<script src="/static/js/app/07-incidents.js?v=231"></script>
+<script src="/static/js/app/08-svc-history.js?v=231"></script>
+<script src="/static/js/app/09-weekly.js?v=231"></script>
+<script src="/static/js/app/10-schedules.js?v=231"></script>
+<script src="/static/js/app/11-projects.js?v=231"></script>
+<script src="/static/js/app/12-technotes.js?v=231"></script>
+<script src="/static/js/app/13-gcal.js?v=231"></script>
+<script src="/static/js/app/14-admin.js?v=231"></script>
+<script src="/static/js/app/15-lab.js?v=231"></script>
+<script src="/static/js/app/16-docs.js?v=231"></script>
+<script src="/static/js/app/17-eos.js?v=231"></script>
+<script src="/static/js/app/18-licenses.js?v=231"></script>
+<script src="/static/js/app/19-project-detail.js?v=231"></script>
+<script src="/static/js/app/20-san.js?v=231"></script>
+<script src="/static/js/app/21-team-report.js?v=231"></script>
+<script src="/static/js/app/22-racks.js?v=231"></script>
+<script src="/static/js/app/23-contracts.js?v=231"></script>
+<script src="/static/js/app/24-rack-print.js?v=231"></script>
+<script src="/static/js/app/25-vulns.js?v=231"></script>
+<script src="/static/js/app/26-testvm.js?v=231"></script>
+<script src="/static/js/app/27-issuedocs.js?v=231"></script>
+<script src="/static/js/app/28-aixvm.js?v=231"></script>
+<script src="/static/js/app/99-boot.js?v=231"></script>
 </body>
 </html>

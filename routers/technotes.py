@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
-from database import get_db, TechNote, WorkPlan, Engineer, Schedule, Site, new_workplan, remove
+from database import get_db, TechNote, WorkPlan, Engineer, Schedule, Site, Entry, new_workplan, remove
 from pydantic import BaseModel
 from typing import Optional
 from datetime import datetime
@@ -20,54 +20,205 @@ class TechNoteIn(BaseModel):
     category: Optional[str] = "기타"
     tags: Optional[str] = ""
     body: str
+    pinned: Optional[bool] = False
+    entry_id: Optional[str] = ""      # 작업(점검·기술지원·장애)에서 만든 노트면 그 입력 id
 
 class TechNoteUpdate(BaseModel):
     title: Optional[str] = None
     category: Optional[str] = None
     tags: Optional[str] = None
     body: Optional[str] = None
+    pinned: Optional[bool] = None
 
 TN_CATEGORIES = ("OS/서버구축", "HW장애/교체", "펌웨어/패치", "Storage/SAN", "네트워크/케이블", "기타")
+_CONTENT_FIELDS = ("title", "category", "tags", "body")     # 이 칸이 바뀌면 수정일을 새로 적는다
 
-def _check_note(title=None, category=None):
+def _now():
+    return datetime.utcnow().isoformat()
+
+def _clean_tags(v) -> str:
+    """쉼표 구분 태그: 앞의 '#'·앞뒤 빈칸을 떼고 겹친 것은 하나로 (순서 유지)."""
+    out = []
+    for t in str(v or "").split(","):
+        t = t.strip().lstrip("#").strip()
+        if t and t not in out:
+            out.append(t)
+    return ", ".join(out)
+
+def _check_note(title=None, category=None, body=None):
     if title is not None and not title.strip():
         raise HTTPException(status_code=400, detail="제목을 입력해주세요")
     if category is not None and category not in TN_CATEGORIES:
         raise HTTPException(status_code=400, detail="분류 값이 올바르지 않습니다")
+    if body is not None and not body.strip():
+        raise HTTPException(status_code=400, detail="내용을 입력해주세요")
+
+def _entry_brief(db: Session, eng_id: str, entry_ids):
+    """노트를 만든 작업의 짧은 정보 {id: {id, day, title, site}} — 지워진 작업은 빠진다."""
+    ids = [i for i in set(entry_ids) if i]
+    if not ids:
+        return {}
+    rows = db.query(Entry).filter(Entry.engineer_id == eng_id, Entry.id.in_(ids)).all()
+    return {e.id: {"id": e.id, "day": e.day or "", "title": e.title or e.inc_title or "",
+                   "site": (e.site.name if e.site else e.customer) or ""} for e in rows}
 
 @router.get("/api/engineers/{eng_id}/technotes")
-def get_tech_notes(eng_id: str, db: Session = Depends(get_db)):
-    notes = db.query(TechNote).filter(TechNote.engineer_id == eng_id).order_by(TechNote.created_at.desc()).all()
-    return [_note_dict(n) for n in notes]
+def get_tech_notes(eng_id: str, entry_id: str = "", db: Session = Depends(get_db)):
+    """고정한 노트 먼저, 그다음 최근에 고친(없으면 쓴) 순. entry_id 를 주면 그 작업에서 만든 노트만."""
+    q = db.query(TechNote).filter(TechNote.engineer_id == eng_id)
+    if entry_id:
+        q = q.filter(TechNote.entry_id == entry_id)
+    notes = q.all()
+    notes.sort(key=lambda n: (bool(n.pinned), n.updated_at or n.created_at or ""), reverse=True)
+    briefs = _entry_brief(db, eng_id, [n.entry_id for n in notes])
+    return [_note_dict(n, briefs) for n in notes]
 
 @router.post("/api/engineers/{eng_id}/technotes")
 def create_tech_note(eng_id: str, note: TechNoteIn, db: Session = Depends(get_db)):
-    _check_note(note.title, note.category)
+    _check_note(note.title, note.category, note.body)
+    entry_id = (note.entry_id or "").strip()
+    if entry_id and not db.query(Entry).filter(Entry.id == entry_id, Entry.engineer_id == eng_id).first():
+        raise HTTPException(status_code=404, detail="노트를 만든 작업을 찾을 수 없습니다")
+    now = _now()
     new_note = TechNote(
         id=f"tn-{uuid.uuid4().hex[:8]}",
         engineer_id=eng_id,
         title=note.title.strip(),
         category=note.category,
-        tags=note.tags,
+        tags=_clean_tags(note.tags),
         body=note.body,
-        created_at=datetime.utcnow().isoformat()
+        created_at=now,
+        updated_at=now,
+        pinned=bool(note.pinned),
+        entry_id=entry_id,
     )
     db.add(new_note)
     db.commit()
     db.refresh(new_note)
-    return _note_dict(new_note)
+    return _note_dict(new_note, _entry_brief(db, eng_id, [entry_id]))
 
 @router.patch("/api/engineers/{eng_id}/technotes/{note_id}")
 def update_tech_note(eng_id: str, note_id: str, note_update: TechNoteUpdate, db: Session = Depends(get_db)):
     note = db.query(TechNote).filter(TechNote.id == note_id, TechNote.engineer_id == eng_id).first()
     if not note:
         raise HTTPException(status_code=404, detail="기술 노트를 찾을 수 없습니다")
-    _check_note(note_update.title, note_update.category)
+    _check_note(note_update.title, note_update.category, note_update.body)
 
+    changed = False
     for k, v in note_update.dict(exclude_none=True).items():
-        setattr(note, k, v.strip() if k == "title" else v)
+        if k == "title":
+            v = v.strip()
+        elif k == "tags":
+            v = _clean_tags(v)
+        if k in _CONTENT_FIELDS and v != (getattr(note, k) or ""):
+            changed = True
+        setattr(note, k, v)
+    if changed:                      # 고정만 바꾼 것은 수정으로 치지 않는다
+        note.updated_at = _now()
     db.commit()
-    return _note_dict(note)
+    return _note_dict(note, _entry_brief(db, eng_id, [note.entry_id]))
+
+
+# ── 작업 기록 → 기술 노트 초안 ─────────────────
+# 점검·기술지원·장애처리 입력(Entry)의 메모·장애 보고서·세부 작업계획을 마크다운 노트로 옮긴다.
+# 저장하지 않고 초안만 돌려주며, 사용자가 노트 창에서 고쳐 저장한다(entry_id 가 함께 저장됨).
+_CAT_WORDS = {
+    "Storage/SAN": ("스토리지", "storage", "san", "lun", "hba", "fc", "multipath", "멀티패스", "zoning", "조닝",
+                    "볼륨", "volume", "flashsystem", "v7000", "v5000", "netapp", "powerstore", "unity", "3par"),
+    "펌웨어/패치": ("펌웨어", "firmware", "fw", "패치", "patch", "bios", "uefi", "microcode", "마이크로코드",
+                   "업데이트", "update", "업그레이드", "upgrade", "xcc", "imm", "idrac", "ilo"),
+    "네트워크/케이블": ("네트워크", "network", "스위치", "switch", "케이블", "cable", "vlan", "본딩", "bonding",
+                     "nic", "랜", "lan", "포트", "port", "sfp", "광", "라우팅", "routing"),
+    "HW장애/교체": ("교체", "불량", "rma", "디스크", "disk", "hdd", "ssd", "메모리", "memory", "dimm", "psu",
+                  "파워", "power supply", "fan", "팬", "메인보드", "mainboard", "raid", "레이드", "led", "fault"),
+    "OS/서버구축": ("설치", "구축", "install", "os", "linux", "리눅스", "rhel", "rocky", "centos", "windows", "윈도우",
+                  "aix", "vmware", "esxi", "vcenter", "hyper-v", "proxmox", "kernel", "커널", "이관"),
+}
+
+def guess_category(text: str, has_parts: bool = False) -> str:
+    """글에 나온 낱말로 분류를 어림한다. 영문 낱말은 단어 단위, 한글은 포함 여부. 못 고르면 '기타'.
+    사용 파트가 있으면(부품 교체) 'HW장애/교체'."""
+    if has_parts:
+        return "HW장애/교체"
+    low = (text or "").lower()
+    best, score = "기타", 0
+    for cat, words in _CAT_WORDS.items():
+        n = 0
+        for w in words:
+            if re.fullmatch(r"[a-z0-9 \-]+", w):
+                n += len(re.findall(r"(?<![a-z0-9])" + re.escape(w) + r"(?![a-z0-9])", low))
+            else:
+                n += low.count(w)
+        if n > score:
+            best, score = cat, n
+    return best
+
+def _md_text(v) -> str:
+    return str(v or "").strip()
+
+def _md_cell(v) -> str:
+    return str(v or "").replace("|", "\\|").replace("\n", " ").strip()
+
+def entry_note_draft(e: Entry) -> dict:
+    """Entry 한 건 → {title, category, tags, body} 노트 초안 (마크다운)."""
+    site = (e.site.name if e.site else e.customer) or ""
+    kinds = (["점검"] if e.is_check else []) + [t for t in (e.support or "").split(",") if t] + (["장애처리"] if e.inc_id else [])
+    try:
+        parts = [p for p in json.loads(e.parts or "[]") if isinstance(p, dict)]
+    except ValueError:
+        parts = []
+    mop = _mop_rows(e.mop_content)
+
+    day = e.day or ""
+    if e.end_date and e.end_date != day:
+        day += f" ~ {e.end_date}"
+    info = [x for x in (day, site, " · ".join(kinds), e.inc_device and f"장비 {e.inc_device}") if x]
+    out = [f"> 작업: {' / '.join(info)}" if info else "", ""]
+
+    def sec(head, val):
+        val = _md_text(val)
+        if val:
+            out.extend([f"## {head}", val, ""])
+
+    sec("작업 내용", e.memo)
+    if e.inc_id:
+        sec("장애 증상", e.symptom)
+        sec("원인", e.cause)
+        sec("조치 내용", e.action)
+        if parts:
+            out += ["## 사용 파트", "| 파트명 | Part No. | 수량 | 제거 S/N | 장착 S/N | 비고 |", "|---|---|---|---|---|---|"]
+            out += ["| " + " | ".join(_md_cell(p.get(k)) for k in ("name", "part_no", "qty", "old_sn", "new_sn", "note")) + " |" for p in parts]
+            out.append("")
+        sec("재발 방지 대책", e.prevention)
+    if (e.impact or "") not in ("", "없음"):
+        sec("작업 영향도", e.impact)
+    sec("사전 준비사항", e.prerequisites)
+    if mop:
+        out.append("## 작업 절차")
+        for i, (task, detail, tm, worker, note) in enumerate(mop, 1):
+            extra = " · ".join(x for x in (tm and f"소요 {tm}", note) if x)
+            out.append(f"### {i}. {task or '작업'}" + (f" ({extra})" if extra else ""))
+            if detail:
+                out += ["```", detail.replace("```", "'''"), "```"]
+            out.append("")
+    sec("작업 후 확인사항", e.verification)
+    sec("비상 계획 (Rollback)", e.rollback_plan)
+
+    title = (e.inc_title if e.inc_id and e.inc_title else e.title) or "작업 기록"
+    text = " ".join(str(x or "") for x in (title, e.inc_device, e.memo, e.symptom, e.cause, e.action, e.mop_content, e.prerequisites))
+    tags = _clean_tags(",".join([site] + (["장애처리"] if e.inc_id else [])))
+    return {"title": title, "category": guess_category(text, bool(parts)), "tags": tags,
+            "body": "\n".join(out).strip() + "\n", "entry_id": e.id}
+
+@router.get("/api/engineers/{eng_id}/entries/{entry_id}/technote-draft")
+def technote_draft(eng_id: str, entry_id: str, db: Session = Depends(get_db)):
+    e = db.query(Entry).filter(Entry.id == entry_id, Entry.engineer_id == eng_id).first()
+    if not e:
+        raise HTTPException(status_code=404, detail="작업을 찾을 수 없습니다")
+    d = entry_note_draft(e)
+    d["existing"] = [{"id": n.id, "title": n.title} for n in
+                     db.query(TechNote).filter(TechNote.engineer_id == eng_id, TechNote.entry_id == entry_id).all()]
+    return d
 
 @router.delete("/api/engineers/{eng_id}/technotes/{note_id}")
 def delete_tech_note(eng_id: str, note_id: str, db: Session = Depends(get_db)):
@@ -79,7 +230,7 @@ def delete_tech_note(eng_id: str, note_id: str, db: Session = Depends(get_db)):
     db.commit()
     return {"ok": True}
 
-def _note_dict(n):
+def _note_dict(n, briefs=None):
     return {
         "id": n.id,
         "engineer_id": n.engineer_id,
@@ -87,7 +238,11 @@ def _note_dict(n):
         "category": n.category,
         "tags": n.tags,
         "body": n.body,
-        "created_at": n.created_at
+        "created_at": n.created_at,
+        "updated_at": n.updated_at or n.created_at,
+        "pinned": bool(n.pinned),
+        "entry_id": n.entry_id or "",
+        "entry": (briefs or {}).get(n.entry_id) if n.entry_id else None,   # 만든 작업 (지워졌으면 None)
     }
 
 class WorkPlanIn(BaseModel):

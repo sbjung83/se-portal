@@ -89,7 +89,7 @@
 ### 지식 창고
 | 메뉴 | 설명 |
 |---|---|
-| **기술 노트** | 마크다운으로 기술 문서를 작성합니다. 코드 강조 표시를 지원합니다. |
+| **기술 노트** | 마크다운으로 기술 문서를 작성합니다. 코드 강조 표시를 지원합니다. 자주 보는 노트는 맨 위에 고정하고, 최근 수정·작성·제목 순으로 정렬하며, 띄어 쓴 낱말이 모두 들어간 노트를 찾습니다. 작성 창의 '양식 넣기'(트러블슈팅·작업 절차·명령어 모음)로 틀을 넣을 수 있고, 보기 창에서 복제·.md 내려받기를 합니다. 점검·기술지원·장애 입력 창의 **기술 노트로 남기기**를 누르면 그 작업의 메모·장애 증상/원인/조치·사용 파트·작업 절차로 노트 초안이 만들어지고(분류는 내용으로 어림), 저장한 노트에서 원래 작업을 다시 열 수 있습니다. |
 
 ### 정책 및 보안 권고
 제조사·기관의 공식 자료를 매일 자동으로 확인하는 화면입니다. 모든 엔지니어가 같은 내용을 봅니다(보안 권고의 확인 상태만 엔지니어마다 따로).
@@ -235,6 +235,54 @@ settings:
 4. 포털(관리자) **사내 테스트서버 → 테스트 VM → [설정] → 슬랙 봇**에 두 토큰과 포털 주소를 넣고 '슬랙 봇 사용' 체크 → **슬랙 연결 시험**. '지금: 연결됨'이 보이면 끝입니다. 토큰은 암호화해서 DB 에만 저장되고 화면에는 다시 보이지 않습니다.
 5. 슬랙에서 `/testvm help`.
 
+## 슬랙으로 Claude 작업 시키기 (관리자 한 명, 처음 한 번)
+슬랙 `/claude 작업 내용` 으로 이 서버에서 Claude Code 를 실행하고 결과를 슬랙 DM 으로 받습니다. 포털과 따로 도는 **root 서비스 `se-portal-claude`** 이고, 슬랙 앱도 테스트 VM 봇과 **따로** 만듭니다(같은 앱의 Socket Mode 연결을 둘이 나눠 받으면 요청이 섞임). 미리 이 서버에서 root 로 Claude Code 에 로그인돼 있어야 합니다.
+- **누가**: 설정 파일에 적은 슬랙 사용자 한 명만. 다른 사람이 부르거나 버튼을 누르면 거절하고 기록합니다.
+- **읽기 작업**(`/claude 작업`)은 바로 실행 — 파일 읽기·검색, git 보기, 서비스 상태·로그만.
+- **수정 작업**(`/claude 수정 작업`)은 DM 에 온 [실행] 버튼을 눌러야 시작 — 코드 수정·시험·커밋. 수정 작업은 사실상 root 권한으로 코드를 실행하므로 내용을 보고 누릅니다. 끝나면 바뀐 파일과 막힌 도구를 알려 주고, root 소유가 된 파일은 포털 계정 소유로 되돌립니다.
+- **막는 것**: git push, 서비스 재시작·정지, rm, sudo, 운영 데이터(data/·uploads/)와 /etc 쓰기. 포털 재시작은 `/claude 재시작` → [실행] 버튼 → 열린 원격 접속이 없을 때만 서비스가 직접 합니다.
+- 그 밖에 `/claude 이어서 …`(마지막 대화 이어감), `/claude 상태`·`중지`·`도움말`. 작업은 한 번에 하나, 최대 30분. 모든 요청·승인·결과는 `/var/log/se-portal-claude.jsonl`.
+
+1. https://api.slack.com/apps → **Create New App → From a manifest** → 아래를 붙여 넣고 만듭니다.
+```yaml
+display_information:
+  name: SE Portal Claude
+  description: 서버에서 Claude Code 작업 (관리자 전용)
+features:
+  bot_user:
+    display_name: claude-ops
+    always_online: false
+  app_home:
+    messages_tab_enabled: true
+    messages_tab_read_only_enabled: true
+  slash_commands:
+    - command: /claude
+      description: 서버에서 Claude Code 작업 (관리자 전용)
+      usage_hint: "[작업 | 수정 작업 | 이어서 … | 재시작 | 상태 | 중지 | 도움말]"
+      should_escape: false
+oauth_config:
+  scopes:
+    bot: [commands, chat:write, im:write, files:write]
+settings:
+  interactivity:
+    is_enabled: true
+  socket_mode_enabled: true
+  org_deploy_enabled: false
+  token_rotation_enabled: false
+```
+2. **App-Level Tokens → Generate Token**(권한 `connections:write`) → `xapp-…`, **Install App** → `xoxb-…`.
+3. 서버에서 root 로 `/etc/se-portal-claude.env`(권한 600)의 `SLACK_BOT_TOKEN`·`SLACK_APP_TOKEN` 을 채웁니다. `SLACK_ALLOWED_USER` 는 허용할 사람의 슬랙 멤버 ID(U…)입니다.
+4. `sudo systemctl enable --now se-portal-claude` → `journalctl -u se-portal-claude -f` 에 '연결됨' → 슬랙에서 `/claude 도움말`.
+- 서비스는 root 소유 사본 `/usr/local/lib/se-portal-claude/`(프로그램 + 전용 파이썬 환경)를 실행합니다. `tools/claude_bridge.py` 를 고치면 `sudo install -m 644 tools/claude_bridge.py /usr/local/lib/se-portal-claude/` 후 서비스 재시작.
+
+### 정기 코드 리뷰 (자동, 위 슬랙 앱 설정을 같이 씀)
+매일 새벽 3시에 Claude 가 포털 코드를 **읽기만 하고** 문제 후보를 찾아, 개발 용어 없이 쓴 보고서를 위 슬랙 DM 으로 보냅니다(서버에도 `/var/lib/se-portal-review/날짜-영역.md`).
+- **일요일**: 기능 영역 하나를 차례로 전체 리뷰(원격 접속 → 테스트 VM → 로그인·권한 → 슬랙 연결 → 사이트 → … 14개, 약 3달에 한 바퀴). **월~토**: 지난 리뷰 뒤 새 커밋이 있는 날만 그 변경분.
+- 보고서 항목마다 위험도(높음·보통·낮음)·언제·영향·고치면·추천. **'확인 전 후보'** 라 헛짚은 것이 섞일 수 있으니, 고칠 번호를 알려 주면 재현해 본 뒤 고칩니다. 자동으로 고치지는 않습니다.
+- Claude 는 이 서버에 로그인한 claude.ai 구독으로 돌아 따로 청구되지 않지만, 대화·슬랙 `/claude` 와 **사용 한도를 같이 씁니다**. 그래서 새벽에 한 번만 돌고, 한도에 걸리면 그날은 건너뛰고 다음 날 이어 합니다.
+- **수요일 전체 리뷰**: 주간 사용 한도는 목요일 아침에 새로 채워지므로, 수요일 밤 23시부터 이번 주에 남은 몫으로 모든 영역을 차례로 검토합니다. 영역을 하나 시작할 때마다 사용량을 다시 보고 — 5시간 사용량이 85% 넘으면 그 창이 초기화될 때까지 기다렸다 이어 가고, 주간 사용량이 95% 넘거나 주간 초기화 30분 전이 되면 멈춥니다. 다 못 하면 다음 수요일에 이어서 합니다. 결과는 슬랙 DM 한 스레드에 영역별로, 마지막에 요약. 전체 리뷰가 도는 동안 03시 리뷰는 건너뜁니다.
+- 설치: `sudo install -m 644 tools/code_review.py tools/claude_bridge.py /usr/local/lib/se-portal-claude/` → `sudo install -m 644 tools/se-portal-review*.service tools/se-portal-review*.timer /etc/systemd/system/` → `sudo systemctl daemon-reload && sudo systemctl enable --now se-portal-review.timer se-portal-review-full.timer`. 지금 사용량과 전체 리뷰를 할지 판단만 보기: `… code_review.py --full --dry-run`. 지금 한 번 돌리기(영역 지정): `sudo bash -c 'set -a; . /etc/se-portal-claude.env; /usr/local/lib/se-portal-claude/venv/bin/python /usr/local/lib/se-portal-claude/code_review.py --area lab'`, 할 일만 보기 `--dry-run`. 기록 `/var/log/se-portal-review.jsonl`.
+
 ## 백업 (가장 중요)
 
 | 대상 | 내용 | 비고 |
@@ -284,6 +332,10 @@ cp -a /opt/se-portal/data/secret.key /opt/se-portal/data/doc_templates /opt/se-p
 
 | 날짜 | 내용 |
 |---|---|
+| 2026-12-14 | 원격 접속 [파일] 창: 받는 사이 커지는 로그 파일도 받기를 누른 시점까지 온전히 받음(기록은 다 받은 뒤, 끊기면 '중단'), 덮어 올려도 원래 파일의 실행 권한·소유자 유지(링크는 가리키는 파일을 바꿈) / 접속 대상 제한이 IPv6 안 IPv4 표기도 막음 (정기 코드 리뷰 첫 결과) |
+| 2026-12-14 | 정기 코드 리뷰: 매일 새벽 3시 Claude 가 코드를 읽기 전용으로 검토해 쉬운 말 보고서를 슬랙 DM 으로(일요일 = 기능 영역 하나씩 차례로, 평일 = 새 커밋 변경분만), 구독 사용 한도에 걸리면 다음 날 이어 함, 수요일 밤 전체 리뷰(주간 한도 초기화 전에 남은 사용량을 보며 모든 영역, 못 다 하면 다음 주에 이어서) |
+| 2026-12-13 | 기술 노트 고도화: 점검·기술지원·장애 입력 창의 [기술 노트로 남기기](메모·장애 보고서·사용 파트·작업 절차를 노트 초안으로, 분류 자동 어림, 노트에서 원래 작업 열기), 맨 위 고정, 수정일 기록·정렬(최근 수정·작성·제목), 여러 낱말 검색, 본문 양식(트러블슈팅·작업 절차·명령어), 복제, .md 내려받기, 작성 칸 Tab 들여쓰기·Ctrl+S 저장 |
+| 2026-12-13 | 슬랙 `/claude` 로 서버에서 Claude Code 작업 시키기(관리자 한 명, 읽기는 바로·수정과 재시작은 승인 버튼, push·운영 데이터 쓰기 막음, 별도 root 서비스 `se-portal-claude`) |
 | 2026-12-12 | 사이트 관리 화면 정리: 요약 11칸 → 한 줄 6칸(묶음), 확인할 것 배지를 묶음 3개로, 보안 권고가 등록한 이슈는 '권고'로 따로 세고 개요에서는 접어 둠, 개요의 겹치는 건수 상자 삭제, 장비 위치 찾기는 버튼으로 |
 | 2026-12-12 | 사내 테스트서버: SSH·RDP 버튼에 접속 가능 표시(초록·빨강 점), SSH 터미널에서 파일 주고받기([파일] — 폴더 보기·내려받기·끌어 놓아 올리기·터미널 cd), 테스트 VM·AIX VM 기한 처리(3일 전·당일 알림 → 다음 날 9시 끄기 → 그다음 날 9시 삭제, 꺼진 동안 연장하면 다시 켬) |
 | 2026-12-12 | 프로젝트: 상태를 '완료'로 바꾸면 남은 태스크도 완료로 바꿔 진척 막대가 중간에 멈추지 않게 함 |

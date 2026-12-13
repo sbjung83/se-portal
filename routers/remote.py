@@ -83,6 +83,8 @@ def _inner_nets() -> list:
 
 
 def _bad_ip(ip) -> bool:
+    if getattr(ip, "ipv4_mapped", None):            # ::ffff:10.88.0.2 → 안의 IPv4 로 검사 (리눅스는 그 IPv4 로 붙음)
+        ip = ip.ipv4_mapped
     return (ip.is_loopback or ip.is_unspecified or ip.is_link_local or ip.is_multicast
             or any(ip.version == n.version and ip in n for n in _inner_nets()))
 
@@ -476,19 +478,32 @@ async def ft_download(token: str, path: str, request: Request):
         f = await sftp.open(path, "rb")
     except Exception as e:                          # noqa: BLE001
         raise _ft_error(e, path)
-    size = a.size or 0
-    await asyncio.to_thread(_ft_log, ft, "파일 받기", path, _size_text(size), _req_ip(request))
+    size, ip = a.size or 0, _req_ip(request)
 
     async def body():
+        # 받기를 누른 때의 크기(Content-Length)만큼만 보냄 — 받는 사이에 커지는 로그도 그 시점까지는 온전히.
+        # 기록은 다 보낸 뒤(끊기면 '중단 · 보낸 양 / 전체').
+        sent, whole = 0, False
         try:
             while True:
-                chunk = await f.read(FT_CHUNK)
-                if not chunk:
+                want = FT_CHUNK if not size else min(FT_CHUNK, size - sent)
+                if want <= 0:
+                    whole = True
                     return
+                chunk = await f.read(want)
+                if not chunk:
+                    whole = not size or sent >= size
+                    return
+                sent += len(chunk)
                 ft["state"]["last"] = time.monotonic()
                 yield chunk
         finally:
             await f.close()
+            res = _size_text(sent) if whole else f"중단 · {_size_text(sent)} / {_size_text(size)}"
+            try:
+                await asyncio.to_thread(_ft_log, ft, "파일 받기", path, res, ip)
+            except BaseException:                   # noqa: BLE001  연결이 끊겨 취소된 경우 기록만 못 함
+                pass
 
     name = posixpath.basename(path) or "download"
     headers = {"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}", "Cache-Control": "no-store"}
@@ -511,12 +526,17 @@ async def ft_upload(token: str, request: Request, dir: str, name: str, overwrite
     sftp = await _ft_sftp(ft)
     target = posixpath.join(dir or ".", name)
     tmp = posixpath.join(dir or ".", f".{name}.se-portal-{secrets.token_hex(4)}")
+    old = None                                      # 덮어쓸 원래 파일의 권한·소유자 (새 파일에 옮김)
     try:
         if await sftp.exists(target):
             if not overwrite:
                 raise HTTPException(409, f"'{name}' 이(가) 이미 있습니다")
             if await sftp.isdir(target):
                 raise HTTPException(400, f"'{name}' 은(는) 폴더입니다")
+            if await sftp.islink(target):           # 링크는 두고 가리키는 파일을 바꿈 (scp 와 같게)
+                target = await sftp.realpath(target)
+                tmp = posixpath.join(posixpath.dirname(target), f".{name}.se-portal-{secrets.token_hex(4)}")
+            old = await sftp.stat(target)
         got = 0
         async with sftp.open(tmp, "wb") as f:
             async for chunk in request.stream():
@@ -525,6 +545,14 @@ async def ft_upload(token: str, request: Request, dir: str, name: str, overwrite
                     raise HTTPException(413, f"한 번에 {FT_MAX_UP // 1024 ** 3}GB 까지 올릴 수 있습니다")
                 await f.write(chunk)
                 ft["state"]["last"] = time.monotonic()
+        if old is not None:
+            if old.permissions is not None:
+                await sftp.chmod(tmp, old.permissions & 0o7777)
+            if old.uid is not None and old.gid is not None:
+                try:
+                    await sftp.chown(tmp, old.uid, old.gid)
+                except Exception:                   # noqa: BLE001  root 가 아니면 남의 소유로는 못 바꿈 — 권한만 유지
+                    pass
         if overwrite and await sftp.exists(target):
             await sftp.remove(target)
         await sftp.rename(tmp, target)
