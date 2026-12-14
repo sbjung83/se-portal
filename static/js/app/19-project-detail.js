@@ -75,7 +75,7 @@ async function registerPjDevs(){
   await loadPjDevs(); await _reloadProj();
 }
 
-const PJ_LOG_CLS = {'회의':'b-blue', '협의':'b-purple', '이슈':'b-red', '결정':'b-green', '작업':'b-amber', '메모':'b-gray'};
+const PJ_LOG_CLS = {'이슈':'b-red', '결정':'b-green'};   // 그 밖은 무채색(b-gray)
 async function loadPjLogs(){
   const pid = _currentProjectId;
   try {

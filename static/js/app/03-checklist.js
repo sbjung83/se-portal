@@ -2,7 +2,7 @@
 // static/js/app/ 의 파일들은 index.html 이 번호 순서대로 일반 <script> 로 불러온다(전역 함수·변수 공유, onclick 에서 바로 부름).
 // ── SITE CHECKLIST ────────────────────────
 let _clData = [], _clCat = '', _clNoSiteOpen = false;
-const CL_BADGE = {'월간':'b-blue', '분기':'b-purple', '일반':'b-gray'};
+const CL_BADGE = {'월간':'b-gray', '분기':'b-gray', '일반':'b-gray'};   // 구분 배지는 무채색
 
 async function renderChecklistPage(){
   try {

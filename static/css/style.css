@@ -1,6 +1,8 @@
 /* ── 색 변수 ─────────────────────────────────────────────
    팔레트(값 이름)와 용도별 변수. 새 스타일은 hex 대신 이 변수를 쓴다.
    회색은 slate 계열 하나, 파랑은 --accent 하나로 통일했다. */
+/* 본문 글꼴: Pretendard (SIL OFL, static/vendor/pretendard — 한글·영문·숫자 한 글꼴, 가변 굵기) */
+@font-face{font-family:"Pretendard Variable";src:url(/static/vendor/pretendard/PretendardVariable.woff2) format("woff2-variations");font-weight:45 920;font-display:swap}
 /* 명령어 글꼴: JetBrains Mono (SIL OFL, static/vendor/jetbrains-mono — 영문·숫자만, 한글은 맑은 고딕) */
 @font-face{font-family:"JetBrains Mono";src:url(/static/vendor/jetbrains-mono/jetbrains-mono-400.woff2) format("woff2");font-weight:400;font-display:swap}
 @font-face{font-family:"JetBrains Mono";src:url(/static/vendor/jetbrains-mono/jetbrains-mono-700.woff2) format("woff2");font-weight:700;font-display:swap}
@@ -33,7 +35,7 @@
   --sb-accent:#8ab4f8;    /* 선택 막대·아이콘 */
 }
 *{box-sizing:border-box;margin:0;padding:0}
-body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans KR',sans-serif;font-size:14px;color:var(--text);background:var(--page-bg);letter-spacing:-0.2px}
+body{font-family:"Pretendard Variable",Pretendard,-apple-system,BlinkMacSystemFont,'Segoe UI','Malgun Gothic',sans-serif;font-size:14px;color:var(--text);background:var(--page-bg);letter-spacing:-0.01em}
 
 /* ── AUTH ── */
 .auth-wrap{display:flex;align-items:center;justify-content:center;height:100vh;background:var(--slate-50)}
@@ -80,12 +82,13 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans KR',sans
 .grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px}
 .grid-auto{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}  /* 숨긴(display:none) 칸은 자리를 차지하지 않음 */
 .grid4{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
-.metric{background:#ffffff;border-radius:12px;padding:16px 20px;border:1px solid var(--line-soft);box-shadow:0 2px 8px rgba(0,0,0,.02)}
-.metric-label{font-size:12px;color:var(--slate-500);margin-bottom:8px;font-weight:600;letter-spacing:0.3px}
-.metric-value{font-size:26px;font-weight:800;color:var(--slate-900);line-height:1.2}
+.metric{background:var(--card-bg);border-radius:10px;padding:12px 18px;border:1px solid var(--line)}
+.metric-label{font-size:12.5px;color:var(--slate-500);margin-bottom:4px;font-weight:600}
+.metric-value{font-size:24px;font-weight:700;color:var(--slate-900);line-height:1.2;letter-spacing:-0.02em;font-variant-numeric:tabular-nums}
+.metric-value small{font-size:12.5px;font-weight:500;color:var(--slate-400);margin-left:3px;letter-spacing:0}
 .prog-wrap{background:var(--slate-100);border-radius:6px;height:6px;overflow:hidden;margin-top:8px}
 .prog-bar{height:100%;border-radius:6px;background:var(--blue-500);transition:width .4s cubic-bezier(0.4, 0, 0.2, 1)}
-.badge{display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border-radius:6px;font-size:11px;font-weight:600;letter-spacing:0.2px}
+.badge{display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:5px;font-size:11.5px;font-weight:600;line-height:1.5;white-space:nowrap}
 .b-blue{background:var(--blue-50);color:var(--blue-600);border:1px solid var(--blue-200)}
 .b-green{background:#f0fdf4;color:var(--green-600);border:1px solid #bbf7d0}
 .b-amber{background:#fffbeb;color:var(--amber-600);border:1px solid #fde68a}
@@ -93,9 +96,9 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans KR',sans
 .b-purple{background:#faf5ff;color:#9333ea;border:1px solid #e9d5ff}
 .b-gray{background:var(--slate-50);color:var(--slate-600);border:1px solid var(--slate-200)}
 /* 점검 유형 전용 배지 */
-.b-monthly{background:#f0f9ff;color:#0284c7;border:1px solid #bae6fd}
-.b-quarterly{background:#f5f3ff;color:#7c3aed;border:1px solid #ddd6fe}
-.b-special{background:#fff7ed;color:#ea580c;border:1px solid #fed7aa}
+/* 구분(분류) 배지는 무채색 — 색은 상태(위험 빨강·주의 주황·완료 초록·진행 파랑)에만 */
+.b-monthly,.b-quarterly,.b-special{background:var(--slate-50);color:var(--slate-600);border:1px solid var(--slate-200)}
+.b-navy{background:var(--navy-50);color:var(--navy);border:1px solid var(--line-strong)}
 /* 점검 상태 전용 배지 */
 .b-planned{background:var(--slate-50);color:var(--slate-500);border:1px solid var(--slate-300)}
 .b-done{background:#22c55e;color:#fff;font-weight:600;border:none}
@@ -123,8 +126,9 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans KR',sans
 /* ── 아이콘 버튼 (수정/삭제 공용) ── */
 .icon-btn{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:5px;border:1px solid transparent;background:transparent;cursor:pointer;transition:all .12s;flex-shrink:0}
 .icon-btn:active{transform:scale(.93)}
-.icon-btn.edit{color:#92400e;border-color:#fde68a}.icon-btn.edit:hover{background:#fef3c7}
-.icon-btn.del{color:#991b1b;border-color:#fca5a5}.icon-btn.del:hover{background:#fee2e2}
+/* 관리 칸 아이콘: 평소 회색, 마우스를 올리면 수정 = 파랑 · 삭제 = 빨강 (줄마다 색이 반복되지 않게) */
+.icon-btn.edit{color:var(--slate-500);border-color:var(--line)}.icon-btn.edit:hover{color:var(--accent);border-color:var(--blue-200);background:var(--blue-50)}
+.icon-btn.del{color:var(--slate-500);border-color:var(--line)}.icon-btn.del:hover{color:var(--red-600);border-color:#fecaca;background:var(--red-50)}
 .icon-btn svg{width:14px;height:14px;pointer-events:none}
 
 /* ── 검색/폼 ── */
@@ -314,7 +318,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans KR',sans
 .wk-row.clickable:hover{background:var(--slate-50)}
 .wk-check{width:14px;height:14px;cursor:pointer;accent-color:var(--brand);flex-shrink:0;margin:0}
 .wk-kind{font-size:10px;font-weight:700;padding:2px 6px;border-radius:4px;flex-shrink:0}
-.wk-sched{background:#ecfdf5;color:#047857}
+.wk-sched{background:var(--slate-100);color:var(--slate-600)}
 .wk-plan{background:var(--blue-50);color:var(--blue-700)}
 .wk-inc{background:var(--red-50);color:#b91c1c}
 .wk-cl{background:var(--slate-100);color:var(--slate-600)}
@@ -473,11 +477,6 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans KR',sans
 @media (max-width:760px){.cl-summary{grid-template-columns:1fr}.cl-toolbar .btn-primary{margin-left:0}.cl-table{table-layout:auto}}
 
 /* 대시보드 색감·경계 */
-#page-dashboard .metric{border:1px solid var(--line);border-top:3px solid var(--mc,var(--slate-400));border-radius:10px;box-shadow:0 1px 2px rgba(15,23,42,.05);transition:border-color .15s,box-shadow .15s}
-#page-dashboard .metric:hover{box-shadow:0 3px 10px rgba(15,23,42,.08)}
-.metric.m-blue,.metric.m-violet{--mc:var(--navy)}.metric.m-amber{--mc:var(--amber-600)}.metric.m-red{--mc:var(--red-600)}
-#page-dashboard .metric-label{color:var(--slate-600)}
-#page-dashboard .metric .prog-wrap{background:var(--slate-200)}
 .dash-card{padding:0;margin-bottom:0;border:1px solid var(--line);border-radius:10px;overflow:hidden;box-shadow:0 1px 2px rgba(15,23,42,.05)}
 .dash-card:hover{box-shadow:0 1px 2px rgba(15,23,42,.05)}
 .dash-card .dash-card-title{margin:0;padding:10px 14px 10px 12px;min-height:50px;box-sizing:border-box;background:var(--dc-bg);border-bottom:1px solid var(--dc-line);border-left:4px solid var(--dc)}
@@ -517,7 +516,6 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans KR',sans
 .dash-card .w-alert.expired:hover{background:var(--red-50)}
 /* 대시보드 여백 */
 #page-dashboard .grid4{gap:18px}
-#page-dashboard .metric{padding:18px 22px}
 #page-dashboard .dash-body{gap:22px;margin-top:22px}
 .dash-card .dash-card-title{padding:13px 18px 13px 16px;min-height:58px}
 .dash-card-body{padding:18px}
@@ -532,12 +530,6 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans KR',sans
 .dash-card .dcl-list{max-height:440px}
 
 /* 프로젝트 관리 */
-.pj-summary{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:16px}
-.pj-summary .metric{border:1px solid var(--line);border-top:3px solid var(--mc,var(--slate-400));border-radius:10px;padding:14px 20px;cursor:pointer;box-shadow:0 1px 2px rgba(15,23,42,.05)}
-.pj-summary .metric:hover{border-color:var(--slate-400);border-top-color:var(--mc,var(--slate-400))}
-.pj-summary .metric.active{box-shadow:0 0 0 2px rgba(55,138,221,.25)}
-.pj-summary .metric-value small{font-size:13px;font-weight:500;color:var(--slate-500);margin-left:3px}
-.metric.m-gray{--mc:var(--slate-500)}.metric.m-green{--mc:#22c55e}
 .pj-search{flex:1;min-width:180px;max-width:340px;padding:7px 10px;border:1px solid var(--slate-300);border-radius:7px;font-size:13px;font-family:inherit}
 .pj-search:focus{outline:none;border-color:var(--brand)}
 .pj-table tbody tr{cursor:pointer}
@@ -609,8 +601,6 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans KR',sans
 .sm-nav{display:flex;align-items:center;gap:8px}
 .sm-label{font-size:17px;font-weight:800;color:var(--slate-900);min-width:118px;text-align:center}
 .sv-month.sm-label{justify-content:center;font-size:17px;padding:3px 10px}
-#page-schedule-mgmt .pj-summary .metric{cursor:default}
-#page-schedule-mgmt .pj-summary .prog-wrap{background:var(--slate-200)}
 .sm-months{display:grid;grid-template-columns:repeat(12,1fr);gap:6px;margin-bottom:16px}
 .sm-mon{display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 2px;background:#fff;border:1px solid var(--line);border-radius:8px;font-family:inherit;cursor:pointer;position:relative}
 .sm-mon:hover{border-color:var(--slate-400)}
@@ -662,7 +652,6 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans KR',sans
 
 /* 점검 일정 관리: 점검 이력과 같은 경계 스타일 */
 #page-schedule-mgmt .cl-toolbar{border-color:var(--line-strong)}
-#page-schedule-mgmt .pj-summary .metric{border-color:var(--line-strong);border-top-color:var(--mc,var(--slate-400))}
 .sm-mon{border-color:var(--line-strong)}
 .sh-month-head .sh-mon-cnt.late{border-color:#fecaca;color:var(--red-600)}
 .sh-mon-note{font-size:12px;color:var(--slate-500)}
@@ -732,6 +721,9 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans KR',sans
 .tn-body blockquote{margin:10px 0;padding:4px 12px;border-left:3px solid var(--blue-200);color:var(--slate-600);background:var(--slate-50)}
 .tn-edit-head{display:flex;align-items:center;gap:10px;margin-bottom:6px}
 .tn-edit-head label{margin:0}
+.tn-edit-head label,.tn-edit-head .svh-tab{white-space:nowrap;flex:none}
+.tn-edit-head .tn-hint{flex:0 1 auto;min-width:0}
+.tn-edit-head #tn-tpl{width:auto;flex:none;padding:5px 8px;font-size:12px}
 .tn-hint{font-size:11.5px;color:var(--slate-400)}
 /* 작성 창: 화면 높이에 맞춰 내용 칸을 크게 */
 #modal-add-technote .modal{width:min(1240px,95vw);max-height:94vh}
@@ -886,14 +878,6 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans KR',sans
 .en-tab.filled .en-dot{display:inline-block}
 .en-tabs .en-hint{margin-left:8px}
 .en-plan-body{padding:16px}
-#dash-metrics .metric{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 16px;border-top-width:1px;border-left:3px solid var(--mc,var(--slate-400))}
-#dash-metrics .dm-text{min-width:0;flex:1}
-#dash-metrics .metric-label{margin-bottom:3px;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#dash-metrics .dm-sub{display:flex;align-items:center;gap:8px;font-size:11px;color:var(--slate-500);white-space:nowrap}
-#dash-metrics .dm-sub .prog-wrap{display:block;flex:1;max-width:120px;height:5px;margin-top:0}
-#dash-metrics .dm-sub .prog-bar{display:block}
-#dash-metrics .metric-value{font-size:22px;line-height:1;white-space:nowrap}
-#dash-metrics .metric-value small{font-size:12.5px;font-weight:600;color:var(--slate-400);margin-left:2px}
 .wk-note{margin-left:8px;font-size:12px;font-weight:400;color:var(--slate-400)}
 .dp-row{padding:10px 12px;border:1px solid #dde3ec;border-left:3px solid #6366f1;border-radius:8px;margin-bottom:8px;cursor:pointer;background:#fff}
 .dp-row:last-child{margin-bottom:0}
@@ -1172,8 +1156,8 @@ tr.done .inc-down{color:var(--slate-500)}
 
 /* 서비스 지원 목록 공통 (점검 일정 · 기술지원 · 장애처리) */
 /* 서비스 지원 구분 배지 (점검 / 장애처리, 지원 구분은 b-purple) */
-.b-k-check{background:#f0fdfa;color:#0f766e;border:1px solid #99f6e4}
-.b-k-inc{background:#fdf2f8;color:#be185d;border:1px solid #fbcfe8}
+.b-k-check{background:var(--slate-50);color:var(--slate-600);border:1px solid var(--slate-200)}
+.b-k-inc{background:var(--red-50);color:var(--red-600);border:1px solid #fecaca}
 .svc-kind{display:flex;flex-wrap:wrap;gap:4px;justify-content:center}
 .svc-kind .badge{margin:0}
 .cl-act .ph{visibility:hidden}
@@ -1340,7 +1324,6 @@ button.wr-range{border:none;background:none;font-family:inherit;font-size:15px;f
 .ld-line.add{background:#f0fdf4;color:var(--slate-700)}
 .ld-none{font-size:12.5px;color:var(--slate-500);padding:6px 8px}
 /* 프로젝트 관리 보강: 6칸 요약 · 목록 칸 · 등록 창 구역 · 상세 창 개요/장비/작업 기록 */
-.pj-summary.pj-summary6{grid-template-columns:repeat(6,minmax(0,1fr))}
 @media (max-width:1100px){.pj-summary.pj-summary6{grid-template-columns:repeat(3,minmax(0,1fr))}}
 .pj-kind{margin-right:6px;font-size:10.5px;padding:1px 6px;vertical-align:1px}
 .pj-site{border:none;background:none;padding:0;font:inherit;color:var(--accent);cursor:pointer;text-align:left}
@@ -1703,28 +1686,9 @@ th.act-h.r{text-align:right}
 /* 대시보드 한 화면 (2026-12-06): 머리 줄 = 왼쪽 제목·이름·날짜 + 오른쪽 요약 칸 4개, 그 아래 카드 4장이 남은 높이를 2×2 로 나눔.
    .main 위아래 여백(32px×2)을 뺀 높이. 화면이 너무 낮으면(min-height) 페이지가 스크롤된다. */
 #page-dashboard.active{display:flex;flex-direction:column;height:calc(100vh - 64px);min-height:640px}
-#page-dashboard .dash-head{flex-shrink:0;display:flex;align-items:center;gap:28px;flex-wrap:nowrap;margin-bottom:16px;padding-bottom:0;border-bottom:none}
-#page-dashboard #dash-title{flex-shrink:0}
 #page-dashboard .dash-body{flex:1;min-height:0;margin-top:0;gap:16px;grid-template-rows:minmax(0,1fr) minmax(0,1fr)}
 #page-dashboard .dash-card{min-height:0;height:auto}
-#dash-metrics{flex:1;min-width:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
-#dash-metrics .metric{display:block;cursor:pointer;min-width:0;padding:9px 14px 10px;border:1px solid var(--line);border-top:3px solid var(--mc);border-radius:10px;box-shadow:none;background:var(--card-bg)}
-#dash-metrics .metric:hover{border-color:var(--slate-400);border-top-color:var(--mc);box-shadow:none}
-#dash-metrics .metric.m-gray{--mc:var(--slate-300)}
-#dash-metrics .metric-label{margin:0 0 4px;font-size:12px;font-weight:600;color:var(--slate-600);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#dash-metrics .dm-row{display:flex;align-items:baseline;justify-content:space-between;gap:10px;min-width:0}
-#dash-metrics .metric-value{font-size:22px;line-height:1;white-space:nowrap;color:var(--slate-900)}
-#dash-metrics .metric-value small{font-size:12px;font-weight:600;color:var(--slate-400);margin-left:2px}
-#dash-metrics .m-amber .metric-value{color:var(--amber-600)}
-#dash-metrics .m-red .metric-value{color:var(--red-600)}
-#dash-metrics .dm-sub{display:flex;align-items:center;gap:6px;min-width:0;font-size:11px;color:var(--slate-500);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#dash-metrics .dm-sub .prog-wrap{display:block;width:56px;flex-shrink:0;height:6px;margin:0;background:var(--slate-200)}
-#dash-metrics .dm-sub .prog-bar{display:block;background:var(--navy)}
 /* 좁은 화면: 요약 칸은 제목 아래로, 카드는 한 줄씩(카드마다 높이 고정, 페이지가 스크롤) */
-@media (max-width:1300px){
-  #page-dashboard .dash-head{flex-wrap:wrap;gap:12px}
-  #dash-metrics{flex-basis:100%}
-}
 @media (max-width:1100px){
   #page-dashboard.active{display:block;height:auto;min-height:0}
   #page-dashboard .dash-body{grid-template-rows:none}
@@ -1733,8 +1697,6 @@ th.act-h.r{text-align:right}
 }
 #page-dashboard .svh-tab{white-space:nowrap}
 #page-dashboard .dash-card-body .dcl-bar>.dcl-summary{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#dash-metrics{grid-template-columns:repeat(4,minmax(0,240px));justify-content:end}
-@media (max-width:1300px){ #dash-metrics{grid-template-columns:repeat(4,minmax(0,1fr))} }
 @media (max-width:1100px){ #dash-metrics{grid-template-columns:repeat(2,minmax(0,1fr))} }
 
 /* ── 보안 권고 (#page-vulns, 25-vulns.js) ── */
@@ -1897,3 +1859,78 @@ button.badge.idoc-fu{border:none;cursor:pointer;font-family:inherit}
 .idoc-body.idoc-pdf iframe{width:100%;height:68vh;border:0;display:block}
 .idoc-body.idoc-image{text-align:center;background:var(--page-bg)}
 .idoc-body .empty{padding:30px 0}
+
+/* ── 공통 부품 (2026-12-14 정리) ─────────────────────────────
+   요약 띠: 화면 위 숫자 칸은 모두 이 모양 하나 — 대시보드 #dash-metrics, 점검·기술지원·장애·프로젝트 .pj-summary.
+   칸 사이는 가는 선, 색은 숫자에만(지연·위험 = 빨강은 JS 가 붙임). 대시보드는 챙길 것이 있으면 왼쪽 선(m-amber·m-red). */
+.pj-summary,#dash-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;margin-bottom:16px;background:var(--card-bg);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.pj-summary.pj-summary6{grid-template-columns:repeat(6,minmax(0,1fr))}
+.pj-summary .metric,#dash-metrics .metric{position:relative;min-width:0;padding:12px 18px;border:none;border-right:1px solid var(--line-soft);border-radius:0;box-shadow:none;background:none;cursor:pointer;transition:background .12s}
+.pj-summary .metric:last-child,#dash-metrics .metric:last-child{border-right:none}
+.pj-summary .metric:hover,#dash-metrics .metric:hover{background:var(--slate-50)}
+.pj-summary .metric.active{background:var(--blue-50);box-shadow:inset 0 -2px 0 var(--accent)}
+#page-schedule-mgmt .pj-summary .metric{cursor:default}
+.pj-summary .metric-label,#dash-metrics .metric-label{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pj-summary .prog-wrap,#dash-metrics .prog-wrap{height:4px;margin-top:6px;background:var(--slate-200)}
+.pj-summary .prog-bar,#dash-metrics .prog-bar{background:var(--navy)}
+.pj-summary .metric.m-green .prog-bar{background:var(--green-600)}
+#dash-metrics .metric::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px}
+#dash-metrics .metric.m-amber::before{background:var(--amber-600)}
+#dash-metrics .metric.m-red::before{background:var(--red-600)}
+#dash-metrics .m-amber .metric-value{color:var(--amber-700)}
+#dash-metrics .m-red .metric-value{color:var(--red-600)}
+#dash-metrics .m-gray .metric-value{color:var(--slate-400)}
+#dash-metrics .dm-row{display:flex;align-items:baseline;justify-content:space-between;gap:12px;min-width:0}
+#dash-metrics .dm-sub{display:flex;align-items:center;gap:8px;min-width:0;font-size:12px;color:var(--slate-500);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#dash-metrics .dm-sub .prog-wrap{display:block;width:64px;flex-shrink:0;margin:0}
+#dash-metrics .dm-sub .prog-bar{display:block}
+@media (max-width:1100px){
+  .pj-summary,#dash-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .pj-summary.pj-summary6{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .pj-summary .metric,#dash-metrics .metric{border-bottom:1px solid var(--line-soft)}
+}
+/* 대시보드 머리: 제목 줄 위, 요약 띠는 그 아래 전체 폭 */
+#page-dashboard .dash-head{flex-shrink:0;display:flex;flex-direction:column;align-items:stretch;gap:14px;margin-bottom:16px;padding-bottom:0;border-bottom:none}
+#page-dashboard #dash-metrics{margin-bottom:0}
+/* 관리 칸(수정·삭제·Excel)은 한 줄 — 칸이 좁아도 꺾이지 않음 */
+.cl-act{white-space:nowrap}
+/* 숫자는 폭을 같게 (표에서 세로로 줄이 맞음) */
+td,.wk-time,.dash-range,.dp-pct{font-variant-numeric:tabular-nums}
+/* 기술 노트 목록 태그: 4개까지만, 나머지는 '+N' */
+.tn-tag.more,.tn-tag.more:hover{cursor:default;color:var(--slate-500);background:none;border-color:var(--slate-300);border-style:dashed}
+
+
+/* ── 대시보드 카드 안 정리 (2026-12-14): 상자 안 상자 → 줄 목록, 왼쪽 세로 선으로만 구분 ── */
+#page-dashboard .dash-list{border:none;border-radius:0;background:none}
+#page-dashboard .dash-list>.dp-sub:first-child,#page-dashboard .dash-list>.empty:first-child{border-top:1px solid var(--line-soft)}
+#page-dashboard .dash-list>:last-child{border-bottom:1px solid var(--line-soft)}
+#page-dashboard .dash-card .wk-group,#page-dashboard .dash-card .dcl-group{border:none;border-radius:0;overflow:visible;margin:0 0 8px}
+#page-dashboard .dash-card .wk-head,#page-dashboard .dash-card .dcl-group-head{background:none;border-bottom:1px solid var(--line);padding:10px 2px 6px;font-size:12.5px;font-weight:700;color:var(--slate-600)}
+#page-dashboard .dash-card .wk-group:first-child>.wk-head,#page-dashboard .dash-card .dcl-group:first-child>.dcl-group-head{padding-top:0}
+#page-dashboard .dash-card .wk-group.today .wk-head{color:var(--blue-700)}
+#page-dashboard .dash-card .wk-group.late .wk-head{color:var(--amber-700)}
+#page-dashboard .dash-card .wk-group.hot .wk-head{color:var(--red-600)}
+#page-dashboard .dash-card .wk-group.today .wk-row{box-shadow:inset 2px 0 0 var(--blue-500)}
+#page-dashboard .dash-card .wk-group.hot .wk-row{box-shadow:inset 2px 0 0 var(--red-600)}
+#page-dashboard .dash-card .wk-row,#page-dashboard .dash-card .dcl-row{padding:9px 6px 9px 10px;border-bottom:1px solid var(--line-soft)}
+#page-dashboard .dash-card .wk-row.done{background:none}
+/* 이슈: 등급은 왼쪽 선 색, 여러 사이트는 배지 대신 쉼표로 이은 글자 */
+#page-dashboard .dash-list .iss-row{box-shadow:inset 3px 0 0 var(--slate-300)}
+#page-dashboard .dash-list .iss-row.iss-sev-0{box-shadow:inset 3px 0 0 var(--red-600)}
+#page-dashboard .dash-list .iss-row.iss-sev-1{box-shadow:inset 3px 0 0 var(--amber-600)}
+#page-dashboard .iss-sites{display:block;margin-top:3px;line-height:1.5}
+#page-dashboard .iss-sites .iss-site{display:inline;background:none;border:none;padding:0;border-radius:0;font-size:11.5px;font-weight:500;color:var(--slate-500)}
+#page-dashboard .iss-sites .iss-site:not(:last-child)::after{content:",\00a0";color:var(--slate-400)}
+#page-dashboard .iss-sites .iss-site:hover{background:none;color:var(--accent);text-decoration:underline}
+
+/* ── 점검·기술지원·장애처리 12개월 띠 (2026-12-14): 상자 12개 → 요약 띠와 같은 한 줄 띠 ── */
+.sm-months{gap:0;background:var(--card-bg);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.sm-mon{border:none;border-right:1px solid var(--line-soft);border-radius:0;background:none;padding:9px 2px}
+.sm-mon:last-child{border-right:none}
+.sm-mon:hover{border-color:var(--line-soft);background:var(--slate-50)}
+.sm-mon.active{background:var(--blue-50);box-shadow:inset 0 -2px 0 var(--accent)}
+.sm-mon.active .sm-mon-name{color:var(--blue-700)}
+@media (max-width:900px){.sm-mon:nth-child(-n+6){border-bottom:1px solid var(--line-soft)}.sm-mon:nth-child(6){border-right:none}}
+/* 관리 칸 Excel: 수정·삭제와 같은 회색, 마우스 올리면 초록 */
+.sm-xls{color:var(--slate-500);border-color:var(--line)}
+.sm-xls:hover{color:var(--green-600);border-color:#86efac;background:#f0fdf4}

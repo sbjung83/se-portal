@@ -26,7 +26,7 @@ function _projBadges(p){
 }
 
 const PROJ_DOC_CATS = ['완료보고서', '검수확인서', '구성도', '회의록'];
-const PROJ_KIND_CLS = {'구축':'b-blue', '증설':'b-purple', '이전':'b-amber', '교체':'b-amber', '구매':'b-gray', '기타':'b-gray'};
+const PROJ_KIND_CLS = {};   // 종류 배지는 모두 무채색(b-gray)
 const _pjDday = (d, done) => {
   if(!d || done) return '';
   const n = _daysBetween(_ymd(new Date()), d);

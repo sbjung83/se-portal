@@ -198,8 +198,8 @@ function _svcDate(day, time, isDone, today, lateWord = '지연'){
     + `${day === today && !isDone ? '<span class="badge b-blue">오늘</span>' : ''}${late ? `<span class="badge b-red">${lateWord} D+${late}</span>` : ''}</td>`;
 }
 // 구분 배지: 점검 / 기술지원·납품·유선원격·이전·기타 / 장애처리 — 세 목록에서 같은 이름·색
-const SVC_KIND_CLS = {'점검': 'b-k-check', '장애처리': 'b-k-inc', '프로젝트': 'b-blue'};
-const _svcKind = (t, title = '') => `<span class="badge ${SVC_KIND_CLS[t] || 'b-purple'}"${title ? ` title="${esc(title)}"` : ''}>${esc(t)}</span>`;
+const SVC_KIND_CLS = {'점검': 'b-k-check', '장애처리': 'b-k-inc', '프로젝트': 'b-navy'};   // 기술지원 등 그 밖 = 파랑
+const _svcKind = (t, title = '') => `<span class="badge ${SVC_KIND_CLS[t] || 'b-blue'}"${title ? ` title="${esc(title)}"` : ''}>${esc(t)}</span>`;
 // 툴바의 "다른 달 지연 n건 →" — 보고 있는 달 밖에 남은 미완료 건, 누르면 가장 오래된 달로 이동
 function _svcOthers(days, ym, goFn, word, what){
   const others = days.filter(d => d && !d.startsWith(ym)).sort();

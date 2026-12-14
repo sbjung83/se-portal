@@ -2,7 +2,7 @@
 // static/js/app/ 의 파일들은 index.html 이 번호 순서대로 일반 <script> 로 불러온다(전역 함수·변수 공유, onclick 에서 바로 부름).
 // ── TECH NOTES ──────────────────────────────
 const TN_CATS = ['OS/서버구축', 'HW장애/교체', '펌웨어/패치', 'Storage/SAN', '네트워크/케이블', '기타'];
-const TN_CAT_CLS = {'OS/서버구축':'b-blue', 'HW장애/교체':'b-red', '펌웨어/패치':'b-amber', 'Storage/SAN':'b-purple', '네트워크/케이블':'b-green', '기타':'b-gray'};
+const TN_CAT_CLS = {};   // 분류 배지는 모두 무채색(b-gray) — 색은 상태에만 씀
 const TN_PAGE_SIZE = 20;
 const ICO_PIN = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76V6h6v4.76l2.5 3.24H6.5z"/><path d="M8 3h8"/></svg>`;
 // 본문 양식 (작성 창 '양식 넣기') — 빈 본문이면 그대로, 아니면 커서 자리에 넣는다
@@ -57,6 +57,17 @@ async function renderTechNotes(){
   drawTechNotes(1);
 }
 
+// 목록의 태그 칸: 앞 4개만(고른 태그는 맨 앞), 나머지는 '+N'(마우스를 올리면 전부) — 태그가 많아도 줄 높이가 늘지 않게
+const TN_TAG_MAX = 4;
+function _tnTagCell(n){
+  const want = $('tn-tag').value, all = _tnTags(n);
+  const tags = want && all.includes(want) ? [want, ...all.filter(g => g !== want)] : all;
+  if(!tags.length) return '<span class="tn-none">-</span>';
+  const chip = g => `<span class="tn-tag" title="이 태그만 보기" onclick="event.stopPropagation();tnSetTag(this.dataset.t)" data-t="${esc(g)}">#${esc(g)}</span>`;
+  const rest = tags.slice(TN_TAG_MAX);
+  return tags.slice(0, TN_TAG_MAX).map(chip).join('')
+    + (rest.length ? `<span class="tn-tag more" title="${esc(rest.map(g => '#' + g).join(' '))}">+${rest.length}</span>` : '');
+}
 function tnSetTag(tag){ $('tn-tag').dataset.want = tag; drawTechNotes(1); }
 
 // 정렬: 고정한 노트는 늘 맨 위
@@ -110,7 +121,7 @@ function drawTechNotes(page){
     return `<tr onclick="openViewTechNote('${n.id}')">
       <td class="c"><span class="badge ${TN_CAT_CLS[c] || 'b-gray'}">${esc(c)}</span></td>
       <td class="tn-t"><div class="tn-title">${n.pinned ? '<span class="badge b-amber tn-pin-b">고정</span>' : ''}${esc(n.title)}</div>${pv || src ? `<div class="tn-pv">${src}${esc(pv)}</div>` : ''}</td>
-      <td class="tn-tags">${_tnTags(n).map(g => `<span class="tn-tag" title="이 태그만 보기" onclick="event.stopPropagation();tnSetTag(this.dataset.t)" data-t="${esc(g)}">#${esc(g)}</span>`).join('') || '<span class="tn-none">-</span>'}</td>
+      <td class="tn-tags">${_tnTagCell(n)}</td>
       <td class="sm-d" title="작성 ${_tnDate(n.created_at)} · 수정 ${_tnDate(n.updated_at)}">${_tnDate(n[dateKey])}</td>
       <td class="c cl-act"><button class="icon-btn pin${n.pinned ? ' on' : ''}" title="${n.pinned ? '고정 해제' : '맨 위에 고정'}" onclick="event.stopPropagation();toggleTechNotePin('${n.id}')">${ICO_PIN}</button><button class="icon-btn edit" title="수정" onclick="event.stopPropagation();openEditTechNote('${n.id}')">${ICO_EDIT}</button><button class="icon-btn del" title="삭제" onclick="event.stopPropagation();deleteTechNote('${n.id}')">${ICO_DEL}</button></td>
     </tr>`;
