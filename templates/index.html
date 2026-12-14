@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
 <title>SE Portal</title>
-<link rel="stylesheet" href="/static/css/style.css?v=145">
+<link rel="stylesheet" href="/static/css/style.css?v=147">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/9.1.2/marked.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/highlight.min.js"></script>
@@ -193,6 +193,7 @@
         <div class="kb-head-r">
           <span id="dash-week-cnt" class="dcl-summary"></span>
           <span id="dash-week-range" class="dash-range"></span>
+          <button class="btn btn-sm" onclick="openMyLog()" title="개인 테스트·사내 업무 일정과 남긴 기록 보기 (주간보고서에는 안 들어감)">개인 일정 기록</button>
           <span class="svh-tabs">
             <button class="svh-tab active" data-wk="this" onclick="switchDashWeek('this')">이번 주</button>
             <button class="svh-tab" data-wk="next" onclick="switchDashWeek('next')">다음 주</button>
@@ -265,6 +266,7 @@
           <input type="search" id="rk-gq" placeholder="장비 위치 찾기 (시스템명 · S/N)" oninput="rkFindAll()" onfocus="rkFindAll()" onblur="rkFindClose()" autocomplete="off" hidden>
           <div class="en-devpop" id="rk-gfind-pop" style="display:none"><div class="en-devlist" id="rk-gfind-list"></div></div>
         </div>
+        <button class="btn" onclick="openScanSettings()" title="복합기 공유 폴더의 스캔 점검표(사이트이름_월_점검표.pdf)를 매월 말일에 가져와 사이트별로 분류·NAS 저장">점검표 수집</button>
         <button class="btn" onclick="exportSites()" title="사이트 목록과 전체 장비(워런티·OS 지원 종료 포함)를 엑셀로 내려받기">엑셀 내려받기</button>
         <button class="btn btn-primary" onclick="openAddSite()">+ 사이트 추가</button>
       </div>
@@ -710,7 +712,7 @@
           <div class="wr-box-head">AIX 테스트 VM <span class="badge b-blue">포털에서</span></div>
           <ol class="tvh-steps">
             <li class="p"><div class="tvh-sh"><span class="badge b-blue">포털에서</span><span class="badge b-purple">슬랙에서</span><b>AIX VM 탭 → [+ AIX VM 만들기] 또는 <code>/testvm aix</code></b></div>
-              <p>AIX 이미지(버전)·스토리지 풀·크기·VM 수(1~5대)·이름을 고르고, 필요하면 데이터 디스크, 2대 이상이면 공유 디스크·클러스터 서비스 IP, 설치할 소프트웨어(PowerHA 등 — NIM 서버에 매체가 있는 것만 고를 수 있음)를 넣습니다. 슬랙에서는 <code>/testvm aix</code> 로 같은 창을 열 수 있고, 다 되면 슬랙 DM 으로 알려 줍니다(목록·연장·삭제는 <code>/testvm list</code> 등 공통 명령).</p></li>
+              <p>AIX 이미지(버전)·스토리지 풀·크기·VM 수(1~5대)·이름을 고르고, 필요하면 데이터 디스크, 2대 이상이면 공유 디스크·클러스터 서비스 IP, 설치할 소프트웨어(PowerHA·Storage Scale(GPFS) 등 — NIM 서버에 매체가 있는 것만, 제품마다 <b>버전</b>을 하나 골라 체크 — 고른 AIX 이미지 버전에 설치되는 버전만 보임)를 넣습니다. 슬랙에서는 <code>/testvm aix</code> 로 같은 창을 열 수 있고, 다 되면 슬랙 DM 으로 알려 줍니다(목록·연장·삭제는 <code>/testvm list</code> 등 공통 명령).</p></li>
             <li class="p"><div class="tvh-sh"><span class="badge b-blue">포털에서</span><b>10분 안팎 기다리기</b></div>
               <p>PowerVC 배포 → 부팅 → 디스크 붙이기 순서로 진행되고 목록의 상태 칸에 단계가 보입니다. 소프트웨어를 고르면 NIM 설치가 끝날 때까지 더 걸립니다(설치가 실패해도 VM 은 쓸 수 있게 '사용 중' + 오류 글). 다 되면 목록의 <b>SSH</b> 버튼으로 <b>root</b> 접속합니다.</p></li>
             <li class="p"><div class="tvh-sh"><span class="badge b-blue">포털에서</span><b>디스크 이름 보기</b></div>
@@ -969,6 +971,7 @@
       <div class="tab" data-dtab="contracts">지원 계약<span class="tab-cnt" id="tcnt-contracts"></span></div>
       <div class="tab" data-dtab="racks">랙 실장도<span class="tab-cnt" id="tcnt-racks"></span></div>
       <div class="tab" data-dtab="access">접속 정보<span class="tab-cnt" id="tcnt-access"></span></div>
+      <div class="tab" data-dtab="checks">점검표<span class="tab-cnt" id="tcnt-checks"></span></div>
       <div class="tab" data-dtab="reports">파일<span class="tab-cnt" id="tcnt-reports"></span></div>
       <div class="tab" data-dtab="notes">특이사항<span class="tab-cnt" id="tcnt-notes"></span></div>
     </div>
@@ -1048,6 +1051,16 @@
         <button class="btn btn-sm btn-primary" onclick="openAddAccess()">+ 접속 정보 추가</button>
       </div>
       <div id="access-table"></div>
+    </div>
+    <!-- 점검표 보관 (routers/checkscan.py, 29-checkscan.js): 월별(분기 사이트는 분기별) 월간 점검표 + 스캔 원본 -->
+    <div class="tab-pane" id="dtab-checks">
+      <div class="dev-bar">
+        <div class="svh-tabs" id="ck-years"></div>
+        <span class="pj-tbar-t" id="ck-sum"></span>
+        <button class="btn btn-sm btn-primary" onclick="openCheckUpload()" style="margin-left:auto">↑ 점검표 올리기</button>
+      </div>
+      <div class="sm-months" id="ck-months"></div>
+      <div id="ck-table"></div>
     </div>
     <div class="tab-pane" id="dtab-reports">
       <div class="dev-bar">
@@ -1374,6 +1387,42 @@
 </div>
 
 <!-- 이슈 추가/수정 -->
+<!-- 개인 일정 (대시보드 시간표 빈 곳 클릭): 주간보고서에 안 들어감, 기록을 남김 -->
+<div class="overlay" id="modal-my-event">
+  <div class="modal">
+    <div class="modal-head"><div class="modal-title" id="my-ev-title-h">개인 일정 등록</div><button class="btn btn-sm" onclick="closeModal('modal-my-event')">✕</button></div>
+    <input type="hidden" id="my-ev-id">
+    <div class="grid2">
+      <div class="form-row"><label>날짜 *</label><input type="date" id="my-ev-day"></div>
+      <div class="form-row"><label>구분</label><select id="my-ev-cat"><option>개인 테스트</option><option>사내 업무</option><option>기타</option></select></div>
+    </div>
+    <div class="grid2">
+      <div class="form-row"><label>시작 시간 <span class="en-hint">비우면 종일</span></label><input type="time" id="my-ev-time"></div>
+      <div class="form-row"><label>끝 시간</label><input type="time" id="my-ev-end"></div>
+    </div>
+    <div class="form-row"><label>제목 *</label><input type="text" id="my-ev-title" placeholder="예: PowerVC 이미지 배포 테스트"></div>
+    <div class="form-row"><label>할 내용</label><textarea id="my-ev-memo"></textarea></div>
+    <div class="form-row"><label>기록 <span class="en-hint">한 일 · 결과 · 메모 — 주간보고서에는 들어가지 않습니다</span></label><textarea id="my-ev-record" class="ta-grow" style="min-height:110px"></textarea></div>
+    <div class="form-row"><label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="my-ev-done" style="width:auto"> 완료</label></div>
+    <div class="form-actions">
+      <button class="btn btn-danger" id="my-ev-del" onclick="deleteMyEvent()" style="margin-right:auto">삭제</button>
+      <button class="btn" onclick="closeModal('modal-my-event')">취소</button>
+      <button class="btn btn-primary" onclick="saveMyEvent()">저장</button>
+    </div>
+  </div>
+</div>
+<div class="overlay" id="modal-my-log">
+  <div class="modal" style="width:min(1100px,95vw);max-height:94vh">
+    <div class="modal-head"><div class="modal-title">개인 일정 기록 <span id="my-log-sum" class="dcl-summary"></span></div><button class="btn btn-sm" onclick="closeModal('modal-my-log')">✕</button></div>
+    <div class="my-log-bar">
+      <input type="date" id="my-log-start" onchange="myLogLoad()"> ~ <input type="date" id="my-log-end" onchange="myLogLoad()">
+      <select id="my-log-cat" onchange="myLogLoad()"><option value="">전체 구분</option><option>개인 테스트</option><option>사내 업무</option><option>기타</option></select>
+      <input type="search" id="my-log-q" placeholder="제목·내용·기록 검색" oninput="clearTimeout(window._myLogT);window._myLogT=setTimeout(myLogLoad,300)">
+      <button class="btn btn-primary btn-sm" onclick="openMyEvent('')">+ 개인 일정</button>
+    </div>
+    <div id="my-log-list"></div>
+  </div>
+</div>
 <div class="overlay" id="modal-add-issue">
   <div class="modal">
     <div class="modal-head"><div class="modal-title" id="issue-modal-title">이슈 등록</div><button class="btn btn-sm" onclick="closeModal('modal-add-issue')">✕</button></div>
@@ -2006,7 +2055,7 @@
     </div>
     <div class="form-row"><label>이름 <span class="en-hint" id="ax-name-hint"></span></label>
       <div class="tv-name"><span>t-</span><input type="text" id="ax-name" maxlength="20" placeholder="ha" autocomplete="off" oninput="axNameHint()"></div></div>
-    <div class="form-row"><label>소프트웨어 설치 <span class="en-hint">NIM 서버의 설치 매체로 설치</span></label><div class="ax-sw" id="ax-sw"></div></div>
+    <div class="form-row"><label>소프트웨어 설치 <span class="en-hint">NIM 서버의 설치 매체로 설치 · 제품마다 버전 하나 · <span id="ax-sw-lvl"></span></span></label><div class="ax-sw" id="ax-sw"></div></div>
     <div class="form-row"><label>데이터 디스크 <span class="en-hint" id="ax-data-hint"></span></label>
       <table class="wr-tbl doc-tbl inc-parts tv-disks" id="ax-data-tbl">
         <colgroup><col style="width:44px"><col style="width:110px"><col><col style="width:40px"></colgroup>
@@ -2034,6 +2083,50 @@
   </div>
 </div>
 
+<!-- 점검표 올리기 (29-checkscan.js) -->
+<div class="overlay" id="modal-ck-up">
+  <div class="modal" style="width:min(480px,95vw)">
+    <div class="modal-head"><div class="modal-title">점검표 올리기</div><button class="btn btn-sm" onclick="closeModal('modal-ck-up')">✕</button></div>
+    <div class="form-row"><label>점검 월 *</label><input type="month" id="ck-up-month"></div>
+    <div class="form-row"><label>PDF 파일 * <span class="en-hint">그 달에 이미 있는 점검표와 합쳐 하나로 만듭니다</span></label><input type="file" id="ck-up-file" accept=".pdf,application/pdf" multiple></div>
+    <div class="form-actions">
+      <button class="btn" onclick="closeModal('modal-ck-up')">취소</button>
+      <button class="btn btn-primary" id="ck-up-btn" onclick="saveCheckUpload()">올리기</button>
+    </div>
+  </div>
+</div>
+<!-- 점검표 수집 설정 (29-checkscan.js, routers/checkscan.py) -->
+<div class="overlay" id="modal-scan">
+  <div class="modal" style="width:min(760px,96vw)">
+    <div class="modal-head"><div class="modal-title">점검표 수집</div><button class="btn btn-sm" onclick="closeModal('modal-scan')">✕</button></div>
+    <div class="cp-note" style="margin:0 0 12px">복합기로 스캔한 뒤 공유 폴더에서 파일 이름을 <b>사이트이름_월_점검표.pdf</b> 로 바꿔 두면(예: <code>가나병원_12_점검표.pdf</code>, 같은 달 여러 개면 <code>_점검표_2</code>), <b>[지금 가져오기]</b>를 누르면 <b>NAS 의 <code>저장 폴더/사이트/연도/MM월/</code></b> 에 저장하고, 저장되면 복합기 공유 폴더에서 지웁니다. 같은 달 여러 개(<code>_점검표_1</code>, <code>_2</code>, <code>_3</code>)는 번호 순으로 합쳐 번호를 뗀 <code>…_12월_점검표.pdf</code> 하나로 만듭니다.<br>
+      점검표는 NAS 에만 있고 포털은 사이트 관리 › 점검표 탭에서 NAS 목록을 보여 주고 받게 해 줍니다. 이름이 맞지 않거나 사이트를 못 찾은 파일, NAS 저장에 실패한 파일은 복합기에 그대로 둡니다. 연도는 가져오는 날 기준(1월에 가져온 12월 = 작년), 다른 해면 <code>_2025-12_</code> 처럼 적습니다.</div>
+    <div class="tvs-h">복합기 공유 폴더</div>
+    <div class="form-row"><label>공유 폴더 주소 <span class="en-hint">공유 이름까지만 적으면 그 안의 내 이름 폴더</span></label><input type="text" id="sc-smb" placeholder="\\192.168.0.10\share"></div>
+    <div class="grid2">
+      <div class="form-row"><label>아이디</label><input type="text" id="sc-smb-user" autocomplete="off"></div>
+      <div class="form-row"><label>비밀번호 <span class="en-hint" id="sc-smb-pw-h"></span></label><input type="password" id="sc-smb-pw" autocomplete="new-password"></div>
+    </div>
+    <div class="tvs-h">NAS (Nextcloud) <span class="en-hint">점검표 저장소 — 꼭 필요</span></div>
+    <div class="grid2">
+      <div class="form-row"><label>주소</label><input type="text" id="sc-nas" placeholder="http://nas.example:8080"></div>
+      <div class="form-row"><label>저장 폴더</label><input type="text" id="sc-nas-dir" placeholder="점검표"></div>
+    </div>
+    <div class="grid2">
+      <div class="form-row"><label>아이디</label><input type="text" id="sc-nas-user" autocomplete="off"></div>
+      <div class="form-row"><label>앱 비밀번호 <span class="en-hint" id="sc-nas-pw-h">Nextcloud 개인 설정 › 보안에서 만듦</span></label><input type="password" id="sc-nas-pw" autocomplete="new-password"></div>
+    </div>
+    <div class="tvs-test">
+      <button class="btn btn-sm" onclick="scanTest()" style="margin-left:auto">접속 시험 · 미리 보기</button>
+      <button class="btn btn-sm" onclick="scanRun()">지금 가져오기</button>
+    </div>
+    <div id="sc-out"></div>
+    <div class="form-actions">
+      <button class="btn" onclick="closeModal('modal-scan')">닫기</button>
+      <button class="btn btn-primary" onclick="saveScanSettings(true)">저장</button>
+    </div>
+  </div>
+</div>
 <!-- AIX VM 설정 (관리자, 28-aixvm.js) -->
 <div class="overlay" id="modal-ax-settings">
   <div class="modal" style="width:min(900px,96vw)">
@@ -2089,10 +2182,11 @@
       <div class="form-row"><label>NIM master 이름 <span class="en-hint">VM 이 보는 NIM 서버 호스트 이름</span></label><input type="text" id="axs-nim-master"></div>
       <div class="form-row"><label>NIM master IP <span class="en-hint">VM 과 같은 망</span></label><input type="text" id="axs-nim-mip"></div>
     </div>
-    <div class="tvs-h">소프트웨어 <span class="en-hint">lpp_source 가 비면 '매체 준비 안 됨' · 패치가 있으면 기본 → 패치 순서로 띄어 씀(예 xlc_base_16_1_0 xlc_fp_16_1_0_21) — 첫째는 파일셋 설치, 뒤는 update_all</span></div>
+    <div class="tvs-h">소프트웨어 <span class="en-hint">줄 하나 = 제품 + 버전 — 같은 제품의 다른 버전은 줄을 더 둠(만들 때 제품마다 버전 하나를 고름, 키는 줄마다 다르게) · AIX 버전 = 설치되는 AIX(예 7.2 7.3, 비우면 모두) — 만들 때 고른 이미지에 맞는 것만 보임 · lpp_source 가 비면 '매체 준비 안 됨' · 패치가 있으면 기본 → 패치 순서로 띄어 씀(예 gpfs_base_5_0_4_0 gpfs_fp_5_0_4_4) — 첫째는 파일셋 설치, 뒤는 update_all</span>
+      <button class="btn btn-sm" style="float:right" onclick="axsAddSw()">+ 버전 추가</button></div>
     <table class="wr-tbl doc-tbl inc-parts">
-      <colgroup><col style="width:44px"><col style="width:12%"><col style="width:24%"><col style="width:16%"><col></colgroup>
-      <thead><tr><th class="c">사용</th><th>키</th><th>이름</th><th>lpp_source</th><th>파일셋 (기본 설치본에서, 띄어 씀)</th></tr></thead>
+      <colgroup><col style="width:44px"><col style="width:9%"><col style="width:18%"><col style="width:8%"><col style="width:9%"><col style="width:17%"><col></colgroup>
+      <thead><tr><th class="c">사용</th><th>키</th><th>제품</th><th>버전</th><th title="이 버전이 설치되는 AIX 버전을 띄어 씀(예 7.2 7.3) — 비우면 모든 버전. 만들 때 고른 이미지의 AIX 버전에 맞는 것만 보임">AIX 버전</th><th>lpp_source</th><th>파일셋 (기본 설치본에서, 띄어 씀)</th></tr></thead>
       <tbody id="axs-sw"></tbody>
     </table>
     <div class="form-actions">
@@ -2285,34 +2379,35 @@
 <div class="toast" id="toast"></div>
 
 <!-- 화면 스크립트: static/js/app/ 를 번호 순서대로 (일반 script — 전역 함수 공유, 99-boot 가 마지막). 바꾸면 v 를 함께 올린다 -->
-<script src="/static/js/app/01-core.js?v=236"></script>
-<script src="/static/js/app/02-dashboard.js?v=236"></script>
-<script src="/static/js/app/03-checklist.js?v=236"></script>
-<script src="/static/js/app/04-sites.js?v=236"></script>
-<script src="/static/js/app/05-svc-common.js?v=236"></script>
-<script src="/static/js/app/06-entry.js?v=236"></script>
-<script src="/static/js/app/07-incidents.js?v=236"></script>
-<script src="/static/js/app/08-svc-history.js?v=236"></script>
-<script src="/static/js/app/09-weekly.js?v=236"></script>
-<script src="/static/js/app/10-schedules.js?v=236"></script>
-<script src="/static/js/app/11-projects.js?v=236"></script>
-<script src="/static/js/app/12-technotes.js?v=236"></script>
-<script src="/static/js/app/13-gcal.js?v=236"></script>
-<script src="/static/js/app/14-admin.js?v=236"></script>
-<script src="/static/js/app/15-lab.js?v=236"></script>
-<script src="/static/js/app/16-docs.js?v=236"></script>
-<script src="/static/js/app/17-eos.js?v=236"></script>
-<script src="/static/js/app/18-licenses.js?v=236"></script>
-<script src="/static/js/app/19-project-detail.js?v=236"></script>
-<script src="/static/js/app/20-san.js?v=236"></script>
-<script src="/static/js/app/21-team-report.js?v=236"></script>
-<script src="/static/js/app/22-racks.js?v=236"></script>
-<script src="/static/js/app/23-contracts.js?v=236"></script>
-<script src="/static/js/app/24-rack-print.js?v=236"></script>
-<script src="/static/js/app/25-vulns.js?v=236"></script>
-<script src="/static/js/app/26-testvm.js?v=236"></script>
-<script src="/static/js/app/27-issuedocs.js?v=236"></script>
-<script src="/static/js/app/28-aixvm.js?v=236"></script>
-<script src="/static/js/app/99-boot.js?v=236"></script>
+<script src="/static/js/app/01-core.js?v=244"></script>
+<script src="/static/js/app/02-dashboard.js?v=244"></script>
+<script src="/static/js/app/03-checklist.js?v=244"></script>
+<script src="/static/js/app/04-sites.js?v=244"></script>
+<script src="/static/js/app/05-svc-common.js?v=244"></script>
+<script src="/static/js/app/06-entry.js?v=244"></script>
+<script src="/static/js/app/07-incidents.js?v=244"></script>
+<script src="/static/js/app/08-svc-history.js?v=244"></script>
+<script src="/static/js/app/09-weekly.js?v=244"></script>
+<script src="/static/js/app/10-schedules.js?v=244"></script>
+<script src="/static/js/app/11-projects.js?v=244"></script>
+<script src="/static/js/app/12-technotes.js?v=244"></script>
+<script src="/static/js/app/13-gcal.js?v=244"></script>
+<script src="/static/js/app/14-admin.js?v=244"></script>
+<script src="/static/js/app/15-lab.js?v=244"></script>
+<script src="/static/js/app/16-docs.js?v=244"></script>
+<script src="/static/js/app/17-eos.js?v=244"></script>
+<script src="/static/js/app/18-licenses.js?v=244"></script>
+<script src="/static/js/app/19-project-detail.js?v=244"></script>
+<script src="/static/js/app/20-san.js?v=244"></script>
+<script src="/static/js/app/21-team-report.js?v=244"></script>
+<script src="/static/js/app/22-racks.js?v=244"></script>
+<script src="/static/js/app/23-contracts.js?v=244"></script>
+<script src="/static/js/app/24-rack-print.js?v=244"></script>
+<script src="/static/js/app/25-vulns.js?v=244"></script>
+<script src="/static/js/app/26-testvm.js?v=244"></script>
+<script src="/static/js/app/27-issuedocs.js?v=244"></script>
+<script src="/static/js/app/28-aixvm.js?v=244"></script>
+<script src="/static/js/app/29-checkscan.js?v=244"></script>
+<script src="/static/js/app/99-boot.js?v=244"></script>
 </body>
 </html>

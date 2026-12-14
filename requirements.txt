@@ -13,6 +13,8 @@ slack_sdk>=3.49,<4          # 테스트 VM 슬랙 봇 (Socket Mode, routers/slac
 lxml>=5,<7
 mammoth>=1.13,<2          # 이슈 문서 워드 → HTML 보기 (routers/issuedocs.py)
 alembic>=1.13,<2
+pypdf>=6,<7              # 점검표 월간 PDF 합치기 (routers/checkscan.py)
+smbprotocol>=1.13,<2      # 복합기 공유 폴더(SMB) 읽기 (routers/checkscan.py)
 # 보안 최소 버전 (2026-12-06 pip-audit: 이보다 낮으면 알려진 취약점)
 starlette>=1.3.1,<2
 anyio>=4.14.2

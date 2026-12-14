@@ -43,7 +43,7 @@ DEFAULTS = {
     "url": "https://192.168.0.199", "account_id": "", "project": "ibm-default", "cert": "",
     "network": "TEST-VM VLAN2",
     # 이미지: 풀마다 이미지 id (풀의 이미지 = 이미지 볼륨을 그 풀 템플릿으로 복제해 등록한 것 — 기획서 12장)
-    "images": [],                    # [{"key", "name", "pools": {"SourcePool": "<id>", …}, "enabled"}]
+    "images": [],                    # [{"key", "name", "aix"(AIX 버전 7.2 — 비면 이름에서 어림), "pools": {"SourcePool": "<id>", …}, "enabled"}]
     "pools": [{"key": "SourcePool", "name": "SourcePool", "vtype": "testvm SourcePool"},
               {"key": "DestPool", "name": "DestPool", "vtype": "testvm DestPool"}],
     "sizes": [{"key": "tiny", "name": "tiny", "flavor": "tiny", "cores": 1, "mem_gb": 4},
@@ -53,18 +53,19 @@ DEFAULTS = {
     "disks": {"data_max_count": 4, "data_max_gb": 100, "data_total_gb": 200,
               "shared_max_count": 4, "shared_max_gb": 100, "shared_total_gb": 200},
     "nim": {"account_id": "", "host": "", "master": "", "master_ip": ""},
-    # NIM cust 로 설치할 소프트웨어 — lpp_source 가 비면 '매체 준비 안 됨'(고를 수 없음)
+    # NIM cust 로 설치할 소프트웨어 — 줄 하나 = 제품 + 버전(같은 제품의 다른 버전은 줄을 더 둠, 키는 줄마다 달라야). lpp_source 가 비면 '매체 준비 안 됨'
+    # aix = 설치되는 AIX 버전들 띄어 씀(비면 모두) — 만들 때 고른 이미지의 AIX 버전에 맞는 것만 보이고 고를 수 있음
     "software": [
-        {"key": "powerha", "name": "IBM PowerHA SystemMirror", "lpp_source": "", "enabled": True,
+        {"key": "powerha", "name": "IBM PowerHA SystemMirror", "product": "IBM PowerHA SystemMirror", "version": "", "lpp_source": "", "enabled": True,
          "filesets": "cluster.es.server cluster.es.client cluster.es.cspoc cluster.es.nfs cluster.license cluster.adt.es "
                      "cluster.man.en_US.es.data cluster.msg.en_US.es"},
-        {"key": "scale", "name": "IBM Storage Scale", "lpp_source": "", "enabled": True,
+        {"key": "scale", "name": "IBM Storage Scale", "product": "IBM Storage Scale", "version": "", "lpp_source": "", "enabled": True,
          "filesets": "gpfs.base gpfs.ext gpfs.gskit gpfs.msg.en_US gpfs.license.std gpfs.compression gpfs.docs.data"},
-        {"key": "protector", "name": "IBM Storage Protector 클라이언트", "lpp_source": "", "enabled": True,
+        {"key": "protector", "name": "IBM Storage Protector 클라이언트", "product": "IBM Storage Protector 클라이언트", "version": "", "lpp_source": "", "enabled": True,
          "filesets": "GSKit8.gskcrypt64.ppc.rte GSKit8.gskssl64.ppc.rte tivoli.tsm.client.api.64bit "
                      "tivoli.tsm.client.ba.64bit.base tivoli.tsm.client.ba.64bit.common tivoli.tsm.client.ba.64bit.image "
                      "tivoli.tsm.filepath.rte"},
-        {"key": "openxlc", "name": "IBM XL C/C++", "lpp_source": "", "enabled": True,
+        {"key": "openxlc", "name": "IBM XL C/C++", "product": "IBM XL C/C++", "version": "", "lpp_source": "", "enabled": True,
          "filesets": "xlCcmp.16.1.0 xlCcmp.16.1.0.lib xlCcmp.16.1.0.license xlCcmp.16.1.0.ndi xlCcmp.16.1.0.tools "
                      "xlccmp.16.1.0 xlccmp.16.1.0.lib xlccmp.16.1.0.license xlccmp.16.1.0.ndi xlC.rte xlC.aix61.rte "
                      "xlC.adt.include xlC.msg.en_US.rte libc++.rte xlmass.9.1.0 xlsmp.rte xlsmp.aix61.rte xlsmp.msg.en_US.rte"},
@@ -129,14 +130,57 @@ def _sw_ok(s: dict) -> bool:
     return bool(s.get("enabled") and lpp_list(s.get("lpp_source")))
 
 
+_VER_TAIL = re.compile(r"^(.*?)\s+v?(\d+(?:\.\d+)+)$")
+
+
+def sw_product(s: dict) -> tuple:
+    """소프트웨어 줄 = 제품 + 버전 하나 (같은 제품의 다른 버전은 줄을 더 둠 — 만들 때 제품마다 버전 하나를 고름, 2026-12-14).
+    예전 설정(제품·버전 칸 없음)은 이름 끝의 버전 숫자를 떼어 씀: 'IBM Storage Scale 5.0.4' → ('IBM Storage Scale', '5.0.4')."""
+    prod, ver = (s.get("product") or "").strip(), (s.get("version") or "").strip()
+    if not prod:
+        m = _VER_TAIL.match((s.get("name") or "").strip())
+        prod, ver = (m.group(1), ver or m.group(2)) if m else ((s.get("name") or s.get("key") or "").strip(), ver)
+    return prod, ver
+
+
+_AIX_LVL = re.compile(r"^\d\.\d$")
+
+
+def image_level(i: dict) -> str:
+    """이미지의 AIX 버전(예 '7.2') — 설정 칸 aix, 비면 이름에서 어림('AIX 7.2 …' 또는 '7200-05-12' → 7.2)."""
+    v = str(i.get("aix") or "").strip()
+    if v:
+        return v
+    n = i.get("name") or ""
+    m = re.search(r"AIX\s*v?(\d)\.(\d)", n, re.I) or re.search(r"\b(\d)(\d)00-\d\d", n)
+    return f"{m.group(1)}.{m.group(2)}" if m else ""
+
+
+def sw_levels(s: dict) -> list:
+    """소프트웨어 줄이 설치되는 AIX 버전들(설정 칸 aix 를 띄어 씀) — 비면 모든 버전."""
+    return str(s.get("aix") or "").replace(",", " ").split()
+
+
+def sw_fits(s: dict, level: str) -> bool:
+    lv = sw_levels(s)
+    return not lv or not level or level in lv
+
+
+def sw_name(s: dict) -> str:
+    prod, ver = sw_product(s)
+    return f"{prod} {ver}".strip() if (s.get("product") or "").strip() else (s.get("name") or prod)
+
+
 def options(cfg: dict) -> dict:
     p = cfg["powervc"]
     pools = {x["key"]: x for x in p["pools"]}
-    return {"images": [{"key": i["key"], "name": i["name"], "pools": [k for k, v in (i.get("pools") or {}).items() if v and k in pools]}
+    return {"images": [{"key": i["key"], "name": i["name"], "aix": image_level(i),
+                        "pools": [k for k, v in (i.get("pools") or {}).items() if v and k in pools]}
                        for i in p["images"] if i.get("enabled")],
             "pools": [{"key": x["key"], "name": x["name"]} for x in p["pools"]],
             "sizes": p["sizes"], "disks": p["disks"], "set_max": p["set_max"], "boot_min": p["boot_min"],
-            "software": [{"key": s["key"], "name": s["name"], "ready": _sw_ok(s) and nim_ready(cfg)} for s in p["software"]]}
+            "software": [{"key": s["key"], "name": sw_name(s), "product": sw_product(s)[0], "version": sw_product(s)[1],
+                          "aix": sw_levels(s), "ready": _sw_ok(s) and nim_ready(cfg)} for s in p["software"]]}
 
 
 # ── 요청 ─────────────────────────────────────────
@@ -179,13 +223,20 @@ def request(db, eng_id: str, name: str, image: str, pool: str, size: str, count:
         count = 0
     if not 1 <= count <= int(p["set_max"]):
         raise HTTPException(400, f"VM 수는 1~{p['set_max']}대입니다")
-    sw = []
+    sw, prods = [], {}
     for k in software or []:
         s = _find(p["software"], k)
         if not s:
             raise HTTPException(400, "고를 수 없는 소프트웨어입니다")
         if not _sw_ok(s) or not nim_ready(cfg):
-            raise HTTPException(400, f"{s['name']} 은(는) NIM 설치 매체가 아직 준비되지 않았습니다")
+            raise HTTPException(400, f"{sw_name(s)} 은(는) NIM 설치 매체가 아직 준비되지 않았습니다")
+        lvl = image_level(img)
+        if not sw_fits(s, lvl):
+            raise HTTPException(400, f"{sw_name(s)} 은(는) AIX {lvl} 에 설치할 수 없는 버전입니다 (설치 가능: AIX {', '.join(sw_levels(s))})")
+        prod = sw_product(s)[0]
+        if prods.get(prod, k) != k:
+            raise HTTPException(400, f"{prod} 은(는) 버전 하나만 고를 수 있습니다")
+        prods[prod] = k
         if k not in sw:
             sw.append(k)
     data, shared = _check_disks(p, data_disks, shared_disks)
@@ -215,7 +266,7 @@ def request(db, eng_id: str, name: str, image: str, pool: str, size: str, count:
 
 
 def software_names(cfg: dict, tv: TestVM) -> list:
-    return [(_find(cfg["powervc"]["software"], k) or {"name": k})["name"] for k in _jl(tv.software)]
+    return [sw_name(_find(cfg["powervc"]["software"], k) or {"name": k}) for k in _jl(tv.software)]
 
 
 def lab_memo(tv: TestVM, cfg: dict) -> str:
@@ -513,7 +564,7 @@ def _nim_define(db, tv: TestVM, cfg: dict):
         if not lpps or not all(LPP_RE.match(x) for x in lpps) or not FS_RE.match(s.get("filesets") or "all"):
             raise powervc.PvcError(f"소프트웨어 '{k}' 설정이 맞지 않습니다 (관리자 설정)")
         for i, lpp in enumerate(lpps):
-            lines.append(f"echo '== {s['name']} ({lpp})'")
+            lines.append(f"echo '== {sw_name(s)} ({lpp})'")
             what = (f"-a filesets={shlex.quote(s.get('filesets') or 'all')}" if i == 0
                     else "-a fixes=update_all")          # 패치: 깔린 파일셋을 그 매체의 레벨로
             lines.append(f"nim -o cust -a lpp_source={lpp} {what} "
@@ -649,7 +700,11 @@ def clean_settings(d: dict, cur: dict) -> dict:
             pools = {k: str(v).strip() for k, v in (x.get("pools") or {}).items() if k in keys and str(v or "").strip()}
             if any(not re.fullmatch(r"[0-9a-f\-]{36}", v) for v in pools.values()):
                 raise ValueError("이미지 id 는 PowerVC 이미지 id(36자)")
-            out["images"].append({"key": key, "name": str(x.get("name") or key).strip(), "pools": pools, "enabled": bool(x.get("enabled"))})
+            lvl = str(x.get("aix") or "").strip()
+            if lvl and not _AIX_LVL.match(lvl):
+                raise ValueError("이미지의 AIX 버전은 7.2 처럼 씀")
+            out["images"].append({"key": key, "name": str(x.get("name") or key).strip(), "aix": lvl, "pools": pools,
+                                  "enabled": bool(x.get("enabled"))})
         if len({x["key"] for x in out["images"]}) != len(out["images"]):
             raise ValueError("이미지 키가 겹칩니다")
     if "sizes" in d:
@@ -682,8 +737,18 @@ def clean_settings(d: dict, cur: dict) -> dict:
                 raise ValueError("lpp_source 이름은 영문·숫자·._- 만 (기본 → 패치 순서로 띄어 써서 5개까지)")
             if not FS_RE.match(fs):
                 raise ValueError("파일셋은 영문·숫자·._+-* 와 띄어쓰기만")
-            sw.append({"key": key, "name": str(s.get("name") or key).strip(), "lpp_source": lpp, "filesets": fs,
-                       "enabled": bool(s.get("enabled"))})
+            prod, ver = sw_product(s)
+            if not prod:
+                raise ValueError(f"소프트웨어 '{key}' 의 제품 이름을 쓰세요")
+            if ver and not re.fullmatch(r"[A-Za-z0-9._\-]{1,20}", ver):
+                raise ValueError("버전은 영문·숫자·._- 만 (예 5.0.4.4)")
+            lv = sw_levels(s)
+            if any(not _AIX_LVL.match(x) for x in lv):
+                raise ValueError("소프트웨어의 AIX 버전은 7.1 7.2 처럼 띄어 씀 (비우면 모든 버전)")
+            sw.append({"key": key, "name": f"{prod} {ver}".strip(), "product": prod, "version": ver, "aix": " ".join(lv), "lpp_source": lpp,
+                       "filesets": fs, "enabled": bool(s.get("enabled"))})
+        if len({x["key"] for x in sw}) != len(sw):
+            raise ValueError("소프트웨어 키가 겹칩니다 — 버전마다 다른 키를 쓰세요")
         out["software"] = sw
     return out
 

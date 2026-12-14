@@ -689,8 +689,8 @@ def list_reports(eng_id: str, site_id: str, db: Session = Depends(get_db)):
     _get_valid_site(eng_id, site_id, db)
     return [{"id": r.id, "filename": r.filename, "size": r.size, "uploaded_at": r.uploaded_at,
              "category": r.category or "점검표"}
-            for r in db.query(Report).filter(Report.site_id == site_id)
-                       .order_by(Report.uploaded_at.desc()).all()]
+            for r in db.query(Report).filter(Report.site_id == site_id, (Report.kind == "") | Report.kind.is_(None))
+                       .order_by(Report.uploaded_at.desc()).all()]   # 점검표 보관(원본·월간)은 점검표 탭(checkscan)
 
 @router.post("/{site_id}/reports")
 def upload_report(eng_id: str, site_id: str, file: UploadFile = File(...), category: str = Form("점검표"),

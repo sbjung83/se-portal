@@ -10,6 +10,7 @@ async function renderDashboard(){
   ]);
   _dashData = d;
   _allIssues = d.issues_all || d.issues || [];
+  await loadMyEvents();
   _dashHead(d);
 
   (d.week?.schedules || []).forEach(x => { _schedById[x.id] = x; });
@@ -56,6 +57,7 @@ const WK_KIND = {
   sched: {label:'점검',     cls:'wk-sched'},
   plan:  {label:'기술지원', cls:'wk-plan'},
   inc:   {label:'장애',     cls:'wk-inc'},
+  my:    {label:'개인',     cls:'wk-my'},
   cl:    {label:'체크',     cls:'wk-cl'},
 };
 let _dashWeekTab = 'this';
@@ -242,12 +244,16 @@ function renderDashWeek(){
       open:`openEditIncident('${i.id}')`});
   });
   const incs = isNext ? [] : w.incidents.filter(i => i.status !== '완료' && (!_occ(i) || _occ(i) <= today));
+  // 개인 일정(개인 테스트·사내 업무): 주간보고서에 안 들어감, 지연 표시 없음. 누르면 개인 일정 창
+  _myEvents.filter(x => inRange(x.day)).forEach(x => items.push({kind:'my', my:x.category, done:x.done, day:x.day, time:x.time, title:x.title, site:x.category + (x.record ? ' · 기록 있음' : ''),
+    check:`<input type="checkbox" class="wk-check" ${x.done?'checked':''} title="${x.done?'완료 취소':'완료'}" onclick="event.stopPropagation()" onchange="myEvDone('${x.id}',this)">`,
+    open:`openMyEvent('${x.id}')`}));
 
   // 일정 칸(카드): 체크박스 · 구분 · 시간 / 제목 / 사이트. 누르면 입력 창
   const card = it => `
     <div class="kb-ev k-${it.kind} ${it.open?'clickable':''} ${it.done?'done':''} ${it.lateTag?'late':''}" ${it.open?`onclick="${it.open}"`:''}
          title="${esc(it.title + (it.note ? ' — ' + it.note : '') + (it.site ? '\n' + it.site : ''))}">
-      <div class="kb-ev-top">${it.check || ''}<span class="kb-k">${WK_KIND[it.kind].label}${it.time ? ` · ${esc(it.time)}` : ''}</span>${it.lateTag ? '<span class="badge b-red">지연</span>' : ''}${it.extra || ''}</div>
+      <div class="kb-ev-top">${it.check || ''}<span class="kb-k">${it.my || WK_KIND[it.kind].label}${it.time ? ` · ${esc(it.time)}` : ''}</span>${it.lateTag ? '<span class="badge b-red">지연</span>' : ''}${it.extra || ''}</div>
       <b>${esc(it.title)}</b>
       <small>${esc(it.site || '-')}</small>
     </div>`;
@@ -271,13 +277,89 @@ function renderDashWeek(){
     const past = day < today, wd = new Date(sy, sm-1, sd+n).getDay();
     cols.push(`<div class="kb-day ${day === today ? 'today' : ''} ${past ? 'past' : ''} ${wd === 0 || wd === 6 ? 'wkend' : ''}">
       <div class="kb-dh"><b>${Number(day.slice(8))}</b><span>${_WD[wd]}</span>${day === today ? '<em>오늘</em>' : ''}</div>
-      <div class="kb-evs">${its.map(it => card({...it, lateTag: past && !it.done})).join('')}</div>
+      <div class="kb-evs" onclick="if(event.target===this)openMyEvent('', '${day}')" title="빈 곳을 누르면 개인 일정(개인 테스트·사내 업무) 등록">${its.map(it => card({...it, lateTag: past && !it.done && it.kind !== 'my'})).join('')}</div>
     </div>`);
   }
   el.innerHTML = cols.join('');
   const total = incs.length + late.length + shown;
   $('dash-week-cnt').innerHTML = isNext ? (total ? `${total}건` : '일정 없음') : '';   // 이번 주 건수는 머리말(#dash-sub)에
   if($('dash-sub') && !isNext) $('dash-sub').innerHTML = total ? `<span class="dash-h-dot"></span>이번 주 ${total}건 중 ${doneCnt}건 완료` : '';
+}
+
+// ── 개인 일정 (routers/personal.py): 시간표 빈 곳을 눌러 개인 테스트·사내 업무 등록. 주간보고서에 안 들어가고 '기록'을 남김 ──
+let _myEvents = [];
+async function loadMyEvents(){
+  const w = _dashData?.week; if(!w) { _myEvents = []; return; }
+  const [y, m, d] = (w.this_end || w.end).split('-').map(Number);
+  const start = w.this_start || _ymd(new Date(y, m-1, d-6)), end = _ymd(new Date(y, m-1, d+7));
+  try { _myEvents = await api.get(`/api/engineers/${ENG_ID}/personal-events?start=${start}&end=${end}`); } catch(e) { _myEvents = []; }
+  if(!Array.isArray(_myEvents)) _myEvents = [];
+}
+let _myEvCache = {};
+function openMyEvent(id, day){
+  const x = id ? (_myEvCache[id] || _myEvents.find(e => e.id === id)) : null;
+  if(id && !x) return;
+  $('my-ev-title-h').textContent = x ? '개인 일정 수정' : '개인 일정 등록';
+  $('my-ev-id').value = x ? x.id : '';
+  $('my-ev-day').value = x ? x.day : (day || _ymd(new Date()));
+  $('my-ev-time').value = x ? x.time : '';
+  $('my-ev-end').value = x ? x.end_time : '';
+  $('my-ev-cat').value = x ? x.category : '개인 테스트';
+  $('my-ev-title').value = x ? x.title : '';
+  $('my-ev-memo').value = x ? x.memo : '';
+  $('my-ev-record').value = x ? x.record : '';
+  $('my-ev-done').checked = x ? x.done : false;
+  $('my-ev-del').style.display = x ? '' : 'none';
+  openModal('modal-my-event');
+  setTimeout(() => $('my-ev-title').focus(), 50);
+}
+async function _myEvAfter(){
+  if($('page-dashboard').classList.contains('active')){ await loadMyEvents(); renderDashWeek(); }
+  if($('modal-my-log').classList.contains('open')) myLogLoad();
+}
+async function saveMyEvent(){
+  const id = $('my-ev-id').value;
+  const body = {day: $('my-ev-day').value, time: $('my-ev-time').value, end_time: $('my-ev-end').value, category: $('my-ev-cat').value,
+    title: $('my-ev-title').value.trim(), memo: $('my-ev-memo').value, record: $('my-ev-record').value, done: $('my-ev-done').checked};
+  if(!body.title) return toast('제목을 입력하세요');
+  if(!body.day) return toast('날짜를 입력하세요');
+  try { await _apiSend(id ? 'PATCH' : 'POST', `/api/engineers/${ENG_ID}/personal-events${id ? '/' + id : ''}`, body); }
+  catch(e) { return toast(e.message); }
+  closeModal('modal-my-event'); toast(id ? '수정했습니다' : '개인 일정을 등록했습니다');
+  _myEvAfter();
+}
+async function deleteMyEvent(){
+  const id = $('my-ev-id').value; if(!id || !confirm('이 개인 일정을 삭제할까요? 남긴 기록도 함께 지워집니다.')) return;
+  try { await _apiSend('DELETE', `/api/engineers/${ENG_ID}/personal-events/${id}`); } catch(e) { return toast(e.message); }
+  closeModal('modal-my-event'); toast('삭제했습니다'); _myEvAfter();
+}
+async function myEvDone(id, el){
+  try { await _apiSend('PATCH', `/api/engineers/${ENG_ID}/personal-events/${id}`, {done: el.checked}); }
+  catch(e) { el.checked = !el.checked; return toast(e.message); }
+  _myEvAfter();
+}
+// 개인 일정 기록 창: 기간·구분·검색으로 지난 개인 일정과 남긴 기록을 본다
+function openMyLog(){
+  const t = new Date();
+  if(!$('my-log-start').value){ $('my-log-start').value = _ymd(new Date(t.getFullYear(), t.getMonth() - 2, 1)); $('my-log-end').value = _ymd(new Date(t.getFullYear(), t.getMonth() + 1, 0)); }
+  openModal('modal-my-log'); myLogLoad();
+}
+async function myLogLoad(){
+  const p = new URLSearchParams({start: $('my-log-start').value, end: $('my-log-end').value, category: $('my-log-cat').value, q: $('my-log-q').value.trim()});
+  let rows = [];
+  try { rows = await api.get(`/api/engineers/${ENG_ID}/personal-events?${p}`); } catch(e) {}
+  if(!Array.isArray(rows)) rows = [];
+  _myEvCache = Object.fromEntries(rows.map(r => [r.id, r]));
+  $('my-log-sum').textContent = `${rows.length}건`;
+  $('my-log-list').innerHTML = rows.length ? `<div class="cl-panel"><table class="cl-table">
+    <thead><tr><th style="width:120px">날짜</th><th style="width:92px">구분</th><th>제목 · 내용</th><th style="width:40%">기록</th><th class="c" style="width:60px">완료</th></tr></thead>
+    <tbody>${rows.map(r => `<tr class="clickable" onclick="openMyEvent('${r.id}')">
+      <td class="mono">${esc(r.day)}${r.time ? `<br><small class="eos-muted">${esc(r.time)}${r.end_time ? '~' + esc(r.end_time) : ''}</small>` : ''}</td>
+      <td><span class="badge b-gray">${esc(r.category)}</span></td>
+      <td><b>${esc(r.title)}</b>${r.memo ? `<div class="my-log-txt">${esc(r.memo)}</div>` : ''}</td>
+      <td>${r.record ? `<div class="my-log-txt">${esc(r.record)}</div>` : '<span class="eos-muted">-</span>'}</td>
+      <td class="c">${r.done ? '<span class="badge b-green">완료</span>' : '<span class="badge b-gray">예정</span>'}</td></tr>`).join('')}</tbody></table></div>`
+    : '<div class="empty">해당 기간에 개인 일정이 없습니다</div>';
 }
 
 // 이번 주 일정의 점검 체크박스: 체크하면 완료, 풀면 예정으로 되돌림

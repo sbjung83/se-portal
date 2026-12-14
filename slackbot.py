@@ -411,9 +411,10 @@ def aix_view(cfg: dict, quota: str) -> dict:
              {"text": {"type": "plain_text", "text": "IP 1개 더 잡아 두기 (세트만 — PowerHA 서비스 IP 등, VM 에는 설정 안 함)"}, "value": "1"}]}},
     ]
     if ready:
-        blocks.append({"type": "input", "block_id": "sw", "optional": True, "label": {"type": "plain_text", "text": "설치할 소프트웨어 (NIM)"},
+        blocks.append({"type": "input", "block_id": "sw", "optional": True, "label": {"type": "plain_text", "text": "설치할 소프트웨어 (NIM)"}, "hint": {"type": "plain_text", "text": "괄호 = 설치되는 AIX 버전 — 고른 이미지에 맞는 것만, 제품마다 버전 하나"},
                        "element": {"type": "checkboxes", "action_id": "v", "options": [
-                           {"text": {"type": "plain_text", "text": x["name"][:75]}, "value": x["key"]} for x in ready]}})
+                           {"text": {"type": "plain_text", "text": (x["name"] + (f" (AIX {'·'.join(x['aix'])})" if x["aix"] else ""))[:75]},
+                            "value": x["key"]} for x in ready]}})
     blocks += [
         {"type": "input", "block_id": "memo", "optional": True, "label": {"type": "plain_text", "text": "메모"},
          "element": {"type": "plain_text_input", "action_id": "v", "max_length": 300}},
@@ -616,9 +617,9 @@ def handle_submit(db, web, p: dict):
     return None
 
 
-AIX_ERR = (("2대 이상", "count"), ("풀에 준비된", "pool"), ("풀", "pool"), ("이미지", "image"), ("데이터 디스크", "data"),
+AIX_ERR = (("설치할 수 없는", "sw"), ("2대 이상", "count"), ("풀에 준비된", "pool"), ("풀", "pool"), ("이미지", "image"), ("데이터 디스크", "data"),
            ("공유 디스크", "shared"), ("VM 수", "count"), ("한 사람당", "count"), ("전체", "count"), ("세트 이름", "name"),
-           ("매체", "sw"), ("소프트웨어", "sw"), ("크기", "size"), ("이름", "name"))
+           ("매체", "sw"), ("버전 하나만", "sw"), ("소프트웨어", "sw"), ("크기", "size"), ("이름", "name"))
 
 
 def _aix_submit(db, web, u, view: dict):

@@ -347,6 +347,53 @@ def test_pvc_down_does_not_block_proxmox(db, eng, cfg, monkeypatch):
     assert p.step == "cloning" and a.step == "pvc_deploy" and a.status == "만드는 중"
 
 
+def test_software_versions(db, eng, cfg, pvc, ssh):
+    """같은 제품의 여러 버전(줄마다 키): 만들 때 제품마다 하나만, 고른 버전의 lpp_source 로 설치. 예전 이름 '제품 버전' 은 떼어 읽음."""
+    c = testvm.load_settings(db)
+    c["powervc"]["software"] = aix.clean_settings({"software": [
+        {"key": "scale504", "name": "IBM Storage Scale 5.0.4", "lpp_source": "gpfs_base_5_0_4_0 gpfs_fp_5_0_4_4",
+         "filesets": "gpfs.base", "enabled": True},                                        # 예전 형식 (제품·버전 칸 없음)
+        {"key": "scale423", "product": "IBM Storage Scale", "version": "4.2.3.8",
+         "lpp_source": "gpfs_base_4_2_3_0 gpfs_fp_4_2_3_8", "filesets": "gpfs.base", "enabled": True}]}, c["powervc"])["software"]
+    testvm.save_settings(db, c)
+    o = {s["key"]: s for s in aix.options(testvm.load_settings(db))["software"]}
+    assert (o["scale504"]["product"], o["scale504"]["version"]) == ("IBM Storage Scale", "5.0.4")
+    assert o["scale423"]["name"] == "IBM Storage Scale 4.2.3.8" and o["scale423"]["ready"]
+    with pytest.raises(HTTPException, match="버전 하나만"):
+        aix.request(db, eng.id, "gp", "aix72512", "SourcePool", "tiny", software=["scale504", "scale423"])
+    tv = aix.request(db, eng.id, "gp", "aix72512", "SourcePool", "tiny", software=["scale423"])[0]
+    assert aix.software_names(testvm.load_settings(db), tv) == ["IBM Storage Scale 4.2.3.8"]
+    _run(db, pvc, 8)
+    cust = " ".join(c for h, c in ssh.cmds if "nim -o cust" in c)
+    assert "lpp_source=gpfs_base_4_2_3_0 " in cust and "gpfs_5_0_4" not in cust
+    with pytest.raises(ValueError, match="겹칩니다"):
+        aix.clean_settings({"software": [{"key": "scale1", "product": "S", "lpp_source": "a"}, {"key": "scale1", "product": "S", "lpp_source": "b"}]},
+                           c["powervc"])
+
+
+def test_software_fits_aix_level(db, eng, cfg, pvc, ssh):
+    """이미지의 AIX 버전(칸 aix, 비면 이름에서 어림)에 맞는 소프트웨어 버전만 — 아니면 400, 비운 aix = 모든 버전."""
+    c = testvm.load_settings(db)
+    p = c["powervc"]
+    p["images"].append({"key": "aix71", "name": "AIX 7100-05-10", "pools": {"SourcePool": "img-71"}, "enabled": True})
+    p["software"] = aix.clean_settings({"software": [
+        {"key": "scale423", "product": "IBM Storage Scale", "version": "4.2.3.8", "aix": "7.1 7.2", "lpp_source": "gpfs_base_4_2_3_0", "enabled": True},
+        {"key": "scale504", "product": "IBM Storage Scale", "version": "5.0.4.4", "aix": "7.2,7.3", "lpp_source": "gpfs_base_5_0_4_0", "enabled": True},
+        {"key": "xlc", "product": "IBM XL C/C++", "version": "16.1", "aix": "", "lpp_source": "xlc_base_16_1_0", "enabled": True}]}, p)["software"]
+    testvm.save_settings(db, c)
+    o = aix.options(testvm.load_settings(db))
+    assert {i["key"]: i["aix"] for i in o["images"]} == {"aix72512": "7.2", "aix71": "7.1"}
+    assert {s["key"]: s["aix"] for s in o["software"]} == {"scale423": ["7.1", "7.2"], "scale504": ["7.2", "7.3"], "xlc": []}
+    with pytest.raises(HTTPException, match="AIX 7.1 에 설치할 수 없는"):
+        aix.request(db, eng.id, "g71", "aix71", "SourcePool", "tiny", software=["scale504"])
+    assert aix.request(db, eng.id, "g71", "aix71", "SourcePool", "tiny", software=["scale423", "xlc"])
+    with pytest.raises(ValueError):
+        aix.clean_settings({"software": [{"key": "x1", "product": "X", "aix": "7"}]}, p)
+    with pytest.raises(ValueError):
+        aix.clean_settings({"images": [{"key": "k1", "aix": "seven"}]}, p)
+    assert aix.clean_settings({"images": [{"key": "k1", "name": "새 이미지", "aix": "7.3"}]}, p)["images"][0]["aix"] == "7.3"
+
+
 def test_settings_clean(db, eng, cfg):
     cur = testvm.load_settings(db)["powervc"]
     out = aix.clean_settings({"images": [{"key": "aix72512", "name": "x", "pools": {"SourcePool": "68cce8b8-17ae-48a3-9176-944fc8ec66c2",

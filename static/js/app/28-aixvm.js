@@ -13,15 +13,35 @@ function openAxAdd(){
   $('ax-count').innerHTML = Array.from({length: o.set_max}, (_, i) => i + 1).map(n =>
     `<option value="${n}" ${n > left ? 'disabled' : ''}>${n === 1 ? '1대' : `${n}대 세트 (클러스터 시험)`}${n > left ? ' — 한도 초과' : ''}</option>`).join('');
   $('ax-count-hint').textContent = `내 AIX VM ${q.mine}/${q.per_user}대`;
-  $('ax-sw').innerHTML = o.software.map(s => `<label class="nt-chk${s.ready ? '' : ' ax-off'}" title="${s.ready ? 'NIM 의 설치 매체로 nim -o cust' : 'NIM 서버에 설치 매체(lpp_source)가 아직 없음 — 관리자 설정'}">
-      <input type="checkbox" value="${esc(s.key)}" ${s.ready ? '' : 'disabled'}> ${esc(s.name)}${s.ready ? '' : ' <span class="en-hint">매체 준비 안 됨</span>'}</label>`).join('');
+  $('ax-sw').innerHTML = '';
   $('ax-name').value = ''; $('ax-memo').value = ''; $('ax-vip').checked = false;
   $('ax-data').innerHTML = ''; $('ax-shared').innerHTML = '';
   axImageChanged();
   openModal('modal-ax-add');
   setTimeout(() => $('ax-name').focus(), 50);
 }
+// 소프트웨어: 제품마다 한 줄 — 체크 + 버전 고르기. 고른 이미지의 AIX 버전에 설치되는 버전만(sw.aix 가 비면 모두),
+// 매체가 준비된 것만 고를 수 있음. 이미지를 바꿔도 같은 제품의 체크·버전은 가능하면 그대로 둠.
+function axSwDraw(){
+  const o = _axOpt(), img = o.images.find(i => i.key === $('ax-image').value) || {}, lvl = img.aix || '';
+  const was = {};
+  $('ax-sw').querySelectorAll('input[type=checkbox]').forEach(c => { was[c.dataset.p] = {on: c.checked, v: $('ax-sw-v' + c.dataset.i)?.value}; });
+  const prods = [];
+  o.software.forEach(x => { let g = prods.find(p => p.product === x.product); if(!g) prods.push(g = {product: x.product, vers: []}); g.vers.push(x); });
+  $('ax-sw').innerHTML = prods.map((g, i) => {
+    const fit = g.vers.filter(v => !lvl || !(v.aix || []).length || v.aix.includes(lvl)), ok = fit.filter(v => v.ready);
+    const why = !fit.length ? `AIX ${lvl} 용 버전 없음` : !ok.length ? '매체 준비 안 됨' : '';
+    const w = was[g.product] || {}, pick = ok.some(v => v.key === w.v) ? w.v : ok[0]?.key;
+    const ver = ok.length > 1
+      ? `<select id="ax-sw-v${i}" class="ax-sw-ver" onclick="event.stopPropagation()">${ok.map(v => `<option value="${esc(v.key)}" ${v.key === pick ? 'selected' : ''}>${esc(v.version || v.name)}</option>`).join('')}</select>`
+      : ok.length ? `<span class="en-hint">${esc(ok[0].version)}</span><input type="hidden" id="ax-sw-v${i}" value="${esc(ok[0].key)}">` : `<span class="en-hint">${why}</span>`;
+    return `<label class="nt-chk${why ? ' ax-off' : ''}" title="${why ? (fit.length ? 'NIM 서버에 설치 매체(lpp_source)가 아직 없음 — 관리자 설정' : `이 제품은 AIX ${esc(lvl)} 에 설치되는 버전이 설정에 없음`) : 'NIM 의 설치 매체로 nim -o cust'}">
+      <input type="checkbox" data-i="${i}" data-p="${esc(g.product)}" ${why ? 'disabled' : w.on ? 'checked' : ''}> ${esc(g.product)} ${ver}</label>`;
+  }).join('');
+  $('ax-sw-lvl').textContent = lvl ? `AIX ${lvl} 에 설치되는 버전만` : '';
+}
 function axImageChanged(){
+  axSwDraw();
   const o = _axOpt(), img = o.images.find(i => i.key === $('ax-image').value) || {pools: []}, cur = $('ax-pool').value;
   $('ax-pool').innerHTML = o.pools.map(p => `<option value="${esc(p.key)}" ${img.pools.includes(p.key) ? '' : 'disabled'}>${esc(p.name)}${img.pools.includes(p.key) ? '' : ' — 이 이미지 없음'}</option>`).join('');
   $('ax-pool').value = img.pools.includes(cur) ? cur : (img.pools[0] || '');
@@ -73,7 +93,7 @@ async function saveAxAdd(){
   const count = Number($('ax-count').value);
   const body = {name: $('ax-name').value.trim(), image: $('ax-image').value, pool: $('ax-pool').value, size: $('ax-size').value, count,
     data_disks: _axGbs('data'), shared_disks: count > 1 ? _axGbs('shared') : [], vip: count > 1 && $('ax-vip').checked,
-    software: [...$('ax-sw').querySelectorAll('input:checked')].map(i => i.value), memo: $('ax-memo').value.trim()};
+    software: [...$('ax-sw').querySelectorAll('input[type=checkbox]:checked')].map(i => $('ax-sw-v' + i.dataset.i).value), memo: $('ax-memo').value.trim()};
   if(!body.name){ toast('이름을 입력하세요'); return; }
   if(!body.pool){ toast('스토리지 풀을 고르세요'); return; }
   if([...body.data_disks, ...body.shared_disks].some(g => !Number.isInteger(g) || g < 1)){ toast('디스크 크기는 1 이상의 GB 숫자로 넣으세요'); return; }
@@ -111,20 +131,39 @@ async function openAxSettings(){
   const n = p.nim || {};
   $('axs-nim-acc').innerHTML = accOpts(n.account_id);
   $('axs-nim-host').value = n.host || ''; $('axs-nim-master').value = n.master || ''; $('axs-nim-mip').value = n.master_ip || '';
-  $('axs-sw').innerHTML = p.software.map(s => `<tr><td class="c"><input type="checkbox" data-k="enabled" ${s.enabled ? 'checked' : ''}></td>
-    <td><input data-k="key" value="${esc(s.key)}"></td><td><input data-k="name" value="${esc(s.name)}"></td>
-    <td><input data-k="lpp_source" value="${esc(s.lpp_source)}" list="axs-lpp-list" placeholder="기본 [패치 …]"></td>
-    <td><input data-k="filesets" value="${esc(s.filesets)}"></td></tr>`).join('');
+  _axsSw(p.software);
   openModal('modal-ax-settings');
+}
+// 소프트웨어 표: 줄 하나 = 제품 + 버전. 같은 제품의 다른 버전은 '+ 버전 추가'로 줄을 더 둠(키는 줄마다 다르게)
+function _axsSw(rows){
+  $('axs-sw').innerHTML = rows.map(s => { const pv = _axsProdVer(s); return `<tr><td class="c"><input type="checkbox" data-k="enabled" ${s.enabled ? 'checked' : ''}></td>
+    <td><input data-k="key" value="${esc(s.key)}" placeholder="scale423"></td><td><input data-k="product" value="${esc(pv[0])}" placeholder="IBM Storage Scale"></td>
+    <td><input data-k="version" value="${esc(pv[1])}" placeholder="4.2.3.8"></td>
+    <td><input data-k="aix" value="${esc(s.aix || '')}" placeholder="모두"></td>
+    <td><input data-k="lpp_source" value="${esc(s.lpp_source || '')}" list="axs-lpp-list" placeholder="기본 [패치 …]"></td>
+    <td><input data-k="filesets" value="${esc(s.filesets || '')}"></td></tr>`; }).join('');
+}
+// 예전 설정(제품·버전 칸 없음): 이름 끝 버전 숫자를 떼어 보여 줌 (testvm_aix.sw_product 와 같은 규칙)
+function _axsProdVer(s){
+  if(s.product) return [s.product, s.version || ''];
+  const m = (s.name || '').trim().match(/^(.*?)\s+v?(\d+(?:\.\d+)+)$/);
+  return m ? [m[1], s.version || m[2]] : [s.name || s.key || '', s.version || ''];
+}
+function axsAddSw(){
+  const rows = _axsRows('axs-sw'), last = rows[rows.length - 1] || {};
+  _axsSw([...rows, {key: '', product: last.product || '', version: '', aix: last.aix || '', lpp_source: '', filesets: last.filesets || '', enabled: true}]);
 }
 // 이미지 표: 풀마다 이미지 id 칸 (연결 시험으로 받은 이미지 목록이 datalist 로 붙음)
 function _axsImages(images){
   const pools = _axsRows('axs-pools').filter(x => x.key);
-  $('axs-img-head').innerHTML = `<th class="c">사용</th><th>키</th><th>이름</th>${pools.map(x => `<th>${esc(x.name || x.key)} 이미지 id</th>`).join('')}`;
+  $('axs-img-head').innerHTML = `<th class="c">사용</th><th>키</th><th>이름</th><th style="width:76px" title="소프트웨어 버전을 거르는 기준 — 비면 이름에서 어림(AIX 7.2 / 7200-05-12)">AIX 버전</th>${pools.map(x => `<th>${esc(x.name || x.key)} 이미지 id</th>`).join('')}`;
   $('axs-images').innerHTML = images.map(i => `<tr><td class="c"><input type="checkbox" data-k="enabled" ${i.enabled ? 'checked' : ''}></td>
     <td><input data-k="key" value="${esc(i.key)}" placeholder="aix72512"></td><td><input data-k="name" value="${esc(i.name)}" placeholder="AIX 7.2 TL5 SP12"></td>
+    <td><input data-k="aix" value="${esc(i.aix || '')}" placeholder="${esc(_axsLvl(i.name))}"></td>
     ${pools.map(x => `<td><input data-pool="${esc(x.key)}" value="${esc((i.pools || {})[x.key] || '')}" list="axs-img-list" class="mono" style="font-size:12px"></td>`).join('')}</tr>`).join('');
 }
+// 이미지 이름에서 AIX 버전 어림 (testvm_aix.image_level 과 같은 규칙) — 칸이 비었을 때 흐리게 보여 줌
+function _axsLvl(n){ n = n || ''; const m = n.match(/AIX\s*v?(\d)\.(\d)/i) || n.match(/\b(\d)(\d)00-\d\d/); return m ? `${m[1]}.${m[2]}` : '예 7.2'; }
 function axsAddImage(){ _axsImages([..._axsImgRows(), {key: '', name: '', pools: {}, enabled: true}]); }
 function _axsImgRows(){
   return [...$('axs-images').querySelectorAll('tr')].map(tr => {
@@ -149,7 +188,7 @@ function _axsBody(){
     pools: _axsRows('axs-pools').filter(x => x.key), images: _axsImgRows().filter(x => x.key),
     sizes: _axsRows('axs-sizes').filter(x => x.key).map(z => ({...z, name: z.key})),
     nim: {account_id: $('axs-nim-acc').value, host: $('axs-nim-host').value.trim(), master: $('axs-nim-master').value.trim(), master_ip: $('axs-nim-mip').value.trim()},
-    software: _axsRows('axs-sw').filter(x => x.key)}};
+    software: _axsRows('axs-sw').filter(x => x.key).map(x => ({...x, name: `${x.product} ${x.version}`.trim()}))}};
 }
 async function axsTest(){
   const out = $('axs-test-out');
@@ -166,6 +205,8 @@ async function axsTest(){
   } catch(e){ out.textContent = '❌ ' + e.message; }
 }
 async function saveAxSettings(){
+  const keys = _axsRows('axs-sw').map(x => x.key).filter(Boolean);
+  if(new Set(keys).size !== keys.length) return toast('소프트웨어 키가 겹칩니다 — 버전마다 다른 키를 쓰세요');
   try { await _apiSend('PUT', `/api/engineers/${ENG_ID}/testvms/settings`, {data: _axsBody()}); } catch(e){ toast(e.message); return; }
   closeModal('modal-ax-settings');
   toast('저장했습니다');

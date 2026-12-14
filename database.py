@@ -261,6 +261,10 @@ class Report(Base):
     size        = Column(String, default="")
     uploaded_at = Column(String, default="")
     category    = Column(String, default="점검표")   # 점검표 / 구성도 / 기타
+    # 마이그레이션 0019 (점검표를 포털에 보관하던 처음 설계) — 2026-12-14 부터 점검표는 NAS 에만 두므로 쓰지 않음(빈 값)
+    kind        = Column(String, default="")
+    period      = Column(String, default="")         # 점검 월 "YYYY-MM" (kind 가 있을 때)
+    nas_path    = Column(String, default="")         # NAS 에 올린 경로 (비면 아직 안 올림)
     site        = relationship("Site", back_populates="reports")
 
 class Note(Base):
@@ -547,6 +551,40 @@ class Todo(Base):
     done        = Column(Boolean, default=False)
     done_at     = Column(String, default="")         # "YYYY-MM-DD HH:MM"
     created_at  = Column(String, default="")
+
+class ScanSetting(Base):
+    """점검표 스캔 수집 설정 (routers/checkscan.py) — 엔지니어 1명당 1줄. 비밀번호는 secure_store 로 암호화."""
+    __tablename__ = "scan_settings"
+    engineer_id  = Column(String, ForeignKey("engineers.id"), primary_key=True)
+    smb_path     = Column(String, default="")       # 복합기 공유 폴더 \\host\share[\하위]
+    smb_user     = Column(String, default="")
+    smb_password = Column(String, default="")
+    done_dir     = Column(String, default="처리됨")  # (안 씀 — NAS 에 올라가면 복합기에서 지움)
+    nas_url      = Column(String, default="")       # Nextcloud 주소 (WebDAV)
+    nas_user     = Column(String, default="")
+    nas_password = Column(String, default="")       # Nextcloud 앱 비밀번호
+    nas_dir      = Column(String, default="점검표")  # NAS 안 저장 폴더 → <폴더>/<사이트>/<연도>/
+    auto         = Column(Boolean, default=True)    # (안 씀 — 자동 수집 없앰, 수동 '지금 가져오기'만)
+    run_time     = Column(String, default="18:00")  # (안 씀)
+    last_run     = Column(String, default="")       # "YYYY-MM-DD HH:MM"
+    last_result  = Column(Text, default="")         # 마지막 수집 결과 JSON
+
+class PersonalEvent(Base):
+    """대시보드 주간 시간표의 빈 곳을 눌러 넣는 개인 일정 — 개인 테스트·사내 업무 (routers/personal.py).
+    점검·기술지원(entries)과 따로라 주간보고서·서비스 지원 이력·알림에 들어가지 않는다. record = 한 일·결과 기록."""
+    __tablename__ = "personal_events"
+    id          = Column(String, primary_key=True)
+    engineer_id = Column(String, ForeignKey("engineers.id"), index=True)
+    day         = Column(String, default="", index=True)   # YYYY-MM-DD
+    time        = Column(String, default="")               # HH:MM (없으면 종일)
+    end_time    = Column(String, default="")
+    category    = Column(String, default="개인 테스트")      # 개인 테스트 / 사내 업무 / 기타
+    title       = Column(String, default="")
+    memo        = Column(Text, default="")                 # 할 내용
+    record      = Column(Text, default="")                 # 기록(한 일·결과)
+    done        = Column(Boolean, default=False)
+    created_at  = Column(String, default="")
+    updated_at  = Column(String, default="")
 
 class VulnCheck(Base):
     """엔지니어별 보안 권고 확인 상태: 해당 없음 / 조치 필요 / 조치 완료 (줄이 없으면 미확인)."""

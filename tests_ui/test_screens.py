@@ -205,7 +205,7 @@ def test_every_menu(page):
     assert not bad, "\n".join(bad)
 
 
-@pytest.mark.parametrize("tab", ["overview", "devices", "contracts", "racks", "access", "reports", "notes"])
+@pytest.mark.parametrize("tab", ["overview", "devices", "contracts", "racks", "access", "checks", "reports", "notes"])
 def test_site_detail_tabs(page, tab):
     page.evaluate("([s, t]) => openSiteDetail(s, t)", [page.info["site"], tab])
     _settle(page)
@@ -288,6 +288,41 @@ def test_service_history_year_tab(page):
     _settle(page)
     assert page.evaluate("() => _svhPer") == "month"
     _check(page, "서비스 지원 이력 연간 탭")
+
+
+def test_personal_event_windows(page):
+    """대시보드 시간표 빈 곳 → 개인 일정 등록 → 시간표 카드 → 개인 일정 기록 창."""
+    page.evaluate("p => _navTo(p)", "dashboard")
+    _settle(page)
+    page.locator("#dash-week .kb-evs").first.click(position={"x": 20, "y": 150})
+    assert page.is_visible("#modal-my-event")
+    page.fill("#my-ev-title", "화면 점검 개인 테스트")
+    page.fill("#my-ev-record", "결과 기록")
+    page.evaluate("() => saveMyEvent()")
+    _settle(page)
+    assert "화면 점검 개인 테스트" in page.inner_text("#dash-week")
+    page.evaluate("() => openMyLog()")
+    _settle(page)
+    assert page.is_visible("#modal-my-log") and "결과 기록" in page.inner_text("#my-log-list")
+    page.evaluate("() => closeModal('modal-my-log')")
+    _check(page, "개인 일정 창")
+
+
+def test_check_scan_windows(page):
+    """사이트 점검표 탭(NAS 미설정 안내) + 올리기 창 + 점검표 수집 설정 창(공유 폴더 없이 저장만)."""
+    page.evaluate("s => openSiteDetail(s, 'checks')", page.info["site"])
+    _settle(page)
+    assert "NAS" in page.inner_text("#ck-table")
+    page.evaluate("() => openCheckUpload()")
+    assert page.is_visible("#modal-ck-up")
+    page.evaluate("() => closeModal('modal-ck-up')")
+    page.evaluate("() => closeModal('modal-site-detail')")
+    page.evaluate("() => openScanSettings()")
+    _settle(page)
+    assert page.is_visible("#modal-scan")
+    page.evaluate("() => saveScanSettings(true)")
+    _settle(page)
+    _check(page, "점검표 탭·수집 설정 창")
 
 
 def test_vuln_morning_popup(page):

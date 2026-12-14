@@ -2007,3 +2007,15 @@ td,.wk-time,.dash-range,.dp-pct{font-variant-numeric:tabular-nums}
 .kb-low #dash-projects .dp-row{padding:11px 16px}
 .kb-low #dash-projects .dp-sub{padding:7px 16px}
 
+/* 개인 일정(개인 테스트·사내 업무): 시간표 빈 곳 클릭 = 등록, 카드 줄 남색 점선 느낌 없이 남색 */
+.kb-evs{cursor:copy}
+.kb-evs .kb-ev{cursor:default}.kb-evs .kb-ev.clickable{cursor:pointer}
+.kb-ev.k-my{box-shadow:inset 3px 0 0 var(--navy);background:var(--slate-50)}
+.kb-ev.k-my .kb-k{color:var(--navy)}
+.my-log-bar{display:flex;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap}
+.my-log-bar input,.my-log-bar select{width:auto;padding:6px 10px;border:1px solid var(--slate-300);border-radius:7px;background:var(--card-bg);color:var(--slate-900);font-size:13px;font-family:inherit}
+.my-log-bar input:focus,.my-log-bar select:focus{outline:none;border-color:var(--accent)}
+.my-log-bar .btn{margin-left:auto}
+.my-log-bar input[type=search]{min-width:220px}
+.my-log-txt{margin-top:3px;font-size:12px;color:var(--slate-600);white-space:pre-wrap;word-break:break-all;max-height:120px;overflow-y:auto}
+.ax-sw .ax-sw-ver{width:auto;margin-left:4px;padding:2px 6px;border:1px solid var(--slate-300);border-radius:6px;font-size:12px;font-family:inherit;background:var(--card-bg)}

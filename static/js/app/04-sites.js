@@ -184,7 +184,8 @@ function _siteTab(tab){
 async function openSiteDetail(siteId, tab='overview'){
   currentSiteId = siteId; revealedPw = {};
   _devType = ''; _repCat = ''; ['dev-search','acc-search','rep-search','note-search'].forEach(i => $(i).value = '');
-  ['devices','contracts','racks','access','reports','notes'].forEach(k => _siteTabCnt(k, ''));
+  ['devices','contracts','racks','access','checks','reports','notes'].forEach(k => _siteTabCnt(k, ''));
+  _ckData = {cycle: '', items: []}; _ckYear = ''; _ckMon = ''; $('ck-table').innerHTML = ''; $('ck-months').innerHTML = '';
   _ctData = {contracts: [], no_support: [], site_contract: {}}; _ctKind = ''; $('ct-search').value = ''; $('contract-table').innerHTML = '';
   _rkData = {racks: [], rooms: [], unplaced: []}; _rkRoom = ''; _rkSel = ''; $('rk-q').value = '';
   $('rk-racks').innerHTML = ''; $('rk-unplaced').innerHTML = ''; $('rk-sum').textContent = ''; $('rk-floor-panel').style.display = 'none'; $('rk-room-tabs').innerHTML = '';
@@ -193,7 +194,7 @@ async function openSiteDetail(siteId, tab='overview'){
   _siteTab(tab);
   $('site-overview').innerHTML = '<div class="empty">불러오는 중...</div>';
   openModal('modal-site-detail');
-  await Promise.all([loadOverview(), loadDevices(), loadAccesses(), loadReports(), loadNotes()]);
+  await Promise.all([loadOverview(), loadDevices(), loadAccesses(), loadChecks(), loadReports(), loadNotes()]);
 }
 
 // ── 사이트 개요 ────────────────────────────
