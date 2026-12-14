@@ -534,6 +534,20 @@ class VulnAdvisory(Base):
     first_seen = Column(String, default="")          # 포털이 처음 가져온 때
     revised_at = Column(String, default="")          # 처음 가져온 뒤 출처에서 내용이 바뀐 때
 
+class Todo(Base):
+    """대시보드 To Do 목록에서 사용자가 직접 남기는 줄 (routers/todos.py).
+    kind = memo(개인 할 일, done/done_at) / log(자동 항목을 To Do 에서 체크한 기록 — '오늘 완료'에 흐리게) /
+           skip(자동 항목을 '해당 없음'으로 넘김, ref = 항목 키 — 예: mop:<entry id>)."""
+    __tablename__ = "todos"
+    id          = Column(String, primary_key=True)
+    engineer_id = Column(String, ForeignKey("engineers.id"), index=True)
+    kind        = Column(String, default="memo")
+    text        = Column(String, default="")
+    ref         = Column(String, default="")
+    done        = Column(Boolean, default=False)
+    done_at     = Column(String, default="")         # "YYYY-MM-DD HH:MM"
+    created_at  = Column(String, default="")
+
 class VulnCheck(Base):
     """엔지니어별 보안 권고 확인 상태: 해당 없음 / 조치 필요 / 조치 완료 (줄이 없으면 미확인)."""
     __tablename__ = "vuln_checks"

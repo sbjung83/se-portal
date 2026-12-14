@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
 <title>SE Portal</title>
-<link rel="stylesheet" href="/static/css/style.css?v=141">
+<link rel="stylesheet" href="/static/css/style.css?v=145">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/9.1.2/marked.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/highlight.min.js"></script>
@@ -187,29 +187,21 @@
   <div class="main">
     <!-- DASHBOARD -->
     <div class="page active" id="page-dashboard">
-      <!-- 머리 한 줄: 왼쪽 제목·이름·날짜, 오른쪽 요약 칸 4개 -->
+      <!-- B안(2026-12-14): 머리 = 큰 날짜 + 이번 주/다음 주 / 주간 시간표 7칸 / 아래 = 프로젝트 현황 | To Do. 화면 높이에 맞춤 -->
       <div class="dash-head">
         <div id="dash-title"></div>
-        <div id="dash-metrics"></div>
-      </div>
-      <!-- 2×2 격자, 화면 높이에 맞춤(넘치면 카드 안에서 스크롤): 이번 주 일정 | 프로젝트 현황 / 할 일 | 장비 지원 만료 -->
-      <div class="dash-body">
-        <div class="card dash-card dc-week">
-          <div class="dash-card-title">
-            <span><span id="dash-week-title">이번 주 일정</span> <span id="dash-week-cnt" class="dcl-summary"></span></span>
-            <span style="display:flex;align-items:center;gap:8px">
-              <span id="dash-week-range" class="dash-range"></span>
-              <span class="svh-tabs">
-                <button class="svh-tab active" data-wk="this" onclick="switchDashWeek('this')">이번 주</button>
-                <button class="svh-tab" data-wk="next" onclick="switchDashWeek('next')">다음 주</button>
-              </span>
-            </span>
-          </div>
-          <div class="dash-card-body">
-            <div id="dash-week" class="dash-scroll"></div>
-          </div>
+        <div class="kb-head-r">
+          <span id="dash-week-cnt" class="dcl-summary"></span>
+          <span id="dash-week-range" class="dash-range"></span>
+          <span class="svh-tabs">
+            <button class="svh-tab active" data-wk="this" onclick="switchDashWeek('this')">이번 주</button>
+            <button class="svh-tab" data-wk="next" onclick="switchDashWeek('next')">다음 주</button>
+          </span>
         </div>
-
+      </div>
+      <div id="dash-alert"></div>
+      <div id="dash-week" class="kb-week"></div>
+      <div class="kb-low">
         <div class="card dash-card dc-proj">
           <div class="dash-card-title">
             <span>프로젝트 현황 <span id="dash-proj-cnt" class="dcl-summary"></span></span>
@@ -222,62 +214,24 @@
             <div id="dash-projects" class="dash-list dash-scroll"></div>
           </div>
         </div>
-
-        <!-- 사이트 할 일: 사이트 이슈 / 사이트 체크리스트 를 탭 하나로 -->
-        <div class="card dash-card dc-cl" id="dash-task-card">
+        <!-- To Do: 오늘 손을 움직여야 끝나는 일을 체크 목록 하나로 (routers/todos.py 가 계산, 개인 할 일은 todos 표) -->
+        <div class="card dash-card" id="dash-todo-card">
           <div class="dash-card-title">
-            <span>사이트 할 일</span>
-            <button class="btn btn-sm" id="dash-task-add" onclick="dashTaskAdd()">+ 추가</button><button id="btn-add-issue" style="display:none"></button>
+            <span>To Do <span id="dash-todo-cnt" class="dcl-summary"></span></span>
+            <span class="td-acts-h">
+              <button class="btn btn-sm" onclick="$('btn-add-issue').click()" title="사이트 이슈 등록">+ 이슈</button>
+              <button class="btn btn-sm" onclick="todoAddOpen()" title="사이트·일정에 묶이지 않는 개인 할 일 (예: 견적 회신 받기)">+ 할 일</button>
+              <button id="btn-add-issue" style="display:none"></button>
+            </span>
           </div>
           <div class="dash-card-body">
-            <div class="dcl-bar">
-              <div class="svh-tabs">
-                <button class="svh-tab active" data-dtask="issue" onclick="switchDashTask('issue', true)">사이트 이슈 <span id="dash-issue-cnt"></span></button>
-                <button class="svh-tab" data-dtask="cl" onclick="switchDashTask('cl', true)">사이트 체크리스트 <span id="dash-cl-cnt"></span></button>
-              </div>
+            <div class="td-bar"><div class="svh-tabs" id="td-filter"></div></div>
+            <div class="td-add" id="td-add" style="display:none">
+              <input type="text" id="td-add-text" maxlength="300" placeholder="할 일 (Enter 저장 · Esc 취소)" onkeydown="if(event.key==='Enter')todoAddSave();if(event.key==='Escape'){event.stopPropagation();todoAddClose()}">
+              <button class="btn btn-sm btn-primary" onclick="todoAddSave()">저장</button>
+              <button class="btn btn-sm" onclick="todoAddClose()">취소</button>
             </div>
-            <div class="dtask-pane" data-dtask-pane="issue">
-              <div id="dash-issues" class="dash-list dash-scroll"></div>
-            </div>
-            <div class="dtask-pane" data-dtask-pane="cl" style="display:none">
-              <div class="dcl-bar">
-                <span style="display:flex;align-items:center;gap:6px">
-                  <span class="svh-tabs">
-                    <button class="svh-tab active" data-dcl="todo" onclick="switchDashCL('todo')">할 일 <span id="dcl-todo-cnt"></span></button>
-                    <button class="svh-tab" data-dcl="done" onclick="switchDashCL('done')">완료 <span id="dcl-done-cnt"></span></button>
-                  </span>
-                  <span id="dash-cl-summary" class="dcl-summary"></span>
-                </span>
-                <select id="dcl-site" class="filter-select" onchange="drawDashCL()"><option value="">전체 사이트</option></select>
-              </div>
-              <div id="dash-cl" class="dash-scroll dcl-list"></div>
-            </div>
-          </div>
-        </div>
-
-        <!-- 챙길 것: 확인할 것(자동, routers/dashboard.py _todo) / 지원 계약(워런티·백계약·자체 유지보수) / OS 지원 종료(장비 OS 칸 ↔ OS별 EOS 현황) 를 탭 하나로 -->
-        <div class="card dash-card dc-warr" id="dash-sup-card">
-          <div class="dash-card-title">
-            <span>챙길 것</span>
-          </div>
-          <div class="dash-card-body">
-            <div class="dcl-bar">
-              <div class="svh-tabs">
-                <button class="svh-tab active" data-dsup="todo" onclick="switchDashSup('todo', true)">확인할 것 <span id="dash-todo-cnt"></span></button>
-                <button class="svh-tab" data-dsup="warr" onclick="switchDashSup('warr', true)">지원 계약 <span id="dash-warranty-cnt"></span></button>
-                <button class="svh-tab" data-dsup="eos" onclick="switchDashSup('eos', true)">OS 지원 종료 <span id="dash-eos-cnt"></span></button>
-              </div>
-              <span id="dash-sup-sum" class="dcl-summary"></span>
-            </div>
-            <div class="dsup-pane" data-dsup-pane="todo">
-              <div id="dash-todo" class="dash-list dash-scroll"></div>
-            </div>
-            <div class="dsup-pane" data-dsup-pane="warr" style="display:none">
-              <div id="dash-warranty" class="dash-list dash-scroll"></div>
-            </div>
-            <div class="dsup-pane" data-dsup-pane="eos" style="display:none">
-              <div id="dash-eos" class="dash-list dash-scroll"></div>
-            </div>
+            <div id="dash-todo" class="dash-scroll"></div>
           </div>
         </div>
       </div>
@@ -1947,9 +1901,9 @@
 <div class="overlay" id="modal-vuln-pop">
   <div class="modal" style="width:min(900px,95vw)">
     <div class="modal-head"><div class="modal-title" id="vp-title">확인할 보안 권고</div><button class="btn btn-sm" onclick="closeModal('modal-vuln-pop')">✕</button></div>
-    <div class="vp-note">내 장비에 해당하는 최근 30일 보안 권고 중 아직 확인하지 않은 것입니다. 줄을 눌러 <b>확인 상태</b>(해당 없음 · 조치 필요 · 조치 완료)를 정하면 목록에서 빠지고, 남은 것이 있으면 내일 아침 9시에 다시 알려 드립니다. 해당 사이트의 <b>사이트 이슈</b>에도 자동으로 등록되어 있습니다.</div>
+    <div class="vp-note">내 장비에 해당하는 최근 30일 보안 권고 중 아직 확인하지 않은 것입니다. 조치가 필요한 것을 <b>체크</b>하고 [To Do 로]를 누르면 '조치 필요'로 저장되어 대시보드 <b>To Do</b> 에 나옵니다(To Do 에서 체크하면 조치 완료). 줄을 누르면 자세한 내용과 확인 상태 창이 열립니다. 정하지 않은 것은 내일 아침 9시에 다시 알려 드립니다.</div>
     <div id="vp-list"></div>
-    <div class="form-actions"><button class="btn" onclick="closeModal('modal-vuln-pop')">닫기</button><button class="btn btn-primary" onclick="vulPopGo()">보안 권고 화면으로</button></div>
+    <div class="form-actions"><button class="btn" onclick="closeModal('modal-vuln-pop')">닫기</button><button class="btn" onclick="vulPopGo()">보안 권고 화면으로</button><button class="btn" id="vp-rest" onclick="vulPopRest()" title="체크하지 않은 권고를 모두 '해당 없음'으로 — 내일 다시 안 뜸">나머지 해당 없음</button><button class="btn btn-primary" id="vp-todo" onclick="vulPopToTodo()" disabled>체크한 것 To Do 로</button></div>
   </div>
 </div>
 <div class="overlay" id="modal-lic-diff">
@@ -2331,34 +2285,34 @@
 <div class="toast" id="toast"></div>
 
 <!-- 화면 스크립트: static/js/app/ 를 번호 순서대로 (일반 script — 전역 함수 공유, 99-boot 가 마지막). 바꾸면 v 를 함께 올린다 -->
-<script src="/static/js/app/01-core.js?v=232"></script>
-<script src="/static/js/app/02-dashboard.js?v=232"></script>
-<script src="/static/js/app/03-checklist.js?v=232"></script>
-<script src="/static/js/app/04-sites.js?v=232"></script>
-<script src="/static/js/app/05-svc-common.js?v=232"></script>
-<script src="/static/js/app/06-entry.js?v=232"></script>
-<script src="/static/js/app/07-incidents.js?v=232"></script>
-<script src="/static/js/app/08-svc-history.js?v=232"></script>
-<script src="/static/js/app/09-weekly.js?v=232"></script>
-<script src="/static/js/app/10-schedules.js?v=232"></script>
-<script src="/static/js/app/11-projects.js?v=232"></script>
-<script src="/static/js/app/12-technotes.js?v=232"></script>
-<script src="/static/js/app/13-gcal.js?v=232"></script>
-<script src="/static/js/app/14-admin.js?v=232"></script>
-<script src="/static/js/app/15-lab.js?v=232"></script>
-<script src="/static/js/app/16-docs.js?v=232"></script>
-<script src="/static/js/app/17-eos.js?v=232"></script>
-<script src="/static/js/app/18-licenses.js?v=232"></script>
-<script src="/static/js/app/19-project-detail.js?v=232"></script>
-<script src="/static/js/app/20-san.js?v=232"></script>
-<script src="/static/js/app/21-team-report.js?v=232"></script>
-<script src="/static/js/app/22-racks.js?v=232"></script>
-<script src="/static/js/app/23-contracts.js?v=232"></script>
-<script src="/static/js/app/24-rack-print.js?v=232"></script>
-<script src="/static/js/app/25-vulns.js?v=232"></script>
-<script src="/static/js/app/26-testvm.js?v=232"></script>
-<script src="/static/js/app/27-issuedocs.js?v=232"></script>
-<script src="/static/js/app/28-aixvm.js?v=232"></script>
-<script src="/static/js/app/99-boot.js?v=232"></script>
+<script src="/static/js/app/01-core.js?v=236"></script>
+<script src="/static/js/app/02-dashboard.js?v=236"></script>
+<script src="/static/js/app/03-checklist.js?v=236"></script>
+<script src="/static/js/app/04-sites.js?v=236"></script>
+<script src="/static/js/app/05-svc-common.js?v=236"></script>
+<script src="/static/js/app/06-entry.js?v=236"></script>
+<script src="/static/js/app/07-incidents.js?v=236"></script>
+<script src="/static/js/app/08-svc-history.js?v=236"></script>
+<script src="/static/js/app/09-weekly.js?v=236"></script>
+<script src="/static/js/app/10-schedules.js?v=236"></script>
+<script src="/static/js/app/11-projects.js?v=236"></script>
+<script src="/static/js/app/12-technotes.js?v=236"></script>
+<script src="/static/js/app/13-gcal.js?v=236"></script>
+<script src="/static/js/app/14-admin.js?v=236"></script>
+<script src="/static/js/app/15-lab.js?v=236"></script>
+<script src="/static/js/app/16-docs.js?v=236"></script>
+<script src="/static/js/app/17-eos.js?v=236"></script>
+<script src="/static/js/app/18-licenses.js?v=236"></script>
+<script src="/static/js/app/19-project-detail.js?v=236"></script>
+<script src="/static/js/app/20-san.js?v=236"></script>
+<script src="/static/js/app/21-team-report.js?v=236"></script>
+<script src="/static/js/app/22-racks.js?v=236"></script>
+<script src="/static/js/app/23-contracts.js?v=236"></script>
+<script src="/static/js/app/24-rack-print.js?v=236"></script>
+<script src="/static/js/app/25-vulns.js?v=236"></script>
+<script src="/static/js/app/26-testvm.js?v=236"></script>
+<script src="/static/js/app/27-issuedocs.js?v=236"></script>
+<script src="/static/js/app/28-aixvm.js?v=236"></script>
+<script src="/static/js/app/99-boot.js?v=236"></script>
 </body>
 </html>

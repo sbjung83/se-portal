@@ -126,6 +126,7 @@ async function saveVuln(){
     await _apiSend('PUT', `/api/engineers/${ENG_ID}/vulns/${encodeURIComponent(a.id)}/check`, {status: $('vu-status').value, memo: $('vu-memo').value});
     closeModal('modal-vuln'); toast('저장했습니다'); renderVulns();
     if($('modal-vuln-pop').classList.contains('open')) vulPopLoad();
+    if($('page-dashboard').classList.contains('active')) loadTodos();   // 대시보드 To Do 의 보안 줄
   } catch(e){ toast(e.message); }
 }
 
@@ -149,18 +150,47 @@ async function vulPopLoad(){
   vulPopDraw();
 }
 function vulPopDraw(){
+  // 조치가 필요한 권고를 체크 → [체크한 것 To Do 로] = '조치 필요'로 저장(대시보드 To Do 에 나옴). 줄을 누르면 자세히 보기·확인 상태 창.
   const items = _vulPop.items;
   $('vp-title').textContent = items.length ? `확인할 보안 권고 ${items.length}건` : '확인할 보안 권고';
+  vulPopSel();
   if(!items.length){ $('vp-list').innerHTML = '<div class="empty doc-empty">모두 확인했습니다</div>'; return; }
   $('vp-list').innerHTML = `<div class="cl-panel"><table class="cl-table vul-tbl">
-    <thead><tr><th style="width:96px">게시일</th><th>제목 · 해당 사이트</th><th class="c" style="width:104px">심각도</th><th class="c" style="width:82px">내 장비</th></tr></thead>
+    <thead><tr><th class="c" style="width:80px;white-space:nowrap" title="조치가 필요한 것을 체크하면 To Do 로 넘어갑니다">조치 필요</th><th style="width:96px">게시일</th><th>제목 · 해당 사이트</th><th class="c" style="width:104px">심각도</th><th class="c" style="width:82px">내 장비</th></tr></thead>
     <tbody>${items.map(a => { const sev = VUL_SEV[a.severity], n = a.sites.reduce((t, x) => t + x.devices.length, 0);
       return `<tr class="clickable" onclick="vulPopOpen('${esc(a.id)}')">
+        <td class="c" onclick="event.stopPropagation()"><input type="checkbox" class="vp-pick" data-id="${esc(a.id)}" onchange="vulPopSel()" style="width:16px;height:16px;cursor:pointer"></td>
         <td class="mono">${esc(a.published)}</td>
         <td><div class="vul-t">${a.source === 'kev' ? `<span class="vul-id">${esc(a.ext_id)}</span>` : ''}${esc(a.title)}</div>
           <div class="vul-site">${a.sites.map(x => `<b>${esc(x.name)}</b> ${esc(x.devices.slice(0, 4).join(', '))}${x.devices.length > 4 ? ` 외 ${x.devices.length - 4}대` : ''}`).join(' · ')}</div></td>
         <td class="c">${sev ? `<span class="badge ${sev[1]}">${sev[0]}</span>` : a.exploited ? '' : '<span class="eos-muted">-</span>'}${a.exploited ? '<span class="badge b-red vul-kev" title="실제 공격에 쓰이고 있는 취약점 (CISA KEV)">악용 중</span>' : ''}</td>
         <td class="c"><b class="vul-dev">${n}대</b></td></tr>`; }).join('')}</tbody></table></div>`;
+}
+function _vulPopPicked(){ return [...document.querySelectorAll('#vp-list .vp-pick')].filter(x => x.checked).map(x => x.dataset.id); }
+function vulPopSel(){
+  const n = _vulPopPicked().length, b = $('vp-todo');
+  b.disabled = !n; b.textContent = n ? `체크한 ${n}건 To Do 로` : '체크한 것 To Do 로';
+  $('vp-rest').style.display = (_vulPop?.items || []).length ? '' : 'none';
+}
+async function _vulPopSave(ids, status){
+  for(const id of ids) await _apiSend('PUT', `/api/engineers/${ENG_ID}/vulns/${encodeURIComponent(id)}/check`, {status, memo: ''});
+}
+async function vulPopToTodo(){
+  const ids = _vulPopPicked(); if(!ids.length) return;
+  try { await _vulPopSave(ids, '조치 필요'); } catch(e) { toast(e.message); return; }
+  toast(`${ids.length}건을 To Do 로 넘겼습니다 (조치 필요)`);
+  await vulPopLoad();
+  if($('page-dashboard').classList.contains('active')) loadTodos();
+  if($('page-vulns').classList.contains('active')) renderVulns();
+}
+async function vulPopRest(){
+  const picked = new Set(_vulPopPicked()), ids = (_vulPop?.items || []).map(a => a.id).filter(id => !picked.has(id));
+  if(!ids.length) return;
+  if(!confirm(`체크하지 않은 ${ids.length}건을 '해당 없음'으로 정할까요?\n(내일 팝업에 다시 나오지 않고, 자동 등록된 사이트 이슈도 완료로 바뀝니다)`)) return;
+  try { if(picked.size) await _vulPopSave([...picked], '조치 필요'); await _vulPopSave(ids, '해당 없음'); } catch(e) { toast(e.message); return; }
+  toast(picked.size ? `${picked.size}건 To Do 로, ${ids.length}건 해당 없음` : `${ids.length}건 해당 없음`);
+  await vulPopLoad();
+  if($('page-dashboard').classList.contains('active')) loadTodos();
 }
 async function vulPopOpen(id){
   if(!_vul || !_vul.items.some(a => a.id === id)){

@@ -1900,29 +1900,6 @@ td,.wk-time,.dash-range,.dp-pct{font-variant-numeric:tabular-nums}
 .tn-tag.more,.tn-tag.more:hover{cursor:default;color:var(--slate-500);background:none;border-color:var(--slate-300);border-style:dashed}
 
 
-/* ── 대시보드 카드 안 정리 (2026-12-14): 상자 안 상자 → 줄 목록, 왼쪽 세로 선으로만 구분 ── */
-#page-dashboard .dash-list{border:none;border-radius:0;background:none}
-#page-dashboard .dash-list>.dp-sub:first-child,#page-dashboard .dash-list>.empty:first-child{border-top:1px solid var(--line-soft)}
-#page-dashboard .dash-list>:last-child{border-bottom:1px solid var(--line-soft)}
-#page-dashboard .dash-card .wk-group,#page-dashboard .dash-card .dcl-group{border:none;border-radius:0;overflow:visible;margin:0 0 8px}
-#page-dashboard .dash-card .wk-head,#page-dashboard .dash-card .dcl-group-head{background:none;border-bottom:1px solid var(--line);padding:10px 2px 6px;font-size:12.5px;font-weight:700;color:var(--slate-600)}
-#page-dashboard .dash-card .wk-group:first-child>.wk-head,#page-dashboard .dash-card .dcl-group:first-child>.dcl-group-head{padding-top:0}
-#page-dashboard .dash-card .wk-group.today .wk-head{color:var(--blue-700)}
-#page-dashboard .dash-card .wk-group.late .wk-head{color:var(--amber-700)}
-#page-dashboard .dash-card .wk-group.hot .wk-head{color:var(--red-600)}
-#page-dashboard .dash-card .wk-group.today .wk-row{box-shadow:inset 2px 0 0 var(--blue-500)}
-#page-dashboard .dash-card .wk-group.hot .wk-row{box-shadow:inset 2px 0 0 var(--red-600)}
-#page-dashboard .dash-card .wk-row,#page-dashboard .dash-card .dcl-row{padding:9px 6px 9px 10px;border-bottom:1px solid var(--line-soft)}
-#page-dashboard .dash-card .wk-row.done{background:none}
-/* 이슈: 등급은 왼쪽 선 색, 여러 사이트는 배지 대신 쉼표로 이은 글자 */
-#page-dashboard .dash-list .iss-row{box-shadow:inset 3px 0 0 var(--slate-300)}
-#page-dashboard .dash-list .iss-row.iss-sev-0{box-shadow:inset 3px 0 0 var(--red-600)}
-#page-dashboard .dash-list .iss-row.iss-sev-1{box-shadow:inset 3px 0 0 var(--amber-600)}
-#page-dashboard .iss-sites{display:block;margin-top:3px;line-height:1.5}
-#page-dashboard .iss-sites .iss-site{display:inline;background:none;border:none;padding:0;border-radius:0;font-size:11.5px;font-weight:500;color:var(--slate-500)}
-#page-dashboard .iss-sites .iss-site:not(:last-child)::after{content:",\00a0";color:var(--slate-400)}
-#page-dashboard .iss-sites .iss-site:hover{background:none;color:var(--accent);text-decoration:underline}
-
 /* ── 점검·기술지원·장애처리 12개월 띠 (2026-12-14): 상자 12개 → 요약 띠와 같은 한 줄 띠 ── */
 .sm-months{gap:0;background:var(--card-bg);border:1px solid var(--line);border-radius:10px;overflow:hidden}
 .sm-mon{border:none;border-right:1px solid var(--line-soft);border-radius:0;background:none;padding:9px 2px}
@@ -1934,3 +1911,99 @@ td,.wk-time,.dash-range,.dp-pct{font-variant-numeric:tabular-nums}
 /* 관리 칸 Excel: 수정·삭제와 같은 회색, 마우스 올리면 초록 */
 .sm-xls{color:var(--slate-500);border-color:var(--line)}
 .sm-xls:hover{color:var(--green-600);border-color:#86efac;background:#f0fdf4}
+
+/* ── 대시보드 B안 (2026-12-14): 주간 시간표가 주인공, 아래 = 사이트 점검 격자 | 챙길 것 + 사이트 이슈. 화면 높이에 맞춤 ── */
+#page-dashboard .dash-head{flex-direction:row;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:14px}
+#page-dashboard .dash-h-title{font-size:28px;font-weight:800;letter-spacing:-.03em}
+.kb-head-r{display:flex;align-items:center;gap:10px;flex-shrink:0}
+.kb-head-r .dcl-summary{margin:0;color:var(--slate-500)}
+#dash-alert{flex-shrink:0;display:flex;flex-direction:column;gap:8px}
+#dash-alert:not(:empty){margin-bottom:12px}
+.kb-alert{display:flex;align-items:stretch;gap:8px;overflow-x:auto;padding:8px;background:var(--card-bg);border:1px solid var(--line);border-radius:10px;box-shadow:inset 3px 0 0 var(--amber-600)}
+.kb-alert.hot{box-shadow:inset 3px 0 0 var(--red-600)}
+.kb-alert-h{flex-shrink:0;align-self:center;padding:0 8px;font-size:12.5px;font-weight:700;color:var(--amber-700);white-space:nowrap}
+.kb-alert.hot .kb-alert-h{color:var(--red-600)}
+.kb-alert-h small{display:block;font-size:11px;font-weight:500;color:var(--slate-500)}
+.kb-alert .kb-ev{width:240px;flex-shrink:0}
+/* 7일 시간표 */
+.kb-week{flex:1 1 0;min-height:210px;display:grid;grid-template-columns:repeat(5,minmax(0,1fr)) repeat(2,minmax(0,.6fr));background:var(--card-bg);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.kb-day{display:flex;flex-direction:column;min-width:0;min-height:0;border-right:1px solid var(--line-soft)}
+.kb-day:last-child{border-right:none}
+.kb-day.wkend{background:var(--slate-50)}
+.kb-day.today{background:var(--blue-50)}
+.kb-dh{flex-shrink:0;display:flex;align-items:baseline;gap:6px;padding:9px 12px 8px;border-bottom:1px solid var(--line-soft)}
+.kb-dh b{font-size:20px;font-weight:700;color:var(--slate-800);font-variant-numeric:tabular-nums;line-height:1}
+.kb-dh span{font-size:12px;color:var(--slate-500)}
+.kb-dh em{margin-left:auto;font-style:normal;font-size:11px;font-weight:700;color:var(--accent)}
+.kb-day.today .kb-dh{box-shadow:inset 0 -2px 0 var(--accent)}
+.kb-day.today .kb-dh b,.kb-day.today .kb-dh span{color:var(--accent)}
+.kb-day.past .kb-dh b{color:var(--slate-400)}
+.kb-evs{flex:1;min-height:0;overflow-y:auto;padding:8px;display:flex;flex-direction:column;gap:6px;scrollbar-width:thin}
+.kb-ev{padding:7px 8px 7px 10px;background:var(--card-bg);border:1px solid var(--line);border-radius:7px;box-shadow:inset 3px 0 0 var(--slate-400);min-width:0}
+.kb-ev.clickable{cursor:pointer}
+.kb-ev.clickable:hover{border-color:var(--line-strong);background:var(--slate-50)}
+.kb-ev.k-plan{box-shadow:inset 3px 0 0 var(--accent)}
+.kb-ev.k-inc{box-shadow:inset 3px 0 0 var(--red-600)}
+.kb-ev.k-cl{box-shadow:inset 3px 0 0 var(--amber-600)}
+.kb-ev.done{opacity:.5}
+.kb-ev.late{border-color:#fecaca}
+.kb-ev-top{display:flex;align-items:center;gap:5px;min-width:0;margin-bottom:2px}
+.kb-ev-top .wk-check{width:13px;height:13px;margin:0;flex-shrink:0;accent-color:var(--accent);cursor:pointer}
+.kb-ev-top .badge{font-size:10px;padding:1px 5px;flex-shrink:0}
+.kb-k{font-size:11px;font-weight:600;color:var(--slate-500);white-space:nowrap;margin-right:auto}
+.kb-ev.k-plan .kb-k{color:var(--accent)}.kb-ev.k-inc .kb-k{color:var(--red-600)}.kb-ev.k-cl .kb-k{color:var(--amber-700)}
+.kb-ev>b{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:12.5px;font-weight:600;line-height:1.35;color:var(--slate-800);word-break:break-all}
+.kb-ev>small{display:block;margin-top:2px;font-size:11px;color:var(--slate-500);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* 아래 두 칸 */
+.kb-low{flex:1.15 1 0;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;margin-top:16px}
+.kb-low .dash-card{display:flex;flex-direction:column;min-height:0}
+.kb-low .dash-card-body{flex:1;min-height:0;display:flex;flex-direction:column;padding:0 !important}
+.kb-low .dash-scroll{flex:1;min-height:0;overflow-y:auto}
+@media (max-width:1100px){
+  .kb-week{flex:none;height:auto;grid-template-columns:1fr}
+  .kb-day{border-right:none;border-bottom:1px solid var(--line-soft)}
+  .kb-low{flex:none;grid-template-columns:1fr}
+  .kb-low .dash-card{height:420px}
+}
+
+/* ── 대시보드 To Do (2026-12-14): 체크 목록 하나, 묶음 = 기한 지남 / 이번 주 / 언제든 / 오늘 완료 ── */
+.td-acts-h{display:flex;gap:6px}
+.td-bar{flex-shrink:0;padding:10px 16px 8px;border-bottom:1px solid var(--line-soft)}
+.td-bar .svh-tabs{flex-wrap:wrap}
+.td-add{flex-shrink:0;display:flex;gap:6px;padding:8px 16px;border-bottom:1px solid var(--line-soft);background:var(--slate-50)}
+.td-add input{flex:1;min-width:0;padding:6px 9px;border:1px solid var(--line-strong);border-radius:6px;font:inherit;font-size:13px}
+.td-add input:focus{outline:none;border-color:var(--accent)}
+.td-h{position:sticky;top:0;z-index:1;padding:7px 16px;background:var(--slate-50);border-bottom:1px solid var(--line-soft);font-size:12px;font-weight:700;color:var(--slate-600)}
+.td-h em{font-style:normal;font-weight:600;color:var(--slate-400);margin-left:3px}
+.td-h-late{color:var(--red-600)}
+.td-row{display:flex;align-items:center;gap:9px;padding:8px 16px;border-bottom:1px solid var(--line-soft);font-size:13px;cursor:pointer;min-width:0}
+.td-row:hover{background:var(--slate-50)}
+.td-row input[type=checkbox]{width:15px;height:15px;margin:0;flex-shrink:0;cursor:pointer;accent-color:var(--accent)}
+.td-kind{flex-shrink:0;width:40px;font-size:11px;font-weight:700;color:var(--slate-500)}
+.td-work .td-kind{color:var(--accent)}
+.td-issue .td-kind{color:var(--amber-700)}
+.td-vuln .td-kind{color:var(--red-600)}
+.td-check .td-kind,.td-memo .td-kind{color:var(--navy)}
+.td-main{flex:1;min-width:0;display:flex;flex-direction:column}
+.td-t{color:var(--slate-800);font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.td-main small{font-size:11.5px;color:var(--slate-400);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
+.td-when{flex-shrink:0;font-size:11.5px;color:var(--slate-400);font-variant-numeric:tabular-nums}
+.td-n{flex-shrink:0;font-size:14px;font-weight:700;color:var(--amber-600);font-variant-numeric:tabular-nums}
+.td-skip{flex-shrink:0;display:none;padding:2px 7px;font:inherit;font-size:11px;color:var(--slate-500);background:var(--card-bg);border:1px solid var(--line);border-radius:5px;cursor:pointer}
+.td-row:hover .td-skip{display:inline-block}
+.td-skip:hover{color:var(--slate-800);border-color:var(--line-strong)}
+.td-row .icon-btn{width:22px;height:22px}
+.td-done{cursor:default}
+.td-done .td-t{color:var(--slate-400);text-decoration:line-through;font-weight:400}
+.td-empty{padding:18px 16px;text-align:left;font-size:12.5px}
+.td-fold>summary{list-style:none;background:var(--card-bg)}
+.td-fold>summary::-webkit-details-marker{display:none}
+.td-fold>summary::before{content:'▸';width:15px;flex-shrink:0;text-align:center;color:var(--slate-400)}
+.td-fold[open]>summary::before{content:'▾'}
+.td-fold>.td-row{padding-left:30px}
+/* 프로젝트 현황(아래 왼쪽): 카드 안 상자 없이 To Do 와 같은 줄 목록 */
+.kb-low #dash-projects{border:none;border-radius:0}
+.kb-low #dash-projects>.empty{padding:14px 16px;text-align:left}
+.kb-low #dash-projects .dp-row{padding:11px 16px}
+.kb-low #dash-projects .dp-sub{padding:7px 16px}
+

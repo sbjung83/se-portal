@@ -216,3 +216,17 @@ def test_site_list_counts_vuln_issues_apart(db, eng, make_site):
     assert (row["open_issues"], row["vuln_issues"]) == (1, 1)
     ov = sites.site_overview(eng.id, a.id, db)
     assert [(i["title"][:6], i["vuln"]) for i in ov["issues"]] == [("디스크 교체", False), ("[보안 권고", True)]
+
+
+def test_dashboard_marks_vuln_issues_auto(db, eng, make_site):
+    """대시보드: 보안 권고가 만든 이슈는 auto=True (화면은 직접 등록한 이슈만 목록, 자동 이슈는 건수 한 줄)."""
+    from routers import dashboard
+    a = make_site("가나병원")
+    _dev(db, a, "esx01", os="ESXi 8.0")
+    _vmsa(db, "VMSA-1", "VMware ESXi 업데이트", datetime.now().strftime("%Y-%m-%d"))
+    assert vulns.sync_issues(db, eng.id) == 1
+    db.add(database.Issue(id=str(uuid.uuid4()), engineer_id=eng.id, site_id=a.id, title="디스크 교체",
+                          severity="보통", status="오픈", created_at="2099-01-01"))
+    db.commit(); db.expire_all()
+    d = dashboard.get_dashboard(eng.id, db)
+    assert sorted((i["title"][:6], i["auto"]) for i in d["issues_all"]) == [("[보안 권고", True), ("디스크 교체", False)]

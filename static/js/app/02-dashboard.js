@@ -1,24 +1,21 @@
-// SE Portal 화면 스크립트 — 대시보드 (이번 주 일정·할 일·프로젝트·지원 만료·OS 지원 종료)
+// SE Portal 화면 스크립트 — 대시보드 (주간 시간표·프로젝트 현황·To Do)
 // static/js/app/ 의 파일들은 index.html 이 번호 순서대로 일반 <script> 로 불러온다(전역 함수·변수 공유, onclick 에서 바로 부름).
+// 2026-12-14 B안: 이번 주 7일 시간표가 주인공, 아래 왼쪽 = 프로젝트 현황(예전 카드 그대로), 오른쪽 = To Do.
+// 예전 2×2 카드 대시보드는 git 태그 dashboard-before-b 에 있다.
 // ── DASHBOARD ─────────────────────────────
 async function renderDashboard(){
-  // 요약 / 체크리스트를 동시에 불러온다
   const [d] = await Promise.all([
     api.get(`/api/engineers/${ENG_ID}/dashboard`),
-    loadDashCL(),
+    loadDashCL(true),
   ]);
   _dashData = d;
   _allIssues = d.issues_all || d.issues || [];
   _dashHead(d);
 
   (d.week?.schedules || []).forEach(x => { _schedById[x.id] = x; });
-  renderDashMetrics();
-  renderDashTodo();
   renderDashWeek();
-  renderDashIssues();
-  renderDashWarranty();
-  renderDashEos();
   renderDashProjects();
+  loadTodos();
 }
 // 대시보드를 열어 둔 채로 있어도 최신 내용이 보이도록: 1분마다, 그리고 다른 창에 갔다 돌아올 때 다시 불러온다
 // (구글 캘린더에서 들어온 일정처럼 화면 밖에서 바뀐 내용 반영). 입력 창이 열려 있을 때는 건드리지 않는다.
@@ -73,46 +70,133 @@ function _wrDay(r, fmt){
   const [y, m, d] = r.end.split('-').map(Number);
   return `${fmt(r.date)} (${r.weekday})<br>~ ${fmt(r.end)} (${_WD[new Date(y, m-1, d).getDay()]})`;
 }
-// '사이트 할 일' 카드: 사이트 이슈 / 사이트 체크리스트 탭. 사용자가 탭을 고르기 전에는 건수가 있는 첫 탭을 보여 준다.
-let _dashTask = 'issue', _dashTaskPicked = false;
-function switchDashTask(tab, picked){
-  _dashTask = tab; if(picked) _dashTaskPicked = true;
-  document.querySelectorAll('[data-dtask]').forEach(b => b.classList.toggle('active', b.dataset.dtask === tab));
-  document.querySelectorAll('[data-dtask-pane]').forEach(p => p.style.display = p.dataset.dtaskPane === tab ? '' : 'none');
-  $('dash-task-add').title = tab === 'issue' ? '사이트 이슈 추가' : '체크리스트 항목 추가';
+// ── To Do (routers/todos.py): 자동 항목 + 개인 할 일을 체크 목록 하나로. 묶음 = 기한 지남 / 이번 주 / 언제든 / 오늘 완료 ──
+// 체크하면: 체크리스트·개인 할 일 = 완료, 지난 일정 = 완료 처리, 사이트 이슈 = 완료(확인), 보안('조치 필요'로 넘긴 권고) = 조치 완료(확인),
+// MOP·장애 보고서·확인(go) = 그 화면을 엶(처리하면 다음 계산에서 저절로 빠짐, MOP·장애는 '해당 없음'으로 넘길 수 있음).
+let _todo = {items: [], done: []}, _todoF = '', _todoView = [];
+const TD_GROUP = {'일정':'work', 'MOP':'work', '장애':'work', '체크':'check', '이슈':'issue', '보안':'vuln', '메모':'memo', '확인':'etc'};
+const TD_FILTERS = [['', '전체'], ['work', '작업'], ['check', '체크리스트'], ['issue', '이슈'], ['vuln', '보안'], ['memo', '메모'], ['etc', '확인']];
+const TD_BUCKETS = [['late', '기한 지남'], ['week', '이번 주'], ['any', '언제든']];
+const TD_FOLD = 3, TD_FOLD_LABEL = {'MOP': '작업계획서 미작성', '장애': '장애 보고서 미작성', '일정': '완료 처리 안 한 일정', '보안': '보안 권고', '이슈': '사이트 이슈', '확인': '확인할 것'};
+const _todoOpen = new Set();
+async function loadTodos(){
+  try { _todo = await api.get(`/api/engineers/${ENG_ID}/todos`); } catch(e) { console.error('To Do 조회 실패:', e); _todo = {items: [], done: []}; }
+  renderTodos();
 }
-function dashTaskAdd(){ _dashTask === 'issue' ? $('btn-add-issue').click() : openAddCLItem(); }
-function dashTaskShow(tab){ switchDashTask(tab, true); $('dash-task-card').scrollIntoView({behavior:'smooth', block:'center'}); }
-function _dashTaskCounts(){   // 탭 옆 건수, 기본 탭 고르기
-  const n = {issue: (_allIssues || []).length, cl: (_allCLItems || []).filter(i => !i.done).length};
-  const tag = (id, v) => { $(id).textContent = v || ''; };   // 체크리스트 '할 일 n' 탭과 같은 모양
-  tag('dash-issue-cnt', n.issue); tag('dash-cl-cnt', n.cl);
-  if(!_dashTaskPicked) switchDashTask(['issue', 'cl'].find(k => n[k]) || 'issue');
-  else switchDashTask(_dashTask);
+function todoFilter(k){ _todoF = k; renderTodos(); }
+function renderTodos(){
+  const all = _todo.items || [];
+  const cnt = k => all.filter(t => !k || TD_GROUP[t.kind] === k).length;
+  if(_todoF && !cnt(_todoF)) _todoF = '';
+  $('td-filter').innerHTML = TD_FILTERS.filter(([k]) => !k || cnt(k))
+    .map(([k, n]) => `<button class="svh-tab ${_todoF === k ? 'active' : ''}" onclick="todoFilter('${k}')">${n} ${cnt(k)}</button>`).join('');
+  $('dash-todo-cnt').textContent = all.length ? `${all.length}건` : '';
+  const list = all.filter(t => !_todoF || TD_GROUP[t.kind] === _todoF);
+  _todoView = [];
+  const md = d => /^\d{4}-\d{2}-\d{2}/.test(d || '') ? `${Number(d.slice(5,7))}/${Number(d.slice(8,10))}` : '';
+  const row = t => {
+    const i = _todoView.push(t) - 1, g = TD_GROUP[t.kind] || 'etc';
+    const right = t.act === 'go' ? (t.when ? `<b class="td-n">${esc(t.when)}</b>` : '') : `<span class="td-when">${md(t.when)}</span>`;
+    return `<div class="td-row td-${g}" onclick="todoOpen(${i})" title="${esc(t.title + (t.sub ? ' — ' + t.sub : '') + (t.site ? '\n' + t.site : ''))}">
+      <input type="checkbox" onclick="event.stopPropagation()" onchange="todoCheck(${i}, this)" title="${TD_CHECK_TIP[t.act] || '처리하러 가기'}">
+      <span class="td-kind">${esc(t.kind)}</span>
+      <span class="td-main"><span class="td-t">${esc(t.title)}</span>${t.sub || t.site ? `<small>${esc([t.sub, t.site].filter(Boolean).join(' · '))}</small>` : ''}</span>
+      ${t.skip ? `<button class="td-skip" onclick="event.stopPropagation();todoSkip(${i})" title="이 건은 할 필요 없음 — 목록에서 뺌">해당 없음</button>` : ''}
+      ${t.act === 'memo' ? `<button class="icon-btn del" title="삭제" onclick="event.stopPropagation();todoDel('${t.ref}')">${ICO_DEL}</button>` : ''}
+      ${right}
+    </div>`;
+  };
+  const sorted = b => list.filter(t => t.bucket === b).sort((a, c) => (a.order || '').localeCompare(c.order || ''));
+  const done = _todoF ? [] : (_todo.done || []);
+  // 한 묶음에 같은 종류가 4건 넘으면(예: 점검표 미등록) 접힌 한 줄로 — 눌러서 펼침 (펼친 상태는 _todoOpen 에 기억)
+  const body = l => {
+    const kinds = {}; l.forEach(t => { (kinds[t.kind] ||= []).push(t); });
+    const done = new Set();
+    return l.map(t => {
+      const g = kinds[t.kind];
+      if(g.length <= TD_FOLD || t.act === 'check' || t.act === 'memo') return row(t);
+      if(done.has(t.kind)) return '';
+      done.add(t.kind);
+      return `<details class="td-fold" ${_todoOpen.has(t.kind) ? 'open' : ''} ontoggle="_todoOpen[this.open ? 'add' : 'delete']('${esc(t.kind)}')">
+        <summary class="td-row"><span class="td-kind">${esc(t.kind)}</span><span class="td-main"><span class="td-t">${esc(TD_FOLD_LABEL[t.kind] || t.kind)} ${g.length}건</span>${(ss => ss.length ? `<small>${esc(ss.slice(0, 3).join(', '))}${ss.length > 3 ? ' 외' : ''}</small>` : '')([...new Set(g.map(x => x.site).filter(Boolean))])}</span></summary>
+        ${g.map(row).join('')}</details>`;
+    }).join('');
+  };
+  const html = TD_BUCKETS.map(([b, name]) => { const l = sorted(b); return l.length ? `<div class="td-h td-h-${b}">${name} <em>${l.length}</em></div>${body(l)}` : ''; }).join('')
+    + (done.length ? `<div class="td-h">오늘 완료 <em>${done.length}</em></div>` + done.map(d => `<div class="td-row td-done">
+        <input type="checkbox" checked ${d.kind === 'memo' ? `onchange="todoUndo('${d.id}')" title="완료 취소"` : 'disabled'}>
+        <span class="td-main"><span class="td-t">${esc(d.text)}</span></span><span class="td-when">${esc((d.done_at || '').slice(11, 16))}</span></div>`).join('') : '');
+  $('dash-todo').innerHTML = html || '<div class="empty td-empty">할 일이 없습니다</div>';
 }
-// '확인할 것' 카드의 첫 탭 (routers/dashboard.py _todo): 줄 클릭 = 그 화면으로 (사이트·프로젝트는 그 조건으로 거른 채)
-function renderDashTodo(){
-  const list = _dashData?.todo || [];
-  $('dash-todo-cnt').textContent = list.length || '';
-  _dashSupPick();
-  $('dash-todo').innerHTML = list.length ? '' : '<div class="empty">확인할 것이 없습니다</div>';
-  if(list.length) $('dash-todo').innerHTML = list.map((t, i) => `
-    <div class="wk-row clickable" onclick="dashTodoGo(${i})" title="눌러서 해당 화면으로 이동">
-      <span class="wk-title" title="${esc(t.label + (t.detail ? ' — ' + t.detail : ''))}">${esc(t.label)}${t.detail ? `<span class="wk-note">${esc(t.detail)}</span>` : ''}</span>
-      <span class="badge ${/^(late|weekly|team|check|gcal)/.test(t.key) ? 'b-red' : 'b-amber'}">${t.key === 'gcal_fail' ? '실패' : t.count + (t.key.startsWith('weekly') ? '주' : t.key.startsWith('team') ? '명' : '건')}</span>
-    </div>`).join('');
+const TD_CHECK_TIP = {check: '완료', memo: '완료', sched: '점검 완료 처리', plan: '기술지원 완료 처리', issue: '이슈 완료', vuln: '조치 완료'};
+async function _todoLog(t){ try { await _apiSend('POST', `/api/engineers/${ENG_ID}/todos/log`, {ref: t.key, text: t.title}); } catch(e) {} }
+async function todoCheck(i, el){
+  const t = _todoView[i]; if(!t) return;
+  if(!TD_CHECK_TIP[t.act]){ el.checked = false; return todoOpen(i); }
+  try {
+    if(t.act === 'check'){
+      await _apiSend('PATCH', `/api/engineers/${ENG_ID}/site-checklist/${t.ref}`, {done: true});
+      const it = _allCLItems.find(x => x.id === t.ref); if(it) it.done = true;
+    } else if(t.act === 'memo'){
+      await _apiSend('PATCH', `/api/engineers/${ENG_ID}/todos/${t.ref}`, {done: true});
+    } else if(t.act === 'sched' || t.act === 'plan'){
+      await _apiSend('PATCH', `/api/engineers/${ENG_ID}/${t.act === 'sched' ? 'schedules' : 'workplans'}/${t.ref}`, {status: '완료'});
+    } else if(t.act === 'issue'){
+      const ids = t.ref.split(',');
+      if(!confirm(`이슈를 '완료'로 바꿀까요?\n${t.title}${ids.length > 1 ? `\n(${ids.length}곳 모두)` : ''}`)){ el.checked = false; return; }
+      for(const id of ids) await api.patch(`/api/engineers/${ENG_ID}/issues/${id}`, {status: '완료'});
+    } else if(t.act === 'vuln'){
+      if(!confirm(`보안 권고를 '조치 완료'로 바꿀까요?\n${t.title}`)){ el.checked = false; return; }
+      await _apiSend('PUT', `/api/engineers/${ENG_ID}/vulns/${encodeURIComponent(t.ref)}/check`, {status: '조치 완료', memo: t.arg || ''});
+    }
+    if(t.act !== 'memo') await _todoLog(t);
+    toast('완료했습니다');
+  } catch(e) { el.checked = false; toast('변경 실패: ' + e.message); return; }
+  if(t.act === 'check') loadTodos(); else _refreshDash();
 }
-function dashTodoGo(i){
-  const t = (_dashData?.todo || [])[i]; if(!t) return;
+function todoOpen(i){
+  const t = _todoView[i]; if(!t) return;
+  if(t.act === 'check') return document.querySelector('.nav-item[data-page="checklist"]')?.click();
+  if(t.act === 'memo'){ const v = prompt('할 일 고치기', t.title); if(v && v.trim() && v.trim() !== t.title) _apiSend('PATCH', `/api/engineers/${ENG_ID}/todos/${t.ref}`, {text: v}).then(loadTodos).catch(e => toast(e.message)); return; }
+  if(t.act === 'sched') return openEditSched(t.ref);
+  if(t.act === 'plan' || t.act === 'open') return openEntry(t.ref, undefined, t.act === 'open' ? 'plan' : undefined);
+  if(t.act === 'incident') return openEditIncident(t.ref);
+  if(t.act === 'issue') return showIssuePopup(t.ref.split(',')[0]);
+  if(t.act === 'vuln') return vulPopOpen(t.ref);
+  if(t.act === 'go') return dashTodoGo(t);
+}
+function dashTodoGo(t){
   if(t.go === 'entry') return openEntry(t.arg, undefined, t.tab || undefined);   // 캘린더 건: 입력 창을 바로 엶(저장하면 확인 끝)
   if(t.go === 'sites'){ _siteArchived = false; _siteFilter = t.arg; }
-  if(t.go === 'projects'){ _projTab = t.arg; _projYearAll = true; }
+  if(t.go === 'projects'){ _projTab = t.arg || ''; _projYearAll = true; }
   if(t.go === 'weekly-report') _wrStart = t.arg;
   if(t.go === 'team-report') _trStart = t.arg;
-  if(t.go === 'vulns') _vulPreset = t.arg;   // unchecked = 내 장비·미확인·30일, action = 조치 필요
+  if(t.go === 'vulns') _vulPreset = t.arg;
   if(t.go === 'work-issues') _wiFollow = t.arg === 'follow';   // 작업 이슈: 후속 조치 탭
   document.querySelector(`.nav-item[data-page="${t.go}"]`)?.click();   // 메뉴 클릭과 같게(주소 #화면 남김)
   if(t.go === 'lab' && t.arg) labTab(t.arg);   // 테스트 VM 기한: 테스트 VM / AIX VM 탭 (26-testvm.js)
+}
+async function todoSkip(i){
+  const t = _todoView[i]; if(!t) return;
+  if(!confirm(`'해당 없음'으로 넘길까요? 이 건은 To Do 에 다시 나오지 않습니다.\n${t.title}`)) return;
+  try { await _apiSend('POST', `/api/engineers/${ENG_ID}/todos/skip`, {ref: t.key, text: t.title}); } catch(e) { toast(e.message); return; }
+  loadTodos();
+}
+function todoAddOpen(){ $('td-add').style.display = ''; $('td-add-text').value = ''; $('td-add-text').focus(); }
+function todoAddClose(){ $('td-add').style.display = 'none'; }
+async function todoAddSave(){
+  const text = $('td-add-text').value.trim(); if(!text) return;
+  try { await _apiSend('POST', `/api/engineers/${ENG_ID}/todos`, {text}); } catch(e) { toast(e.message); return; }
+  todoAddClose(); loadTodos();
+}
+async function todoDel(id){
+  if(!confirm('이 할 일을 지울까요?')) return;
+  try { await api.del(`/api/engineers/${ENG_ID}/todos/${id}`); } catch(e) { toast(e.message); return; }
+  loadTodos();
+}
+async function todoUndo(id){
+  try { await _apiSend('PATCH', `/api/engineers/${ENG_ID}/todos/${id}`, {done: false}); } catch(e) { toast(e.message); }
+  loadTodos();
 }
 function renderDashWeek(){
   const w = _dashData?.week;
@@ -125,7 +209,6 @@ function renderDashWeek(){
   // 이번 주: 월 ~ 일 전체 (완료한 일정도 흐리게 남김, 지난주 이전 미완료는 "지연") / 다음 주: 다음 주 월 ~ 일
   const start = isNext ? _ymd(new Date(ey, em-1, ed+1)) : (w.this_start || _ymd(new Date(ey, em-1, ed-6)));
   const end   = isNext ? _ymd(new Date(ey, em-1, ed+7)) : thisEnd;
-  $('dash-week-title').textContent = isNext ? '다음 주 일정' : '이번 주 일정';
   $('dash-week-range').textContent = `${start.slice(5).replace('-','/')} ~ ${end.slice(5).replace('-','/')}`;
 
   const inRange = d => d >= start && d <= end;
@@ -160,61 +243,41 @@ function renderDashWeek(){
   });
   const incs = isNext ? [] : w.incidents.filter(i => i.status !== '완료' && (!_occ(i) || _occ(i) <= today));
 
-  const row = it => `
-    <div class="wk-row ${it.open?'clickable':''} ${it.done?'done':''}" ${it.open?`onclick="${it.open}"`:''}>
-      ${it.check || '<span class="wk-check-gap"></span>'}
-      <span class="wk-kind ${WK_KIND[it.kind].cls}">${WK_KIND[it.kind].label}</span>
-      ${it.time ? `<span class="wk-time">${esc(it.time)}</span>` : ''}
-      <span class="wk-title" title="${esc(it.title + (it.note ? ' — ' + it.note : ''))}">${esc(it.title)}${it.note ? `<span class="wk-note">${esc(it.note)}</span>` : ''}</span>
-      ${it.lateTag ? '<span class="badge b-red">지연</span>' : ''}${it.extra || ''}
-      <span class="wk-site" title="${esc(it.site||'')}">${esc(it.site||'-')}</span>
+  // 일정 칸(카드): 체크박스 · 구분 · 시간 / 제목 / 사이트. 누르면 입력 창
+  const card = it => `
+    <div class="kb-ev k-${it.kind} ${it.open?'clickable':''} ${it.done?'done':''} ${it.lateTag?'late':''}" ${it.open?`onclick="${it.open}"`:''}
+         title="${esc(it.title + (it.note ? ' — ' + it.note : '') + (it.site ? '\n' + it.site : ''))}">
+      <div class="kb-ev-top">${it.check || ''}<span class="kb-k">${WK_KIND[it.kind].label}${it.time ? ` · ${esc(it.time)}` : ''}</span>${it.lateTag ? '<span class="badge b-red">지연</span>' : ''}${it.extra || ''}</div>
+      <b>${esc(it.title)}</b>
+      <small>${esc(it.site || '-')}</small>
     </div>`;
 
-  const groups = [];
-  if(incs.length) groups.push({cls:'hot', head:`진행 중 장애 ${incs.length}건`, rows: incs.map(i => row({kind:'inc', title:i.title, site:i.site,
-    time: i.occurred_at ? i.occurred_at.slice(5,10).replace('-','/') : '',
-    extra:`<span class="badge ${INC_SEV_CLS[i.severity]||'b-gray'}">${esc(i.severity)}</span><span class="badge ${INC_ST_CLS[i.status]||'b-gray'}">${esc(i.status)}</span>`,
-    open:`openEditIncident('${i.id}')`}))});
-  // 이번 주 월요일 이전에 못 끝낸 일정
+  // 시간표 위 띠: 진행 중 장애 / 지난주 이전에 못 끝낸 일정
   const late = isNext ? [] : items.filter(i => !i.done && i.day < start).sort((a,b) => a.day.localeCompare(b.day));
-  if(late.length) groups.push({cls:'late', head:`지연 ${late.length}건 <span class="wk-meta">지난주 이전 일정인데 미완료</span>`,
-    rows: late.map(it => row({...it, time: it.day.slice(5).replace('-','/') + (it.time ? ' ' + it.time : '')}))});
+  const alerts = [];
+  if(incs.length) alerts.push(`<div class="kb-alert hot"><span class="kb-alert-h">진행 중 장애 ${incs.length}</span>${incs.map(i => card({kind:'inc', title:i.title, site:i.site,
+    time: i.occurred_at ? i.occurred_at.slice(5,10).replace('-','/') : '',
+    extra:`<span class="badge ${INC_SEV_CLS[i.severity]||'b-gray'}">${esc(i.severity)}</span>`, open:`openEditIncident('${i.id}')`})).join('')}</div>`);
+  if(late.length) alerts.push(`<div class="kb-alert"><span class="kb-alert-h">지연 ${late.length}<small>지난주 이전 미완료</small></span>${late.map(it => card({...it, time: it.day.slice(5).replace('-','/') + (it.time ? ' ' + it.time : '')})).join('')}</div>`);
+  $('dash-alert').innerHTML = alerts.join('');
+
   const [sy, sm, sd] = start.split('-').map(Number);
   let shown = 0, doneCnt = 0;
-  // 오늘 전 날짜 중 모두 완료한 날은 한 묶음으로 접어 둔다(펼치면 날짜와 함께 보임) — 남은 일정이 위에 보이도록
-  const pastIdx = groups.length, pastDone = [], pastDays = [];
-  for(let n = 0; ; n++){
+  const cols = [];
+  for(let n = 0; n < 7; n++){
     const day = _ymd(new Date(sy, sm-1, sd+n));
-    if(day > end) break;
     const its = items.filter(i => i.day === day).sort((a,b) => (a.done - b.done) || (a.time||'').localeCompare(b.time||''));
-    if(!its.length) continue;
-    shown += its.length;
-    const dn = its.filter(i => i.done).length;
-    doneCnt += dn;
-    const past = day < today;
-    if(past && dn === its.length){
-      pastDays.push(day);
-      its.forEach(it => pastDone.push(row({...it, time: day.slice(5).replace('-','/') + (it.time ? ' ' + it.time : '')})));
-      continue;
-    }
-    groups.push({cls: day === today ? 'today' : past ? 'past' : '',
-      head: `${_dayLabel(day, today)}<span class="wk-meta">${dn === its.length ? '✓ 모두 완료' : dn ? `${dn}/${its.length} 완료` : `${its.length}건`}</span>`,
-      rows: its.map(it => row({...it, lateTag: past && !it.done}))});
+    shown += its.length; doneCnt += its.filter(i => i.done).length;
+    const past = day < today, wd = new Date(sy, sm-1, sd+n).getDay();
+    cols.push(`<div class="kb-day ${day === today ? 'today' : ''} ${past ? 'past' : ''} ${wd === 0 || wd === 6 ? 'wkend' : ''}">
+      <div class="kb-dh"><b>${Number(day.slice(8))}</b><span>${_WD[wd]}</span>${day === today ? '<em>오늘</em>' : ''}</div>
+      <div class="kb-evs">${its.map(it => card({...it, lateTag: past && !it.done})).join('')}</div>
+    </div>`);
   }
-
-  if(pastDone.length){
-    const f = d => `${Number(d.slice(5,7))}/${Number(d.slice(8,10))}(${'일월화수목금토'[new Date(d + 'T00:00').getDay()]})`;
-    groups.splice(pastIdx, 0, {cls:'past', fold:true,
-      head:`${pastDays.length > 1 ? `${f(pastDays[0])} ~ ${f(pastDays[pastDays.length-1])}` : f(pastDays[0])}<span class="wk-meta">✓ 모두 완료 ${pastDone.length}건 · 눌러서 보기</span>`, rows: pastDone});
-  }
+  el.innerHTML = cols.join('');
   const total = incs.length + late.length + shown;
-  $('dash-week-cnt').innerHTML = !total ? '' : isNext ? `${total}건`
-    : `<span class="${doneCnt === total ? 'ok' : ''}">${doneCnt}/${total} 완료</span>`;
-  el.innerHTML = groups.length
-    ? groups.map(g => g.fold
-        ? `<details class="wk-group wk-fold ${g.cls}"><summary class="wk-head">${g.head}</summary>${g.rows.join('')}</details>`
-        : `<div class="wk-group ${g.cls}"><div class="wk-head">${g.head}</div>${g.rows.join('')}</div>`).join('')
-    : `<div class="empty">${isNext ? '다음 주' : '이번 주'}에 예정된 일정이 없습니다</div>`;
+  $('dash-week-cnt').innerHTML = isNext ? (total ? `${total}건` : '일정 없음') : '';   // 이번 주 건수는 머리말(#dash-sub)에
+  if($('dash-sub') && !isNext) $('dash-sub').innerHTML = total ? `<span class="dash-h-dot"></span>이번 주 ${total}건 중 ${doneCnt}건 완료` : '';
 }
 
 // 이번 주 일정의 점검 체크박스: 체크하면 완료, 풀면 예정으로 되돌림
@@ -254,44 +317,6 @@ function _issAge(i){
   const c = (i.created_at || '').slice(0,10);
   return /^\d{4}-\d{2}-\d{2}$/.test(c) ? _daysBetween(c, _ymd(new Date())) : null;
 }
-function renderDashIssues(){
-  // 같은 제목의 이슈(여러 사이트에 같은 일)는 한 줄로 묶고 사이트 이름을 배지로 나열한다 — 배지를 누르면 그 사이트 이슈를 연다.
-  // 경과일(D+n)은 7일 이상 지난 것만 표시.
-  const el = $('dash-issues');
-  const list = [...(_allIssues || [])].sort((a,b) =>
-    (ISS_SEV_ORD[a.severity] ?? 9) - (ISS_SEV_ORD[b.severity] ?? 9) || (a.created_at||'').localeCompare(b.created_at||''));
-  _dashTaskCounts();
-  if(!list.length){ el.innerHTML = '<div class="empty">미해결 이슈 없음</div>'; return; }
-  const groups = [], byKey = {};
-  list.forEach(i => { const k = (i.title || '').trim().replace(/\s+/g, ' ').toLowerCase();
-    if(!byKey[k]){ byKey[k] = []; groups.push(byKey[k]); } byKey[k].push(i); });   // 목록이 등급순이라 묶음의 첫 건이 가장 높은 등급
-  const ageTag = i => { const a = _issAge(i); return a !== null && a >= 7 ? `<span class="iss-age ${a>=30?'old':''}" title="등록일 ${esc(i.created_at)}">D+${a}</span>` : ''; };
-  el.innerHTML = groups.map(g => {
-    const i = g[0], many = g.length > 1;
-    const sts = [...new Set(g.map(x => x.status))];
-    const sites = g.map(x => many
-      ? `<span class="badge b-gray iss-site" title="${esc(x.site_name)} · ${esc(x.status)} — 눌러서 보기" onclick="event.stopPropagation();showIssuePopup('${x.id}')">${esc(x.site_name)}</span>`
-      : `<span class="badge b-gray" style="font-size:10px;font-weight:600">${esc(x.site_name)}</span>`).join('');
-    return `
-    <div class="iss-row iss-sev-${ISS_SEV_ORD[i.severity] ?? 3}" onclick="showIssuePopup('${i.id}')">
-      <div style="flex:1;min-width:0">
-        <div style="display:flex;gap:4px;margin-bottom:3px;flex-wrap:wrap;align-items:center">
-          <span class="badge ${ISS_SEV_CLS[i.severity]||'b-gray'}">${esc(i.severity)}</span>
-          ${sts.map(st => `<span class="badge ${ISS_ST_CLS[st]||'b-gray'}">${esc(st)}</span>`).join('')}
-          ${many ? `<span class="iss-age">${g.length}곳</span>` : sites}
-          ${ageTag(g.reduce((o, x) => (x.created_at || '') < (o.created_at || '') ? x : o, i))}
-        </div>
-        <div class="iss-title" title="${esc(i.title)}">${esc(i.title)}</div>
-        ${many ? `<div class="iss-sites">${sites}</div>` : ''}
-      </div>
-      ${many ? '' : `<div style="display:flex;gap:2px;flex-shrink:0">
-        <button class="icon-btn edit" title="수정" onclick="event.stopPropagation();openEditIssue('${i.id}')">${ICO_EDIT}</button>
-        <button class="icon-btn del"  title="삭제" onclick="event.stopPropagation();deleteIssue('${i.id}')">${ICO_DEL}</button>
-      </div>`}
-    </div>`;
-  }).join('');
-}
-
 function showIssuePopup(i){
   if(typeof i === 'string') i = (_allIssues || []).find(x => x.id === i) || (_ovData?.issues || []).find(x => x.id === i);
   if(!i) return;
@@ -315,22 +340,21 @@ function showIssuePopup(i){
   openModal('modal-issue-popup');
 }
 
-// ── 확인할 것 카드: 확인할 것 / 지원 계약 / OS 지원 종료 탭 (고르기 전에는 건수 있는 첫 탭) ──
-let _dashSup = 'todo', _dashSupPicked = false;
-function switchDashSup(tab, picked){
-  _dashSup = tab; if(picked) _dashSupPicked = true;
-  document.querySelectorAll('[data-dsup]').forEach(b => b.classList.toggle('active', b.dataset.dsup === tab));
-  document.querySelectorAll('[data-dsup-pane]').forEach(p => p.style.display = p.dataset.dsupPane === tab ? '' : 'none');
-  $('dash-sup-sum').innerHTML = _dashSupSum[tab] || '';
-  $('dash-sup-sum').title = $('dash-sup-sum').textContent;
+// 장비 OS ↔ OS별 EOS 현황 (서버 eos_match.py) — 상태 배지
+const EOS_DEV = {end: ['b-red', '지원 종료'], ext: ['b-purple', '연장 지원만'], soon: ['b-amber', '종료 임박']};
+function _eosTip(m){ return `${m.product_label} ${m.label} · 지원 종료(EOL) ${m.eol === 'Y' ? '종료됨' : m.eol === 'N' ? '미발표' : m.eol}${m.eoes ? ` · 연장 지원 ${m.eoes}` : ''}`; }
+function _eosBadge(m){
+  if(!m || !EOS_DEV[m.state]) return '';
+  const [cls, t] = EOS_DEV[m.state];
+  return `<span class="badge ${cls}" title="${esc(_eosTip(m))}">${m.state === 'soon' && m.days != null ? `EOL D-${m.days}` : t}</span>`;
 }
-const _dashSupSum = {todo: '', warr: '', eos: ''};   // 탭 오른쪽 구분별 건수(탭 숫자와 다른 내용만)
-function _dashSupPick(){
-  const nw = (_dashData?.expiring_warranties || []).filter(w => w.warranty_days > 0).length;
-  const ne = (_dashData?.eos_devices || []).length;
-  const nt = (_dashData?.todo || []).length;
-  if(!_dashSupPicked) switchDashSup(nt ? 'todo' : nw ? 'warr' : ne ? 'eos' : 'todo'); else switchDashSup(_dashSup);
+// 제품 이름 + 버전 (버전에 제품 이름이 이미 들어 있으면 한 번만: 'IBM HMC' + 'HMC V10 R2')
+function _eosName(m){
+  const last = (m.product_label || '').split(' ').pop().toLowerCase();
+  return last && (m.label || '').toLowerCase().includes(last) ? `${m.product_label.replace(/\s*\S+$/, '')} ${m.label}`.trim() : `${m.product_label} ${m.label}`;
 }
+let _dashData = null;
+
 // ── 대시보드: 프로젝트 현황 (완료 전 프로젝트의 진행률, 없으면 최근 완료 건) ──
 // 프로젝트 현황 카드 '확인할 것'(서버 _project_todo: 산출물 미제출 / 이번 달 마감) — 머리 버튼으로 목록 위에 펼침
 let _dashProjTodoOpen = false;
@@ -374,125 +398,18 @@ function renderDashProjects(){
       + (pj.recent_done.length ? `<div class="dp-sub">최근 완료</div>${pj.recent_done.map(p => row(p, true)).join('')}` : ''));
 }
 
-// 장비 OS ↔ OS별 EOS 현황 (서버 eos_match.py) — 상태 배지
-const EOS_DEV = {end: ['b-red', '지원 종료'], ext: ['b-purple', '연장 지원만'], soon: ['b-amber', '종료 임박']};
-function _eosTip(m){ return `${m.product_label} ${m.label} · 지원 종료(EOL) ${m.eol === 'Y' ? '종료됨' : m.eol === 'N' ? '미발표' : m.eol}${m.eoes ? ` · 연장 지원 ${m.eoes}` : ''}`; }
-function _eosBadge(m){
-  if(!m || !EOS_DEV[m.state]) return '';
-  const [cls, t] = EOS_DEV[m.state];
-  return `<span class="badge ${cls}" title="${esc(_eosTip(m))}">${m.state === 'soon' && m.days != null ? `EOL D-${m.days}` : t}</span>`;
-}
-// 제품 이름 + 버전 (버전에 제품 이름이 이미 들어 있으면 한 번만: 'IBM HMC' + 'HMC V10 R2')
-function _eosName(m){
-  const last = (m.product_label || '').split(' ').pop().toLowerCase();
-  return last && (m.label || '').toLowerCase().includes(last) ? `${m.product_label.replace(/\s*\S+$/, '')} ${m.label}`.trim() : `${m.product_label} ${m.label}`;
-}
-function renderDashEos(){
-  const all = _dashData?.eos_devices || [];
-  const n = k => all.filter(x => x.state === k).length;
-  $('dash-eos-cnt').textContent = all.length || '';
-  _dashSupSum.eos = all.length
-    ? [`${new Set(all.map(x=>x.site_id)).size}곳`, n('end') + n('ext') ? `<span class="hot">종료 ${n('end') + n('ext')}</span>` : '', n('soon') ? `<span class="warn">1년 이내 ${n('soon')}</span>` : '']
-        .filter(Boolean).join('<span class="sep">·</span>') : '';
-  // 사이트별로 묶고, 사이트 안에서는 같은 OS·버전끼리 한 줄(장비 이름을 이어서)
-  const rank = st => st === 'end' ? 0 : st === 'ext' ? 1 : 2;
-  const sites = {};
-  all.forEach(x => {
-    const g = sites[x.site_id] ||= {id: x.site_id, name: x.site_name, rows: {}, n: 0, ended: 0, worst: 9};
-    const k = x.product + '|' + x.cycle;
-    (g.rows[k] ||= {m: x, devs: []}).devs.push(x.name);
-    g.n++; if(x.state !== 'soon') g.ended++; g.worst = Math.min(g.worst, rank(x.state));
-  });
-  const list = Object.values(sites).sort((a,b) => a.worst - b.worst || b.n - a.n || a.name.localeCompare(b.name));
-  _dashSupPick();
-  if(!list.length){ $('dash-eos').innerHTML = '<div class="empty">지원이 끝났거나 1년 안에 끝나는 OS 가 없습니다</div>'; return; }
-  $('dash-eos').innerHTML = list.map(g => {
-    const rows = Object.values(g.rows).sort((a,b) => rank(a.m.state) - rank(b.m.state) || (a.m.eol||'').localeCompare(b.m.eol||''));
-    const tip = rows.map(r => `${_eosName(r.m)} (${_eosTip(r.m)}): ${r.devs.join(', ')}`).join('\n');
-    return `<div class="eos-site" title="${esc(tip)}\n— 눌러서 사이트 장비 보기" onclick="openSiteDetail('${g.id}','devices')">
-      <div class="eos-site-name"><span>${esc(g.name)}</span><em>${g.n}대</em></div>
-      <div class="eos-chips">${rows.map(r => `<span class="eos-chip ${r.m.state === 'soon' ? 'soon' : 'end'}">${esc(_eosName(r.m))}<b>${r.devs.length}</b></span>`).join('')}</div>
-    </div>`;
-  }).join('');
-}
-
-function renderDashWarranty(){
-  const all = _dashData?.expiring_warranties || [];
-  const soon = all.filter(w => w.warranty_days > 0).sort((a,b) => a.warranty_days - b.warranty_days);
-  const expired = all.filter(w => w.warranty_days <= 0).sort((a,b) => b.warranty_days - a.warranty_days);
-  $('dash-warranty-cnt').textContent = soon.length || '';
-  _dashSupSum.warr = expired.length ? `<span class="hot">이미 만료 ${expired.length}</span>` : '';
-  _dashSupPick();
-  const row = w => {
-    const dd = w.warranty_days;
-    const bc = dd <= 30 ? 'b-red' : 'b-amber';
-    return `<div class="w-alert ${dd<=0?'expired':''}" title="사이트 장비 보기" onclick="openSiteDetail('${w.site_id}','devices')">
-      <div class="w-main"><div class="w-name">${esc(w.name)}</div>
-      <div class="w-meta">${esc(w.site_name)} · ${esc(w.kind || '워런티')} ${esc(w.warranty)}</div></div>
-      <span class="badge ${dd<=0?'b-red':bc}">${dd<=0 ? `만료 ${-dd}일` : 'D-'+dd}</span></div>`;
-  };
-  const el = $('dash-warranty');
-  if(!all.length){ el.innerHTML = '<div class="empty">90일 안에 지원이 끝나는 장비가 없습니다</div>'; return; }
-  el.innerHTML = (soon.length ? soon.map(row).join('') : '<div class="w-none">90일 안에 지원이 끝나는 장비가 없습니다</div>')
-    + (expired.length ? `<details class="dash-fold"><summary>이미 만료된 장비 ${expired.length}대</summary>${expired.map(row).join('')}</details>` : '');
-}
-
-// ── 대시보드 상단 메트릭 ──────────────────────
-let _dashData = null;
-
-function renderDashMetrics(){
-  const d = _dashData;
-  if(!d) return;
-  const ss = d.schedule_summary;
-  const todo = _allCLItems.filter(i => !i.done);
-  const byCat = c => todo.filter(i => i.category === c).length;
-  const issues = _allIssues || [];
-  const hot = issues.filter(i => i.severity === '긴급' || i.severity === '높음').length;
-  // 머리 줄 오른쪽 요약 칸: 위 = 이름, 아래 = 숫자 + 보조 설명. 색(위 테두리·숫자)은 챙길 것이 있을 때만, 없으면 회색
-  const pct = ss.total ? Math.round(ss.done / ss.total * 100) : 0;
-  const clCls = todo.length ? 'm-amber' : 'm-gray';
-  const issCls = hot ? 'm-red' : issues.length ? 'm-amber' : 'm-gray';
-  $('dash-metrics').innerHTML = `
-    <div class="metric m-blue" title="점검 화면으로 이동" onclick="document.querySelector('.nav-item[data-page=\\'schedule-mgmt\\']').click()">
-      <div class="metric-label">이번 달 점검</div>
-      <div class="dm-row"><div class="metric-value">${ss.done}<small>/${ss.total}</small></div>
-        <div class="dm-sub"><span class="prog-wrap"><span class="prog-bar" style="width:${pct}%"></span></span>${pct}%</div></div></div>
-    <div class="metric ${clCls}" title="체크리스트 할 일 보기 — 월간 ${byCat('월간')} · 분기 ${byCat('분기')} · 일반 ${byCat('일반')}" onclick="switchDashCL('todo');dashTaskShow('cl')">
-      <div class="metric-label">체크리스트</div>
-      <div class="dm-row"><div class="metric-value">${todo.length}<small>건</small></div>
-        <div class="dm-sub">월간 ${byCat('월간')} · 분기 ${byCat('분기')}</div></div></div>
-    <div class="metric ${issCls}" title="사이트 이슈 보기" onclick="dashTaskShow('issue')">
-      <div class="metric-label">미해결 이슈</div>
-      <div class="dm-row"><div class="metric-value">${issues.length}<small>건</small></div>
-        <div class="dm-sub">긴급·높음 ${hot}</div></div></div>
-    ${_svcMetric(d)}`;
-}
-
-// ── 대시보드 체크리스트 (현재 주기 기준) ─────────
-let _dashCLTab = 'todo';
+// ── 대시보드 체크리스트 (현재 주기 기준): 이번 주 마감 항목은 시간표 칸, 남은 건수는 챙길 것 한 줄 ──
 const CL_CATS = ['월간', '분기', '일반'];
 
-async function loadDashCL(){
+async function loadDashCL(silent){
   try {
     const clData = await api.get(`/api/engineers/${ENG_ID}/site-checklist`);
     _allCLItems = clData.flatMap(s => s.items.map(i => ({...i, site_name: s.site_name})));
-    const sel = $('dcl-site'), prev = sel.value;
-    sel.innerHTML = '<option value="">전체 사이트</option>' + clData.filter(s => s.items.length)
-      .map(s => `<option value="${s.site_id}">${esc(s.site_name)} (${s.items.filter(i => !i.done).length})</option>`).join('');
-    if([...sel.options].some(o => o.value === prev)) sel.value = prev;
   } catch(e) {
     console.error('체크리스트 조회 실패:', e);
     _allCLItems = [];
   }
-  drawDashCL();
-  renderDashMetrics();
-  renderDashWeek();
-}
-
-function switchDashCL(tab){
-  _dashCLTab = tab;
-  document.querySelectorAll('[data-dcl]').forEach(b => b.classList.toggle('active', b.dataset.dcl === tab));
-  drawDashCL();
+  if(!silent && _dashData){ renderDashWeek(); loadTodos(); }
 }
 
 function _clDue(i){
@@ -500,60 +417,6 @@ function _clDue(i){
   const d = i.days_left;
   const cls = d <= 3 ? 'dcl-due hot' : d <= 7 ? 'dcl-due warn' : 'dcl-due';
   return `<span class="${cls}">${d <= 0 ? '오늘 마감' : `D-${d}`}</span>`;
-}
-
-function drawDashCL(){
-  const el = $('dash-cl');
-  const site = $('dcl-site').value;
-  const items = _allCLItems.filter(i => !site || i.site_id === site);
-  const todo = items.filter(i => !i.done), done = items.filter(i => i.done);
-  $('dcl-todo-cnt').textContent = todo.length;
-  if(_dashData) _dashTaskCounts();
-  $('dcl-done-cnt').textContent = done.length;
-
-  // 제목 옆 주기별 진행률 (예: 11월 0/3 · 4분기 2/2)
-  $('dash-cl-summary').innerHTML = CL_CATS.filter(c => c !== '일반').map(c => {
-    const all = items.filter(i => i.category === c);
-    if(!all.length) return '';
-    const n = all.filter(i => i.done).length;
-    return `<span class="${n === all.length ? 'ok' : ''}">${esc(all[0].period)} ${n}/${all.length}</span>`;
-  }).filter(Boolean).join('<span class="sep">·</span>');
-
-  if(!items.length){
-    el.innerHTML = `<div class="empty">체크리스트 항목이 없습니다<br><span style="font-size:12px">+ 추가 버튼으로 매월/분기 반복 업무를 등록해 보세요</span></div>`;
-    return;
-  }
-  const row = i => `
-    <div class="dcl-row">
-      <input type="checkbox" ${i.done?'checked':''} onchange="dashToggleCL('${i.id}',this.checked)">
-      <span class="dcl-text ${i.done?'done':''}" title="${esc(i.text)}">${esc(i.text)}</span>
-      ${!i.done ? _clDue(i) : ''}
-      <span class="badge b-gray dcl-site" title="${esc(i.site_name)}">${esc(i.site_name)}</span>
-    </div>`;
-
-  if(_dashCLTab === 'done'){
-    el.innerHTML = done.length
-      ? CL_CATS.map(c => {
-          const its = done.filter(i => i.category === c);
-          return its.length ? `<div class="dcl-group"><div class="dcl-group-head">${c}${its[0].period ? ` - ${esc(its[0].period)} 완료` : ' - 완료'}</div>${its.map(row).join('')}</div>` : '';
-        }).join('')
-      : '<div class="empty">이번 주기에 완료한 항목이 없습니다</div>';
-    return;
-  }
-  el.innerHTML = CL_CATS.map(c => {
-    const all = items.filter(i => i.category === c);
-    if(!all.length) return '';
-    const its = todo.filter(i => i.category === c);
-    const n = all.length - its.length;
-    const p = all[0];
-    const head = c === '일반'
-      ? `일반 - 상시 <span class="dcl-meta">기한 없음</span>`
-      : `${c} - ${esc(p.period)} <span class="dcl-meta">${esc(p.due.slice(5).replace('-', '/'))} 마감 · ${n}/${all.length} 완료</span>`;
-    return `<div class="dcl-group">
-      <div class="dcl-group-head">${head}</div>
-      ${its.length ? its.map(row).join('') : `<div class="dcl-alldone">✓ ${c === '일반' ? '모두 완료' : `${esc(p.period)} 항목 모두 완료`}</div>`}
-    </div>`;
-  }).join('');
 }
 
 async function dashToggleCL(id, checked){
@@ -569,7 +432,7 @@ async function dashToggleCL(id, checked){
     console.error('체크리스트 변경 실패:', e);
     toast('변경 실패: 서버 오류가 발생했습니다.');
   }
-  drawDashCL(); renderDashMetrics(); renderDashWeek();
+  renderDashWeek(); loadTodos();
 }
 
 // ── 점검 일정 CRUD ────────────────────────

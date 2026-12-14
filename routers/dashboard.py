@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends
 from sqlalchemy import or_, and_
 from sqlalchemy.orm import Session
-from database import get_db, Site, Device, Schedule, Issue, WorkPlan, Incident, Project, User, WeeklySubmission
+from database import get_db, Site, Device, Schedule, Issue, WorkPlan, Incident, Project, User, WeeklySubmission, VulnIssue
 from datetime import datetime, timedelta, date
 from routers.technotes import support_only
 from routers.sites import check_missing, contract_days, CONTRACT_WARN
@@ -36,6 +36,8 @@ def get_dashboard(eng_id: str, db: Session = Depends(get_db)):
         Issue.engineer_id == eng_id,
         Issue.status != "완료"
     ).order_by(Issue.created_at.desc()).all()
+    # 보안 권고가 자동으로 등록한 이슈 (대시보드는 직접 등록한 이슈만 목록으로, 자동 이슈는 건수만)
+    auto_ids = {r.issue_id for r in db.query(VulnIssue.issue_id).filter(VulnIssue.engineer_id == eng_id) if r.issue_id}
 
     site_by_id = {s.id: s for s in sites}
     expiring = []
@@ -100,8 +102,8 @@ def get_dashboard(eng_id: str, db: Session = Depends(get_db)):
         "project_todo": _project_todo(db, eng_id, today),
         "schedule_summary":  {"total": sched_total, "done": sched_done},
         "schedules":  [_sch(s, sites) for s in schedules_this_month],
-        "issues":     [_iss(i, sites) for i in open_issues],   # 전체
-        "issues_all": [_iss(i, sites) for i in open_issues],   # 명시적 전체 키
+        "issues":     [_iss(i, sites, auto_ids) for i in open_issues],   # 전체
+        "issues_all": [_iss(i, sites, auto_ids) for i in open_issues],   # 명시적 전체 키
         "expiring_warranties": expiring,
         "eos_devices": eos_devices,
         "projects": _projects(db, eng_id),
@@ -231,9 +233,9 @@ def _sch(s, sites):
             "sched_type": s.sched_type, "status": s.status, "memo": s.memo or "",
             "site_id": s.site_id, "site_name": site.name if site else (s.customer or ""), "lead": s.lead or "", "lead_kind": s.lead_kind, "percall": bool(s.percall)}
 
-def _iss(i, sites):
+def _iss(i, sites, auto_ids=()):
     site = next((x for x in sites if x.id == i.site_id), None)
-    return {"id": i.id, "title": i.title, "body": i.body or "",
+    return {"id": i.id, "title": i.title, "body": i.body or "", "auto": i.id in auto_ids,
             "severity": i.severity, "status": i.status,
             "created_at": i.created_at, "site_id": i.site_id,
             "site_name": site.name if site else ""}

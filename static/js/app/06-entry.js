@@ -346,14 +346,6 @@ function fmtDuration(min){
   const d = Math.floor(min / 1440), h = Math.floor(min % 1440 / 60), m = min % 60;
   return [d ? `${d}일` : '', h ? `${h}시간` : '', (m || (!d && !h)) ? `${m}분` : ''].filter(Boolean).join(' ');
 }
-function _svcMetric(d){
-  // 대시보드 요약 칸: 미처리 장애(접수·처리중) — 눌러서 장애처리 화면으로
-  const o = d.open_incidents || {total:0, hot:0, received:0};
-  return `<div class="metric ${o.total ? 'm-red' : 'm-gray'}" title="장애처리 화면으로 이동 — 긴급·높음 ${o.hot} · 접수 ${o.received}" onclick="document.querySelector('.nav-item[data-page=\\'incidents\\']').click()">
-    <div class="metric-label">미처리 장애</div>
-    <div class="dm-row"><div class="metric-value">${o.total}<small>건</small></div>
-      <div class="dm-sub">긴급·높음 ${o.hot}</div></div></div>`;
-}
 function _refreshSvcHistory(){
   if($('page-service-history').classList.contains('active')) renderServiceHistory();
   _refreshDash();

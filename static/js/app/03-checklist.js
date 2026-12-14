@@ -114,7 +114,7 @@ async function openAddCLItem(siteId){
   const onPage = $('page-checklist').classList.contains('active');
   $('cl-cat').value = (onPage && _clCat) || '월간';
   // 체크리스트 화면에서는 선택된 사이트, 대시보드에서는 사이트 필터 값을 기본으로
-  const pre = (typeof siteId === 'string' && siteId) || (onPage ? $('cl-site-sel').value : $('dcl-site').value);
+  const pre = (typeof siteId === 'string' && siteId) || (onPage ? $('cl-site-sel').value : '');
   await _fillCLSiteSel(pre);
   $('cl-item-site').disabled = false;
   openModal('modal-cl-item');

@@ -5,7 +5,7 @@ from fastapi.requests import Request
 from fastapi.responses import HTMLResponse
 from contextlib import asynccontextmanager
 from database import init_db
-from routers import auth, sites, logs, dashboard, schedules, issues, site_checklist, projects, technotes, development, incidents, reports, gcal, entries, lab, remote, leaves, carlog, carrepair, expenses, eos, notify, licenses, vulns, sanconfig, team, racks, contracts, testvm, issuedocs
+from routers import auth, sites, logs, dashboard, schedules, issues, site_checklist, projects, technotes, development, incidents, reports, gcal, entries, lab, remote, leaves, carlog, carrepair, expenses, eos, notify, licenses, vulns, sanconfig, team, racks, contracts, testvm, issuedocs, todos
 from routers.auth import require_login, require_admin, require_lead
 import os, asyncio
 import slackbot
@@ -120,6 +120,7 @@ app.include_router(auth.router)
 # 인증(auth) 외 모든 API: 로그인 필수 + 주소의 eng_id 가 본인인지 확인
 _LOGIN = [Depends(require_login)]
 app.include_router(dashboard.router, dependencies=_LOGIN)
+app.include_router(todos.router, dependencies=_LOGIN)       # 대시보드 To Do (자동 항목 계산 + 개인 할 일)
 app.include_router(sites.router, dependencies=_LOGIN)
 app.include_router(sanconfig.router, dependencies=_LOGIN)   # SAN Switch 설정 백업 (장비별)
 app.include_router(racks.router, dependencies=_LOGIN)       # 랙 실장도 (사이트별)
