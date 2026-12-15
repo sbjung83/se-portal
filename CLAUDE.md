@@ -25,16 +25,17 @@ venv/bin/python query_routes.py              # 라우트 목록
 - 파일 소유자는 `appuser`. root 로 만든 파일은 `chown appuser:appuser` (서비스가 못 씀).
 - 업무 규칙을 바꾸면 같은 커밋에서 테스트도 고친다.
 - `patch*.py`, `split_frontend.py`, `update_tasks.py`, `query_db*.py` 는 예전 일회성 스크립트 — 실행하지 않는다. `*_bk` 는 백업본 — 고치지 않는다.
-- 기본 브랜치 `master`.
+- 코드를 고칠 때는 Read 로 열고 Edit 로 고친다. `.claude/rules/` 의 규칙은 Read·Write·Edit(또는 `cat`·`head` 로 파일 하나)를 쓸 때만 불러오므로, grep·`sed -n` 으로 읽고 스크립트로 고치면 그 파일의 규칙을 못 본다.
 
 ## 코드에서 헷갈리는 곳
-- 점검·기술지원·장애처리는 `entries` **한 표**다. `Schedule`·`WorkPlan`·`Incident` 는 ORM 이 아닌 보기 클래스라 `db.query(Schedule)` 를 쓰면 안 된다(`.claude/rules/backend.md`).
+- 점검·기술지원·장애처리는 `entries` 한 표다. `Schedule`·`WorkPlan`·`Incident` 는 ORM 이 아닌 보기 클래스라 `db.query(Schedule)` 를 쓰면 안 된다(`.claude/rules/backend.md`).
 - URL·함수 이름에 예전 이름이 남아 있다: 기술지원 = `workplans`, 점검 화면 = `schedule-mgmt`, 사이드바 '점검·지원·장애' 하나 아래 네 화면이 탭으로 이어짐.
 - `data/portal-development.json`(개발 체크리스트 저장소)과 `data/report_templates/`·`data/doc_templates/`(사용자가 준 엑셀·워드 양식)는 `data/` 안이지만 git 이 추적한다.
 - `vmplat/` 은 가상화 플랫폼 호출만 하고 포털 규칙은 두지 않는다.
 
 ## 문서
-- 규칙은 `.claude/rules/` 에 있고, 경로(`paths`)에 맞는 파일을 열 때 자동으로 불러온다: `backend.md`(모든 `.py`), `frontend.md`(`static/`·`templates/`), `tests.md`, 기능별 상세 `features/*.md` — service(점검·기술지원·장애·공통 입력 창), issuedocs(작업 이슈), weekly(주간보고서), gcal(캘린더), lab(테스트서버·원격 접속), testvm(테스트 VM·AIX), approval-docs(결재 문서), sites(사이트·점검표·계약·랙), policy(EOS·보안 권고·라이선스), projects(프로젝트·SAN), claude-bridge(슬랙 /claude·코드 리뷰), technotes(기술 노트·작업계획서 엑셀), dashboard(대시보드·To Do·알림), auth(로그인·권한).
+- 규칙은 `.claude/rules/` 에 있고 경로(`paths`)에 맞는 파일을 열 때 불러온다: `backend.md`(모든 `.py`), `frontend.md`(`static/`·`templates/`), `tests.md`, 기능별 상세 `features/<기능>.md`(점검·기술지원·장애·공통 입력 창은 `service.md`).
+- 여러 단계 절차는 `.claude/skills/` 의 스킬로 둔다(반영 `deploy`, 화면 캡처 `screenshot`, root 사본 배포 `root-copy`).
 - 기능을 바꾸면 같은 커밋에서 그 기능 문서와 `README.md`(1부 사용 안내, 운영에 영향이 있으면 2부, 맨 아래 변경 이력 표 맨 위에 한 줄)를 고친다. 새 기능은 가까운 기능 문서에 넣거나 `paths` 를 붙인 새 파일을 만든다.
 - README 는 GitHub 에 공개된다 — 실명·내부 IP·계정·고객사 이름을 넣지 않는다.
-- **이 파일(CLAUDE.md)에는 어떤 작업에서든 필요한 것만 쓴다.** 기능 하나의 사실은 기능 문서로, 코드를 읽으면 알 수 있는 것(파일 목록·함수 설명·값 목록)과 날짜가 붙은 변경 기록(git log·README 변경 이력이 맡음)은 어디에도 옮겨 적지 않는다.
+- 이 파일(CLAUDE.md)에는 어떤 작업에서든 필요한 것만 쓴다. 기능 하나의 사실은 기능 문서로, 코드를 읽으면 알 수 있는 것(파일 목록·함수 설명·값 목록)과 날짜가 붙은 변경 기록(git log·README 변경 이력이 맡음)은 어디에도 옮겨 적지 않는다.
