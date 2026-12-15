@@ -500,7 +500,7 @@ def _mop_rows(content) -> list:
     return [_parse_mop_line(l) for l in s.splitlines() if l.strip()]
 
 
-def _build_work_plan_workbook(plan, engineer_name: str) -> Workbook:
+def _build_work_plan_workbook(plan, engineer_name: str, doc_files: Optional[list] = None) -> Workbook:
     wb = Workbook()
     ws = wb.active
     ws.title = "작업계획서"
@@ -600,7 +600,10 @@ def _build_work_plan_workbook(plan, engineer_name: str) -> Workbook:
     section("2. 작업 개요")
     full_row("작업 목적", plan.purpose, min_lines=2)
     full_row("작업 영향도", plan.impact)
-    full_row("사전 준비사항", plan.prerequisites, empty_text="해당 없음", min_lines=2 if '\n' in (plan.prerequisites or '') else 1)
+    # 세부 작업계획을 정리한 문서로 냈으면(plan_mode=doc) 칸에 남은 예전 내용 대신 문서를 가리킨다
+    by_doc = (getattr(plan, "plan_mode", "") or "") == "doc"
+    doc_ref = "첨부한 작업계획 문서 참조" if by_doc else ""
+    full_row("사전 준비사항", doc_ref or plan.prerequisites, empty_text="해당 없음", min_lines=2 if '\n' in (plan.prerequisites or '') and not by_doc else 1)
     row += 1
 
     # --- 3. 상세 작업 절차 (MOP) ---
@@ -612,8 +615,14 @@ def _build_work_plan_workbook(plan, engineer_name: str) -> Workbook:
     mop_header_row = row
     row += 1
 
-    mop_rows = _mop_rows(plan.mop_content)
-    if not mop_rows:
+    mop_rows = [] if by_doc else _mop_rows(plan.mop_content)
+    if by_doc:
+        names = "\n".join(f"· {n}" for n in (doc_files or [])) or "· (아직 올린 문서가 없습니다)"
+        text = _fit(f"세부 작업계획은 정리한 문서로 대신합니다.\n{names}", 'ABCDEF')
+        put(f'A{row}:F{row}', text, align=left)
+        set_height(row, text.count('\n') + 1)
+        row += 1
+    elif not mop_rows:
         put(f'A{row}:F{row + 2}', "작성된 작업 절차가 없습니다.", align=center)
         row += 3
     else:
@@ -631,8 +640,8 @@ def _build_work_plan_workbook(plan, engineer_name: str) -> Workbook:
 
     # --- 4. 추가 계획 ---
     section("4. 추가 계획")
-    full_row("작업 후 확인사항", plan.verification, empty_text="해당 없음", min_lines=2)
-    full_row("비상 계획\n(Rollback)", plan.rollback_plan, empty_text="해당 없음", min_lines=2)
+    full_row("작업 후 확인사항", doc_ref or plan.verification, empty_text="해당 없음", min_lines=1 if by_doc else 2)
+    full_row("비상 계획\n(Rollback)", doc_ref or plan.rollback_plan, empty_text="해당 없음", min_lines=1 if by_doc else 2)
 
     # --- 인쇄/보기 설정: A4 가로, 가로 1페이지 맞춤 ---
     ws.sheet_view.showGridLines = False
@@ -656,7 +665,8 @@ def download_work_plan_excel_template(eng_id: str, plan_id: str, db: Session = D
         raise HTTPException(status_code=404, detail="작업 계획을 찾을 수 없습니다")
 
     engineer = db.query(Engineer).filter(Engineer.id == eng_id).first()
-    wb = _build_work_plan_workbook(plan, engineer.name if engineer else "")
+    from routers.issuedocs import mop_doc_names
+    wb = _build_work_plan_workbook(plan, engineer.name if engineer else "", mop_doc_names(db, eng_id, plan.id))
 
     stream = io.BytesIO()
     wb.save(stream)

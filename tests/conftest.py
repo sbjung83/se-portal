@@ -59,3 +59,10 @@ def make_site(db, eng):
         db.commit()
         return s
     return _make
+
+
+@pytest.fixture(autouse=True)
+def _no_libreoffice(monkeypatch):
+    """워드 → PDF 변환(docpdf, LibreOffice)은 테스트에서 돌리지 않는다 — 기본은 '변환 실패'. 필요한 테스트가 바꿔 끼움."""
+    import docpdf
+    monkeypatch.setattr(docpdf, "to_pdf", lambda src, dst: False)

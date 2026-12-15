@@ -73,12 +73,14 @@ def get_dashboard(eng_id: str, db: Session = Depends(get_db)):
     week_scheds = Schedule.query(db).filter(
         Schedule.engineer_id == eng_id, Schedule.sched_date != "",
         or_(and_(Schedule.status != "완료", Schedule.sched_date <= week_end),
-            and_(Schedule.status == "완료", Schedule.sched_date >= this_start, Schedule.sched_date <= this_end + "T99"))
+            and_(Schedule.status == "완료", or_(Schedule.sched_date >= this_start, Schedule.end_date >= this_start),
+                 Schedule.sched_date <= this_end + "T99"))
     ).order_by(Schedule.sched_date).all()
     week_plans = support_only(WorkPlan.query(db).filter(
         WorkPlan.engineer_id == eng_id, WorkPlan.work_date != "",
         or_(and_(WorkPlan.status != "완료", WorkPlan.work_date <= week_end + "T99"),
-            and_(WorkPlan.status == "완료", WorkPlan.work_date >= this_start, WorkPlan.work_date <= this_end + "T99"))
+            and_(WorkPlan.status == "완료", or_(WorkPlan.work_date >= this_start, WorkPlan.end_date >= this_start),
+                 WorkPlan.work_date <= this_end + "T99"))
     )).order_by(WorkPlan.work_date).all()
     in_week = lambda col: and_(col >= this_start, col <= this_end + "T99")
     open_incidents = Incident.query(db).filter(
@@ -110,7 +112,7 @@ def get_dashboard(eng_id: str, db: Session = Depends(get_db)):
         "week": {
             "today": today, "this_start": this_start, "this_end": this_end, "end": week_end,
             "schedules": [_sch(s, sites) for s in week_scheds],
-            "workplans": [{"id": p.id, "title": p.title, "work_date": p.work_date, "site": p.site,
+            "workplans": [{"id": p.id, "title": p.title, "work_date": p.work_date, "end_date": p.end_date or "", "site": p.site,
                            "status": p.status, "impact": p.impact or "", "purpose": p.purpose or ""} for p in week_plans],
             "incidents": [{"id": i.id, "title": i.title, "occurred_at": i.occurred_at,
                            "recovered_at": i.recovered_at or "", "site": i.site,
@@ -229,7 +231,7 @@ def _projects(db, eng_id):
 
 def _sch(s, sites):
     site = next((x for x in sites if x.id == s.site_id), None)
-    return {"id": s.id, "title": s.title, "sched_date": s.sched_date,
+    return {"id": s.id, "title": s.title, "sched_date": s.sched_date, "end_date": s.end_date or "",
             "sched_type": s.sched_type, "status": s.status, "memo": s.memo or "",
             "site_id": s.site_id, "site_name": site.name if site else (s.customer or ""), "lead": s.lead or "", "lead_kind": s.lead_kind, "percall": bool(s.percall)}
 

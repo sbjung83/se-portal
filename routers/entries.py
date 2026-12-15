@@ -30,7 +30,8 @@ INC_STATUSES = ("접수", "처리중", "완료")
 INC_TEXT_FIELDS = ("symptom", "cause", "action", "prevention")
 SCHED_TYPES = ("월간", "분기", "특별")
 STATUSES = ("예정", "완료")
-PLAN_FIELDS = ("worker", "reviewer", "impact", "prerequisites", "mop_content", "verification", "rollback_plan")
+PLAN_FIELDS = ("worker", "reviewer", "impact", "prerequisites", "mop_content", "verification", "rollback_plan", "plan_mode")
+PLAN_MODES = ("", "doc")        # 세부 작업계획: "" = 칸에 직접 입력, "doc" = 정리한 문서 첨부(이슈 문서와 같은 entry_files, kind=mop)
 
 
 def split_types(value) -> list:
@@ -59,6 +60,7 @@ class EntryIn(BaseModel):
     mop_content: Optional[str] = ""
     verification: Optional[str] = ""
     rollback_plan: Optional[str] = ""
+    plan_mode: Optional[str] = ""         # "" = 직접 입력 / "doc" = 문서 첨부
     # 장애처리 보고서 ('장애처리'를 체크했을 때만 쓴다)
     inc_title: Optional[str] = ""         # 장애명 (비우면 제목과 같게)
     inc_device: Optional[str] = ""
@@ -228,6 +230,8 @@ def _save(db, eng_id: str, data: EntryIn, entry_id: Optional[str]):
     if is_check and not site and not site_name:
         raise HTTPException(400, detail="점검은 사이트를 고르거나 고객사 이름을 적어야 합니다")
     plan_vals = {f: getattr(data, f) or "" for f in PLAN_FIELDS}
+    if plan_vals["plan_mode"] not in PLAN_MODES:
+        raise HTTPException(400, detail="세부 작업계획 작성 방식이 올바르지 않습니다 (직접 입력 / 문서 첨부)")
     # 작업자를 비워 두면 본인 이름 (점검은 작업자를 연동 레코드에 두므로 이것으로 레코드도 늘 생긴다)
     if not plan_vals["worker"].strip():
         me = db.query(Engineer).filter(Engineer.id == eng_id).first()

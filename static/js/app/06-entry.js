@@ -78,6 +78,7 @@ let _entryTab = '';          // 펼쳐 놓은 탭 ('' = 접힘 | plan | report |
 let _entryHadInc = false;    // 직전에 '장애처리'가 체크되어 있었는지
 let _entryIncId = '';        // 열 때 이미 저장되어 있던 장애처리 보고서 id
 let _entryHasPlan = false;
+let _entryPlanMode = '';     // 세부 작업계획 작성 방식: '' = 칸에 직접 입력 | 'doc' = 정리한 문서 첨부 (27-issuedocs.js 의 MOP 문서)
 let _entryOccAuto = true;    // 발생 일시를 위의 날짜·시간에 맞춰 따라가게 할지 (직접 고치면 멈춤)
 const ENTRY_INC_IDS = ['inc-title', 'inc-device', 'inc-recovered', 'inc-symptom', 'inc-cause', 'inc-action', 'inc-prevention'];
 function entryTypesChanged(){
@@ -133,9 +134,22 @@ function entryTab(name, force){
   if(_entryTab === 'plan') document.querySelectorAll('#wp-mop textarea, #wp-pane-plan textarea.ta-grow').forEach(mopGrow);
   _entryMarkTabs();
 }
+// 세부 작업계획 작성 방식 — 바꿔도 다른 쪽 내용은 지우지 않고 숨겨 둔다(직접 입력 칸 내용·올린 문서 모두 남음)
+function entryPlanMode(mode){
+  _entryPlanMode = mode === 'doc' ? 'doc' : '';
+  const doc = _entryPlanMode === 'doc';
+  document.querySelectorAll('#wp-plan-mode .svh-tab').forEach(b => b.classList.toggle('active', b.dataset.mode === _entryPlanMode));
+  $('wp-plan-direct').style.display = doc ? 'none' : '';
+  $('wp-plan-doc').style.display = doc ? '' : 'none';
+  $('wp-plan-mode-hint').textContent = doc ? '정리해 둔 작업계획서(워드·PDF·한글 등)를 MOP 로 씁니다 — 직접 입력한 내용은 지우지 않고 숨겨 둡니다'
+    : '사전 준비 · 상세 절차(MOP) · 확인사항 · 비상 계획을 칸에 직접 적습니다';
+  if(!doc && _entryTab === 'plan') document.querySelectorAll('#wp-mop textarea, #wp-pane-plan textarea.ta-grow').forEach(mopGrow);
+  _mopDocsDraw();
+}
 // 내용이 적힌 탭에 점을 찍어 준다
 function _entryMarkTabs(){
-  const plan = ENTRY_PLAN_IDS.some(id => $(id).value.trim()) || !!mopGet('wp-mop') || $('wp-impact').value !== '없음';
+  const direct = ENTRY_PLAN_IDS.some(id => $(id).value.trim()) || !!mopGet('wp-mop');
+  const plan = (_entryPlanMode === 'doc' ? (_mopDocs.length + _mopPending.length) > 0 : direct) || $('wp-impact').value !== '없음';
   const rep = ['inc-device', 'inc-symptom', 'inc-cause', 'inc-action', 'inc-prevention'].some(id => $(id).value.trim()) || incGetParts().length > 0;
   $('wp-tab-plan').classList.toggle('filled', plan);
   $('wp-tab-report').classList.toggle('filled', rep);
@@ -185,7 +199,7 @@ async function openEntry(id, types = ['기술지원'], tab){
   const now = new Date();
   let e = { id:'', types, title:'', day:_ymd(now), time: newInc ? `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}` : '',
             site_id:'', site_name:'', sched_type:'월간', status:'예정',
-            memo:'', worker: ENG_NAME || '', reviewer:'', impact:'', prerequisites:'', mop_content:'', verification:'', rollback_plan:'', has_plan:false };
+            memo:'', worker: ENG_NAME || '', reviewer:'', impact:'', prerequisites:'', mop_content:'', verification:'', rollback_plan:'', plan_mode:'', has_plan:false };
   let sites = [];
   try {
     sites = await api.get(`/api/engineers/${ENG_ID}/sites`);
@@ -233,11 +247,14 @@ async function openEntry(id, types = ['기술지원'], tab){
   _entryHadInc = hasInc;
   entrySyncOccurred();
   // 탭: 장애 쪽에서 열었으면 보고서, 아니면 내용이 있는 탭만 펼쳐서 보여 준다
-  const planFilled = !!(e.prerequisites || e.mop_content || e.verification || e.rollback_plan || (e.impact && e.impact !== '없음'));
+  const planFilled = !!(e.plan_mode === 'doc' || e.prerequisites || e.mop_content || e.verification || e.rollback_plan || (e.impact && e.impact !== '없음'));
   _entryTab = '';
+  _mopDocs = []; _mopPending = [];
+  entryPlanMode(e.plan_mode);
   entryTypesChanged();
-  entryTab(tab === 'docs' ? 'docs' : hasInc && (tab === 'report' || !planFilled) ? 'report' : planFilled ? 'plan' : '', true);
+  entryTab(tab === 'docs' ? 'docs' : tab === 'plan' ? 'plan' : hasInc && (tab === 'report' || !planFilled) ? 'report' : planFilled ? 'plan' : '', true);
   entryDocsLoad();
+  mopDocsLoad();
   openModal('modal-add-workplan');
 }
 
@@ -253,7 +270,7 @@ function _entryPayload(){
     sched_type: $('wp-sched-type').value, status: hasInc ? (st === '완료' ? '완료' : '예정') : st, memo: $('wp-purpose').value,
     worker: $('wp-worker').value.trim(), reviewer: $('wp-reviewer').value.trim(),
     impact: $('wp-impact').value, prerequisites: $('wp-prerequisites').value, mop_content: mopGet('wp-mop'),
-    verification: $('wp-verification').value, rollback_plan: $('wp-rollback').value,
+    verification: $('wp-verification').value, rollback_plan: $('wp-rollback').value, plan_mode: _entryPlanMode,
     inc_title: $('inc-title').value.trim(), inc_device: $('inc-device').value.trim(),
     inc_severity: $('inc-severity').value, inc_status: hasInc ? st : '접수',
     inc_occurred_at: incOnly ? '' : $('inc-occurred').value, inc_recovered_at: $('inc-recovered').value,     // 장애만이면 발생 = 위의 날짜·시간
@@ -298,6 +315,7 @@ async function saveEntry(){
   const wasNew = !$('wp-id').value;
   const btn = $('wp-save'); btn.disabled = true;
   const r = await _entrySave();
+  if(r) await mopDocsUploadPending(r.id);      // 새 입력에 미리 골라 둔 작업계획 문서 — 저장해서 id 가 생긴 뒤 올린다
   btn.disabled = false;
   if(!r) return;
   closeModal('modal-add-workplan');
@@ -310,6 +328,7 @@ async function downloadEntryExcel(){
   const r = await _entrySave();
   if(!r) return;
   $('wp-id').value = r.id; _entryIncId = r.inc_id || '';
+  await mopDocsUploadPending(r.id); mopDocsLoad();
   _entryRefresh();
   window.location.href = `/api/engineers/${ENG_ID}/workplans/${r.id}/download`;
 }

@@ -39,3 +39,19 @@ def test_owner_only_and_not_in_entries(db, eng):
         personal.update_event("other", a["id"], personal.EventUpdate(done=True), db)
     assert personal.list_events("other", db=db) == []
     assert db.query(database.Entry).count() == 0        # 점검·기술지원 표(주간보고서 원본)에는 아무것도 안 생김
+
+
+def test_multi_day(db, eng):
+    """여러 날 일정: 기간이 겹치면 나옴(지난주 시작 → 이번 주), 종료일 < 시작일 거부, 같은 날이면 하루로."""
+    a = _add(db, eng, day="2026-12-10", end_day="2026-12-16", title="클러스터 구성 테스트")
+    _add(db, eng, day="2026-12-01", end_day="2026-12-05", title="지난 일")
+    assert a["end_day"] == "2026-12-16"
+    assert [r["title"] for r in personal.list_events(eng.id, start="2026-12-14", end="2026-12-20", db=db)] == ["클러스터 구성 테스트"]
+    assert personal.list_events(eng.id, start="2026-12-17", end="2026-12-20", db=db) == []
+    with pytest.raises(HTTPException):
+        _add(db, eng, day="2026-12-10", end_day="2026-12-09")
+    assert _add(db, eng, day="2026-12-11", end_day="2026-12-11")["end_day"] == ""
+    with pytest.raises(HTTPException):                    # 종료일만 바꿀 때도 지금 시작일과 비교
+        personal.update_event(eng.id, a["id"], personal.EventUpdate(end_day="2026-12-01"), db)
+    r = personal.update_event(eng.id, a["id"], personal.EventUpdate(day="2026-12-20"), db)
+    assert r["day"] == "2026-12-20" and r["end_day"] == ""          # 시작일을 종료일 뒤로 → 하루 일정

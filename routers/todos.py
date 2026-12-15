@@ -2,7 +2,8 @@
 
 자동 항목은 지금 데이터로 계산한다(저장하지 않음) — 처리하면 다음 계산에서 저절로 빠진다.
   - 일정 완료 처리 안 됨(sched/plan): 날짜가 지났는데 '예정'인 점검·기술지원 → 체크 = 완료 처리
-  - 작업계획서 미작성(mop): 3일 안 기술지원인데 세부 작업계획(MOP) 줄이 없음 → 입력 창 / 해당 없음
+  - 작업계획서 미작성(mop): 3일 안 기술지원인데 세부 작업계획(MOP) 줄도, 첨부한 MOP 문서도 없음 → 입력 창 / 해당 없음
+    (작성 방식이 '문서 첨부'면 칸에 남은 예전 내용은 보지 않고 문서만 본다)
   - 장애 보고서 미작성(increport): 90일 안 완료한 장애인데 원인·조치가 빔 → 장애 보고서 / 해당 없음
   - 체크리스트(check): 직접 만든 사이트 체크리스트의 이번 주기 남은 항목 → 체크 = 완료
   - 사이트 이슈(issue): 직접 등록한 미해결 이슈(보안 권고 자동 이슈 제외) → 체크 = 완료
@@ -20,7 +21,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 import support
-from database import (get_db, Site, Device, Entry, Issue, SiteChecklist, Todo, VulnIssue, VulnCheck, VulnAdvisory,
+from database import (get_db, Site, Device, Entry, EntryFile, Issue, SiteChecklist, Todo, VulnIssue, VulnCheck, VulnAdvisory,
                       Schedule, WorkPlan)
 from routers import dashboard
 from routers.site_checklist import _cl_dict
@@ -86,9 +87,11 @@ def compute(db: Session, eng_id: str, today: Optional[str] = None) -> list:
 
     # 2) 작업계획서(MOP) 미작성: 오늘 ~ 3일 뒤 기술지원
     end = (td + timedelta(days=MOP_DAYS)).isoformat()
+    mop_docs = {x for (x,) in db.query(EntryFile.entry_id).filter(EntryFile.engineer_id == eng_id, EntryFile.kind == "mop")}
     for e in db.query(Entry).filter(Entry.engineer_id == eng_id, Entry.id.startswith("wp-"), Entry.status != "완료",
                                     Entry.day >= today, Entry.day <= end).all():
-        if "기술지원" in (e.support or "") and _mop_empty(e.mop_content):
+        written = e.id in mop_docs or (e.plan_mode != "doc" and not _mop_empty(e.mop_content))
+        if "기술지원" in (e.support or "") and not written:
             out.append(_item(f"mop:{e.id}", "MOP", f"{e.title} 작업계획서 미작성", "week", "open", e.id,
                              site=sname.get(e.site_id, e.customer or ""), when=e.day, skip=True, order=e.day))
 

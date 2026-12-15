@@ -105,67 +105,100 @@ async function deleteCheck(path){
   await loadChecks(); toast('삭제됨');
 }
 
-// ── 점검표 수집 설정 ───────────────────────────────────
+// ── 점검표 수집 창 ────────────────────────────────────
+// 사용 방법(번호 목록) · 연결 설정(표 — [미리 보기] 하면 '접속' 칸이 채워짐, [설정 바꾸기]로 입력 칸) · 가져오기 결과(표).
+let _scSet = null;
+const _scPwHint = (has) => has ? '저장됨 — 바꿀 때만 입력' : '';
+const _scDash = '<span class="dev-muted">-</span>';
+const _scBadge = (ok, txt) => `<span class="badge ${ok ? 'b-green' : 'b-red'}">${txt}</span>`;
+const _scPw = (has) => has ? '<span class="badge b-gray">저장됨</span>' : '<span class="badge b-red">없음</span>';
+function _scFill(d){
+  _scSet = d;
+  $('sc-smb').value = d.smb_path; $('sc-smb-user').value = d.smb_user; $('sc-smb-pw').value = '';
+  $('sc-nas').value = d.nas_url; $('sc-nas-dir').value = d.nas_dir; $('sc-nas-user').value = d.nas_user; $('sc-nas-pw').value = '';
+  $('sc-smb-pw-h').textContent = _scPwHint(d.smb_has_pw);
+  $('sc-nas-pw-h').textContent = _scPwHint(d.nas_has_pw);
+  const none = '<span class="dev-muted">설정 안 함</span>';
+  $('sc-sum-smb').innerHTML = d.smb_path ? `<code>${esc(d.smb_path)}</code>` : none;
+  $('sc-sum-nas').innerHTML = d.nas_url ? `<code>${esc(d.nas_url)}</code> <span class="sc-dim">› ${esc(d.nas_dir || '')}</span>` : none;
+  $('sc-sum-smb-u').innerHTML = d.smb_user ? esc(d.smb_user) : _scDash;
+  $('sc-sum-nas-u').innerHTML = d.nas_user ? esc(d.nas_user) : _scDash;
+  $('sc-sum-smb-p').innerHTML = _scPw(d.smb_has_pw);
+  $('sc-sum-nas-p').innerHTML = _scPw(d.nas_has_pw);
+  $('sc-st-smb').innerHTML = $('sc-st-nas').innerHTML = _scDash;
+}
+function scanEdit(on){
+  $('sc-form').style.display = on ? '' : 'none';
+  $('sc-sum').style.display = on ? 'none' : '';
+  $('sc-edit-btn').style.display = on ? 'none' : '';
+  $('sc-save').style.display = on ? '' : 'none';
+}
+function _scOut(html, note){ $('sc-out').innerHTML = html; $('sc-note').innerHTML = note || ''; }
 async function openScanSettings(){
   let d;
   try { d = await api.get(`/api/engineers/${ENG_ID}/checkscan/settings`); } catch(e){ toast(e.message); return; }
-  $('sc-smb').value = d.smb_path; $('sc-smb-user').value = d.smb_user; $('sc-smb-pw').value = '';
-  $('sc-nas').value = d.nas_url; $('sc-nas-dir').value = d.nas_dir; $('sc-nas-user').value = d.nas_user; $('sc-nas-pw').value = '';
-  $('sc-smb-pw-h').textContent = d.smb_has_pw ? '저장됨 — 바꿀 때만 입력' : '';
-  $('sc-nas-pw-h').textContent = d.nas_has_pw ? '저장됨 — 바꿀 때만 입력' : 'Nextcloud 개인 설정 › 보안에서 만듦';
-  $('sc-out').innerHTML = d.last_result ? _scanResult(d.last_result, '마지막 수집') : '';
+  _scFill(d);
+  scanEdit(!(d.smb_path && d.nas_url && d.nas_has_pw));            // 처음이면 입력 칸, 설정돼 있으면 표
+  if(d.last_result) _scanResult(d.last_result);
+  else _scOut('<div class="empty">[미리 보기]를 누르면 복합기 폴더의 파일이 여기에 나옵니다</div>');
   openModal('modal-scan');
 }
 async function saveScanSettings(close){
+  if($('sc-form').style.display === 'none') return true;           // 표만 보고 있으면 저장할 것 없음
   const body = {smb_path: $('sc-smb').value, smb_user: $('sc-smb-user').value,
     smb_password: $('sc-smb-pw').value || null, nas_url: $('sc-nas').value, nas_dir: $('sc-nas-dir').value,
     nas_user: $('sc-nas-user').value, nas_password: $('sc-nas-pw').value || null};
   let d;
   try { d = await _apiSend('PUT', `/api/engineers/${ENG_ID}/checkscan/settings`, body); }
   catch(e){ toast(e.message); return false; }
-  $('sc-smb-pw').value = ''; $('sc-nas-pw').value = '';
-  $('sc-smb-pw-h').textContent = d.smb_has_pw ? '저장됨 — 바꿀 때만 입력' : '';
-  $('sc-nas-pw-h').textContent = d.nas_has_pw ? '저장됨 — 바꿀 때만 입력' : 'Nextcloud 개인 설정 › 보안에서 만듦';
-  if(close){ closeModal('modal-scan'); toast('점검표 수집 설정을 저장했습니다'); }
+  _scFill(d);
+  if(close){ scanEdit(false); toast('연결 설정을 저장했습니다'); }
   return true;
 }
+// rows = [{name, ok, label, site, period, why}]
+function _scanTbl(rows){
+  return `<div class="cl-panel"><table class="cl-table">
+    <colgroup><col><col style="width:200px"><col style="width:90px"><col style="width:96px"></colgroup>
+    <thead><tr><th>파일</th><th>사이트</th><th class="c">점검 월</th><th class="c">결과</th></tr></thead><tbody>
+    ${rows.map(r => `<tr><td title="${esc(r.name)}">${esc(r.name)}</td>
+      ${r.ok ? `<td title="${esc(r.site)}">${esc(r.site)}</td><td class="c">${esc(r.period)}</td>` : `<td colspan="2" class="sc-why">${esc(r.why)}</td>`}
+      <td class="c">${_scBadge(r.ok, r.label)}</td></tr>`).join('')}
+  </tbody></table></div>`;
+}
+const _scCount = (ok, bad, okWord) => `${okWord} <b>${ok}개</b>${bad ? ` · <b style="color:var(--red-600)">못 가져옴 ${bad}개</b>` : ''}`;
 async function scanTest(){
   if(!await saveScanSettings(false)) return;
-  $('sc-out').innerHTML = '<div class="empty">접속하는 중...</div>';
+  _scOut('<div class="empty">복합기와 NAS 에 접속하는 중...</div>');
   let d;
   try { d = await _apiSend('POST', `/api/engineers/${ENG_ID}/checkscan/test`, {}); }
-  catch(e){ $('sc-out').innerHTML = `<div class="empty" style="color:var(--red-600)">${esc(e.message)}</div>`; return; }
-  const line = (name, x) => !x ? `<div class="tv-note">${name}: 설정 안 함</div>`
-    : `<div class="tv-note">${name}: ${x.ok ? '<b style="color:var(--green-600)">접속됨</b>' : `<b style="color:var(--red-600)">실패</b> — ${esc(x.msg || '')}`}</div>`;
-  let html = line('복합기 공유 폴더', d.smb) + (d.smb && d.smb.ok ? `<div class="tv-note">찾는 폴더: <code>${esc(d.smb.folder)}</code></div>` : '') + line('NAS', d.nas);
-  if(d.smb && d.smb.ok){
-    const fs = d.smb.files, ok = fs.filter(f => f.site);
-    html += `<div class="tvs-h">미리 보기 <span class="en-hint">파일 ${d.smb.total}개 중 PDF ${fs.length}개 · 가져올 것 ${ok.length}개 (아직 옮기지 않음)</span></div>`
-      + (fs.length ? _scanTbl([...fs].sort((a, b) => !!a.site - !!b.site).map(f => [f.name, f.site ? `${esc(f.site)} · ${esc(f.period)}` : '', f.reason])) : '<div class="empty">PDF 파일이 없습니다</div>');
-  }
-  $('sc-out').innerHTML = html;
+  catch(e){ _scOut(`<div class="empty" style="color:var(--red-600)">${esc(e.message)}</div>`); return; }
+  scanEdit(false);
+  const st = (x) => !x ? _scDash : x.ok ? _scBadge(true, '접속됨') : `<span title="${esc(x.msg || '')}">${_scBadge(false, '실패')}</span>`;
+  $('sc-st-smb').innerHTML = st(d.smb); $('sc-st-nas').innerHTML = st(d.nas);
+  if(d.smb && d.smb.ok) $('sc-sum-smb').innerHTML = `<code>${esc(d.smb.folder)}</code>`;
+  const fails = [d.smb, d.nas].filter(x => x && !x.ok).map(x => `<div class="sc-dim" style="color:var(--red-600)">${esc(x.msg || '접속 실패')}</div>`).join('');
+  if(!(d.smb && d.smb.ok)){ _scOut(fails || '<div class="empty">복합기 공유 폴더가 설정되지 않았습니다</div>'); return; }
+  const fs = [...d.smb.files].sort((a, b) => !!a.site - !!b.site), ok = fs.filter(f => f.site).length;
+  _scOut(fails + (fs.length ? _scanTbl(fs.map(f => ({name: f.name, ok: !!f.site, label: f.site ? '가져올 것' : '못 가져옴', site: f.site, period: f.period, why: f.reason})))
+                             : '<div class="empty">복합기 폴더에 PDF 파일이 없습니다</div>'),
+         fs.length ? `미리 보기 · ${_scCount(ok, fs.length - ok, '가져올 것')} (아직 옮기지 않음)` : '');
 }
 async function scanRun(){
   if(!await saveScanSettings(false)) return;
-  if(!confirm('지금 공유 폴더의 점검표를 가져올까요?\n이름이 맞는 파일은 NAS 의 사이트·월 폴더에 저장하고, 저장되면 복합기 공유 폴더에서 지웁니다.')) return;
-  $('sc-out').innerHTML = '<div class="empty">가져오는 중...</div>';
+  if(!confirm('복합기 폴더의 점검표를 지금 가져올까요?\n이름이 맞는 파일은 NAS 의 사이트·월 폴더에 저장하고, 저장되면 복합기에서 지웁니다.')) return;
+  _scOut('<div class="empty">가져오는 중...</div>');
   let d;
   try { d = await _apiSend('POST', `/api/engineers/${ENG_ID}/checkscan/run`, {}); }
-  catch(e){ $('sc-out').innerHTML = `<div class="empty" style="color:var(--red-600)">${esc(e.message)}</div>`; return; }
-  $('sc-out').innerHTML = _scanResult(d, '방금 수집');
+  catch(e){ _scOut(`<div class="empty" style="color:var(--red-600)">${esc(e.message)}</div>`); return; }
+  scanEdit(false);
+  _scanResult(d);
   if($('modal-site-detail').classList.contains('open') && currentSiteId) loadChecks();
-  toast(`점검표 ${d.imported.length}개를 가져왔습니다${d.skipped.length ? ` · 분류 못 한 파일 ${d.skipped.length}개` : ''}`);
+  toast(`점검표 ${d.imported.length}개를 가져왔습니다${d.skipped.length ? ` · 못 가져온 파일 ${d.skipped.length}개` : ''}`);
 }
-function _scanTbl(rows){
-  return `<div class="dev-wrap"><table class="dev-tbl"><colgroup><col><col style="width:190px"><col style="width:36%"></colgroup>
-    <thead><tr><th>파일</th><th>사이트 · 점검 월</th><th>안 가져오는 이유</th></tr></thead><tbody>
-    ${rows.map(([n, s, why]) => `<tr><td class="dev-name">${esc(n)}</td><td>${s || '<span class="dev-muted">-</span>'}</td>
-      <td>${why ? `<span style="color:var(--red-600)">${esc(why)}</span>` : '<span class="dev-muted">-</span>'}</td></tr>`).join('')}
-  </tbody></table></div>`;
-}
-function _scanResult(r, label){
-  const rows = [...r.skipped.map(x => [x.name, '', x.reason]), ...r.imported.map(x => [x.name, `${esc(x.site)} · ${esc(x.period)}`, ''])];   // 손볼 것(분류 못 함) 먼저
-  return `<div class="tvs-h">${label} <span class="en-hint">${esc(r.at)} · 가져옴 ${r.imported.length} · 분류 못 함 ${r.skipped.length} · 복합기에서 지움 ${r.deleted || 0}</span></div>`
-    + (r.errors && r.errors.length ? r.errors.map(e => `<div class="tv-note" style="color:var(--red-600)">${esc(e)}</div>`).join('') : '')
-    + (rows.length ? _scanTbl(rows) : '<div class="empty">가져올 파일이 없었습니다</div>');
+function _scanResult(r){
+  const rows = [...r.skipped.map(x => ({name: x.name, ok: false, label: '못 가져옴', why: x.reason})),     // 손볼 것 먼저
+                ...r.imported.map(x => ({name: x.name, ok: true, label: '가져옴', site: x.site, period: x.period}))];
+  const errs = (r.errors || []).map(e => `<div class="sc-dim" style="color:var(--red-600);margin-bottom:6px">${esc(e)}</div>`).join('');
+  _scOut(errs + (rows.length ? _scanTbl(rows) : '<div class="empty">가져올 파일이 없었습니다</div>'),
+         `${esc(r.at)} · ${_scCount(r.imported.length, r.skipped.length, '가져옴')}`);
 }

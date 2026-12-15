@@ -44,7 +44,9 @@ dnf install -y \
     python3.11 \
     python3.11-pip \
     nginx \
-    policycoreutils-python-utils
+    policycoreutils-python-utils \
+    libreoffice-writer \
+    google-noto-sans-cjk-kr-fonts   # 워드 문서 → 보기용 PDF (docpdf.py)
 
 echo "  Python 버전: $($PYTHON_BIN --version)"
 echo "  Nginx 버전:  $(nginx -v 2>&1)"

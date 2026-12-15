@@ -217,11 +217,11 @@ function renderDashWeek(){
   const items = [];
   // 제목 옆에 흐리게 붙일 내용(메모·작업 내용): 여러 줄은 ' · ' 로 이어 한 줄로
   const note = t => { t = (t || '').trim(); return t === '구글 캘린더에서 가져옴' ? '' : t.split('\n').map(l => l.trim().replace(/^[-•·]\s*/, '')).filter(Boolean).join(' · '); };
-  w.schedules.forEach(x => { const done = x.status === '완료'; items.push({kind:'sched', done, day:x.sched_date.slice(0,10), title:x.title, note:note(x.memo), site:x.site_name + (x.lead ? ` (${x.lead_kind || '동행'})` : ''),
+  w.schedules.forEach(x => { const done = x.status === '완료'; items.push({kind:'sched', done, day:x.sched_date.slice(0,10), end:x.end_date || '', title:x.title, note:note(x.memo), site:x.site_name + (x.lead ? ` (${x.lead_kind || '동행'})` : ''),
     extra: x.sched_type !== '월간' ? `<span class="badge b-gray">${esc(x.sched_type)}</span>` : '',
     check:`<input type="checkbox" class="wk-check" ${done?'checked':''} title="${done?'완료 취소':'점검 완료 처리'}" onclick="event.stopPropagation()" onchange="weekDoneSched('${x.id}',this)">`,
     open:`openEditSched('${x.id}')`}); });
-  w.workplans.forEach(x => { const done = x.status === '완료'; items.push({kind:'plan', done, day:x.work_date.slice(0,10), time:x.work_date.slice(11,16), title:x.title, note:note(x.purpose), site:x.site,
+  w.workplans.forEach(x => { const done = x.status === '완료'; items.push({kind:'plan', done, day:x.work_date.slice(0,10), end:x.end_date || '', time:x.work_date.slice(11,16), title:x.title, note:note(x.purpose), site:x.site,
     extra:_wpImpactBadge(x.impact),
     check:`<input type="checkbox" class="wk-check" ${done?'checked':''} title="${done?'완료 취소':'기술지원 완료 처리'}" onclick="event.stopPropagation()" onchange="weekDonePlan('${x.id}',this)">`,
     open:`openEditWorkPlan('${x.id}')`}); });
@@ -245,7 +245,9 @@ function renderDashWeek(){
   });
   const incs = isNext ? [] : w.incidents.filter(i => i.status !== '완료' && (!_occ(i) || _occ(i) <= today));
   // 개인 일정(개인 테스트·사내 업무): 주간보고서에 안 들어감, 지연 표시 없음. 누르면 개인 일정 창
-  _myEvents.filter(x => inRange(x.day)).forEach(x => items.push({kind:'my', my:x.category, done:x.done, day:x.day, time:x.time, title:x.title, site:x.category + (x.record ? ' · 기록 있음' : ''),
+  // 개인 일정: 여러 날(end_day)이면 아래에서 날짜 칸을 가로지르는 막대 하나로 그림
+  _myEvents.forEach(x => items.push({kind:'my', my:x.category, done:x.done, day:x.day, end:x.end_day || '', time:x.time, title:x.title,
+    site:x.category + (x.record ? ' · 기록 있음' : ''),
     check:`<input type="checkbox" class="wk-check" ${x.done?'checked':''} title="${x.done?'완료 취소':'완료'}" onclick="event.stopPropagation()" onchange="myEvDone('${x.id}',this)">`,
     open:`openMyEvent('${x.id}')`}));
 
@@ -259,7 +261,7 @@ function renderDashWeek(){
     </div>`;
 
   // 시간표 위 띠: 진행 중 장애 / 지난주 이전에 못 끝낸 일정
-  const late = isNext ? [] : items.filter(i => !i.done && i.day < start).sort((a,b) => a.day.localeCompare(b.day));
+  const late = isNext ? [] : items.filter(i => !i.done && (i.end > i.day ? i.end : i.day) < start).sort((a,b) => a.day.localeCompare(b.day));
   const alerts = [];
   if(incs.length) alerts.push(`<div class="kb-alert hot"><span class="kb-alert-h">진행 중 장애 ${incs.length}</span>${incs.map(i => card({kind:'inc', title:i.title, site:i.site,
     time: i.occurred_at ? i.occurred_at.slice(5,10).replace('-','/') : '',
@@ -267,20 +269,53 @@ function renderDashWeek(){
   if(late.length) alerts.push(`<div class="kb-alert"><span class="kb-alert-h">지연 ${late.length}<small>지난주 이전 미완료</small></span>${late.map(it => card({...it, time: it.day.slice(5).replace('-','/') + (it.time ? ' ' + it.time : '')})).join('')}</div>`);
   $('dash-alert').innerHTML = alerts.join('');
 
+  // 시간표 = 7칸 격자, 위에서부터 (2026-12-15 사용자 결정 — 구글 캘린더처럼):
+  //   ① 개인 일정 줄: 개인 일정 전부(하루짜리도) 남색 막대, 걸친 날만큼
+  //   ② 여러 날 줄: 구글에서 가져온 이틀 이상 점검·기술지원(end > day) 막대
+  //   ── 가는 선 ──
+  //   ③ 하루 일정 카드(점검·기술지원·체크리스트 마감·장애)는 날짜 칸마다
+  //   줄 안에서 겹치면 그 묶음 안에서만 줄을 늘림, 이번 주에 없으면 그 줄은 안 생김. 주 밖으로 이어지면 끝이 화살표 모양.
   const [sy, sm, sd] = start.split('-').map(Number);
-  let shown = 0, doneCnt = 0;
-  const cols = [];
-  for(let n = 0; n < 7; n++){
-    const day = _ymd(new Date(sy, sm-1, sd+n));
-    const its = items.filter(i => i.day === day).sort((a,b) => (a.done - b.done) || (a.time||'').localeCompare(b.time||''));
+  const days = [...Array(7)].map((_, n) => _ymd(new Date(sy, sm-1, sd+n)));
+  const md = d => `${+d.slice(5,7)}/${+d.slice(8,10)}`;
+  const isMulti = i => i.end && i.end > i.day;
+  const toBars = list => {   // 이번 주에 걸친 것만, 칸 번호(s~e)와 줄 번호(lane) 붙이기
+    const out = list.map(i => ({...i, end: isMulti(i) ? i.end : i.day})).filter(i => i.day <= end && i.end >= start)
+      .map(i => ({...i, s: days.indexOf(i.day < start ? start : i.day), e: days.indexOf(i.end > end ? end : i.end)}))
+      .sort((a, b) => a.s - b.s || (b.e - b.s) - (a.e - a.s) || (a.time || '').localeCompare(b.time || ''));
+    const lanes = [];
+    out.forEach(b => { let l = lanes.findIndex(last => last < b.s); if(l < 0){ l = lanes.length; lanes.push(-1); } lanes[l] = b.e; b.lane = l; });
+    return {list: out, n: lanes.length};
+  };
+  const myB = toBars(items.filter(i => i.kind === 'my'));
+  const mulB = toBars(items.filter(i => i.kind !== 'my' && isMulti(i)));
+  mulB.list.forEach(b => b.lane += myB.n);             // 여러 날 줄은 개인 일정 줄 아래
+  const spans = [...myB.list, ...mulB.list], L = myB.n + mulB.n;
+  const singles = items.filter(i => i.kind !== 'my' && !isMulti(i));
+  const sepRow = L ? L + 2 : 0, cardRow = L ? L + 3 : 2;  // 행: 1 머리 · 2~L+1 막대 줄 · 선 · 카드
+  let shown = spans.length, doneCnt = spans.filter(i => i.done).length;
+  const bgs = [], heads = [], cols = [];
+  days.forEach((day, n) => {
+    const its = singles.filter(i => i.day === day).sort((a,b) => (a.done - b.done) || (a.time||'').localeCompare(b.time||''));
     shown += its.length; doneCnt += its.filter(i => i.done).length;
-    const past = day < today, wd = new Date(sy, sm-1, sd+n).getDay();
-    cols.push(`<div class="kb-day ${day === today ? 'today' : ''} ${past ? 'past' : ''} ${wd === 0 || wd === 6 ? 'wkend' : ''}">
-      <div class="kb-dh"><b>${Number(day.slice(8))}</b><span>${_WD[wd]}</span>${day === today ? '<em>오늘</em>' : ''}</div>
-      <div class="kb-evs" onclick="if(event.target===this)openMyEvent('', '${day}')" title="빈 곳을 누르면 개인 일정(개인 테스트·사내 업무) 등록">${its.map(it => card({...it, lateTag: past && !it.done && it.kind !== 'my'})).join('')}</div>
-    </div>`);
-  }
-  el.innerHTML = cols.join('');
+    const past = day < today, wd = new Date(sy, sm-1, sd+n).getDay(), c = `grid-column:${n+1};order:${n}`;   // order = 좁은 화면(한 줄)에서 날짜 순
+    bgs.push(`<div class="kb-col ${day === today ? 'today' : ''} ${wd === 0 || wd === 6 ? 'wkend' : ''}" style="${c};grid-row:1/-1"></div>`);
+    heads.push(`<div class="kb-dh ${day === today ? 'today' : ''} ${past ? 'past' : ''}" style="${c};grid-row:1"><b>${Number(day.slice(8))}</b><span>${_WD[wd]}</span>${day === today ? '<em>오늘</em>' : ''}</div>`);
+    cols.push(`<div class="kb-evs" style="${c};grid-row:${cardRow}" onclick="if(event.target===this)openMyEvent('', '${day}')" title="빈 곳을 누르면 개인 일정(개인 테스트·사내 업무) 등록">${its.map(it => card({...it, lateTag: past && !it.done && it.kind !== 'my'})).join('')}</div>`);
+  });
+  const bars = spans.map(sp => {
+    const lateTag = !sp.done && sp.kind !== 'my' && sp.end < today;
+    return `<div class="kb-ev kb-span k-${sp.kind} ${sp.open?'clickable':''} ${sp.done?'done':''} ${lateTag?'late':''} ${sp.day < start ? 'cont-l' : ''} ${sp.end > end ? 'cont-r' : ''}"
+      style="grid-column:${sp.s + 1}/${sp.e + 2};grid-row:${sp.lane + 2}" ${sp.open?`onclick="${sp.open}"`:''}
+      title="${esc(sp.title + '\n' + (sp.end > sp.day ? md(sp.day) + ' ~ ' + md(sp.end) : md(sp.day)) + (sp.site ? '\n' + sp.site : ''))}">
+      ${sp.check || ''}${sp.end > sp.day ? `<span class="kb-k">${sp.my || WK_KIND[sp.kind].label}</span>` : ''}${lateTag ? '<span class="badge b-red">지연</span>' : ''}${sp.extra || ''}
+      <b>${esc(sp.title)}</b><small>${esc((sp.my && sp.site.startsWith(sp.my) ? sp.site.slice(sp.my.length).replace(/^ · /, '') : sp.site) || '')}</small><span class="kb-span-d">${sp.end > sp.day ? `${md(sp.day)}~${md(sp.end)}` : ''}${sp.time ? (sp.end > sp.day ? ' · ' : '') + esc(sp.time) : ''}</span></div>`;
+  });
+  // 행: 머리 · 막대 줄 L개(30px) · 선(9px) · 하루 카드. 막대가 없으면 머리 · 카드만
+  el.style.gridTemplateRows = L ? `auto repeat(${L},30px) 9px minmax(0,1fr)` : 'auto minmax(0,1fr)';
+  const sep = L ? `<div class="kb-sep" style="grid-column:1/-1;grid-row:${sepRow}"></div>` : '';
+  el.innerHTML = bgs.join('') + heads.join('') + sep + bars.join('') + cols.join('');
+
   const total = incs.length + late.length + shown;
   $('dash-week-cnt').innerHTML = isNext ? (total ? `${total}건` : '일정 없음') : '';   // 이번 주 건수는 머리말(#dash-sub)에
   if($('dash-sub') && !isNext) $('dash-sub').innerHTML = total ? `<span class="dash-h-dot"></span>이번 주 ${total}건 중 ${doneCnt}건 완료` : '';
@@ -296,12 +331,17 @@ async function loadMyEvents(){
   if(!Array.isArray(_myEvents)) _myEvents = [];
 }
 let _myEvCache = {};
+function myEvDayChange(){   // 시작일을 종료일 뒤로 옮기면 종료일 비움
+  const e = $('my-ev-endday'); if(e.value && e.value < $('my-ev-day').value) e.value = '';
+  e.min = $('my-ev-day').value;
+}
 function openMyEvent(id, day){
   const x = id ? (_myEvCache[id] || _myEvents.find(e => e.id === id)) : null;
   if(id && !x) return;
   $('my-ev-title-h').textContent = x ? '개인 일정 수정' : '개인 일정 등록';
   $('my-ev-id').value = x ? x.id : '';
   $('my-ev-day').value = x ? x.day : (day || _ymd(new Date()));
+  $('my-ev-endday').value = x ? (x.end_day || '') : ''; $('my-ev-endday').min = $('my-ev-day').value;
   $('my-ev-time').value = x ? x.time : '';
   $('my-ev-end').value = x ? x.end_time : '';
   $('my-ev-cat').value = x ? x.category : '개인 테스트';
@@ -319,7 +359,7 @@ async function _myEvAfter(){
 }
 async function saveMyEvent(){
   const id = $('my-ev-id').value;
-  const body = {day: $('my-ev-day').value, time: $('my-ev-time').value, end_time: $('my-ev-end').value, category: $('my-ev-cat').value,
+  const body = {day: $('my-ev-day').value, end_day: $('my-ev-endday').value, time: $('my-ev-time').value, end_time: $('my-ev-end').value, category: $('my-ev-cat').value,
     title: $('my-ev-title').value.trim(), memo: $('my-ev-memo').value, record: $('my-ev-record').value, done: $('my-ev-done').checked};
   if(!body.title) return toast('제목을 입력하세요');
   if(!body.day) return toast('날짜를 입력하세요');
@@ -354,7 +394,7 @@ async function myLogLoad(){
   $('my-log-list').innerHTML = rows.length ? `<div class="cl-panel"><table class="cl-table">
     <thead><tr><th style="width:120px">날짜</th><th style="width:92px">구분</th><th>제목 · 내용</th><th style="width:40%">기록</th><th class="c" style="width:60px">완료</th></tr></thead>
     <tbody>${rows.map(r => `<tr class="clickable" onclick="openMyEvent('${r.id}')">
-      <td class="mono">${esc(r.day)}${r.time ? `<br><small class="eos-muted">${esc(r.time)}${r.end_time ? '~' + esc(r.end_time) : ''}</small>` : ''}</td>
+      <td class="mono">${esc(r.day)}${r.end_day ? `<br>~ ${esc(r.end_day)}` : ''}${r.time ? `<br><small class="eos-muted">${esc(r.time)}${r.end_time ? '~' + esc(r.end_time) : ''}</small>` : ''}</td>
       <td><span class="badge b-gray">${esc(r.category)}</span></td>
       <td><b>${esc(r.title)}</b>${r.memo ? `<div class="my-log-txt">${esc(r.memo)}</div>` : ''}</td>
       <td>${r.record ? `<div class="my-log-txt">${esc(r.record)}</div>` : '<span class="eos-muted">-</span>'}</td>

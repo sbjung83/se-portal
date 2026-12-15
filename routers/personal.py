@@ -24,6 +24,7 @@ _TIME = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 class EventIn(BaseModel):
     day: str
+    end_day: str = ""          # 여러 날 일정의 종료일 (비우면 하루)
     title: str
     time: str = ""
     end_time: str = ""
@@ -35,6 +36,7 @@ class EventIn(BaseModel):
 
 class EventUpdate(BaseModel):
     day: Optional[str] = None
+    end_day: Optional[str] = None
     title: Optional[str] = None
     time: Optional[str] = None
     end_time: Optional[str] = None
@@ -48,9 +50,18 @@ def _now():
     return datetime.now().strftime("%Y-%m-%d %H:%M")
 
 
-def _check(vals: dict):
+def _check(vals: dict, start: str = ""):
+    """start = 수정할 때 지금 시작일(종료일만 바꿀 때 비교용)."""
     if "day" in vals and not _DAY.match(vals["day"] or ""):
         raise HTTPException(400, detail="날짜를 YYYY-MM-DD 형식으로 입력하세요")
+    if vals.get("end_day"):
+        if not _DAY.match(vals["end_day"]):
+            raise HTTPException(400, detail="종료일을 YYYY-MM-DD 형식으로 입력하세요")
+        first = vals.get("day") or start
+        if vals["end_day"] < first:
+            raise HTTPException(400, detail="종료일이 시작일보다 앞설 수 없습니다")
+        if vals["end_day"] == first:
+            vals["end_day"] = ""                      # 같은 날 = 하루 일정
     if "title" in vals:
         vals["title"] = (vals["title"] or "").strip()[:200]
         if not vals["title"]:
@@ -64,7 +75,7 @@ def _check(vals: dict):
 
 
 def _ev_dict(e: PersonalEvent):
-    return {"id": e.id, "day": e.day, "time": e.time or "", "end_time": e.end_time or "", "category": e.category,
+    return {"id": e.id, "day": e.day, "end_day": e.end_day or "", "time": e.time or "", "end_time": e.end_time or "", "category": e.category,
             "title": e.title, "memo": e.memo or "", "record": e.record or "", "done": bool(e.done),
             "created_at": e.created_at, "updated_at": e.updated_at}
 
@@ -79,10 +90,10 @@ def _get(db, eng_id, ev_id):
 @router.get("")
 def list_events(eng_id: str, start: str = "", end: str = "", q: str = "", category: str = "",
                 db: Session = Depends(get_db)):
-    """start~end(날짜, 둘 다 포함) · 검색어(제목·내용·기록) · 구분으로 거른다. 최근 날짜 먼저."""
+    """start~end(날짜, 둘 다 포함)와 기간이 겹치는 것 · 검색어(제목·내용·기록) · 구분으로 거른다. 최근 날짜 먼저."""
     qry = db.query(PersonalEvent).filter(PersonalEvent.engineer_id == eng_id)
-    if start:
-        qry = qry.filter(PersonalEvent.day >= start)
+    if start:   # 여러 날 일정은 종료일이 start 이후면 포함 (지난주 시작 → 이번 주까지)
+        qry = qry.filter(or_(PersonalEvent.day >= start, PersonalEvent.end_day >= start))
     if end:
         qry = qry.filter(PersonalEvent.day <= end)
     if category:
@@ -107,7 +118,10 @@ def add_event(eng_id: str, data: EventIn, db: Session = Depends(get_db)):
 @router.patch("/{ev_id}")
 def update_event(eng_id: str, ev_id: str, data: EventUpdate, db: Session = Depends(get_db)):
     e = _get(db, eng_id, ev_id)
-    for k, v in _check(data.dict(exclude_none=True)).items():
+    vals = data.dict(exclude_none=True)
+    if "day" in vals and "end_day" not in vals and e.end_day and e.end_day < vals["day"]:
+        vals["end_day"] = ""                          # 시작일을 종료일 뒤로 옮기면 하루 일정으로
+    for k, v in _check(vals, e.day).items():
         setattr(e, k, v)
     e.updated_at = _now()
     db.commit()

@@ -75,7 +75,7 @@ def server():
     tmp = tempfile.mkdtemp(prefix="se-portal-ui-")
     _copy_repo(tmp)
     port = _free_port()
-    env = dict(os.environ, SE_PORTAL_NO_BG="1", PYTHONDONTWRITEBYTECODE="1")
+    env = dict(os.environ, SE_PORTAL_NO_BG="1", SE_PORTAL_NO_PDF="1", PYTHONDONTWRITEBYTECODE="1")   # NO_PDF: 워드 → PDF 변환 끔(CI 와 같게)
     log = open(os.path.join(tmp, "server.log"), "w")
     proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "app:app", "--host", "127.0.0.1", "--port", str(port)],
                             cwd=tmp, env=env, stdout=log, stderr=subprocess.STDOUT)
@@ -437,5 +437,34 @@ def test_issue_docs(page):
     page.fill("#wi-q", "")
     page.evaluate("p => _navTo(p)", "schedule-mgmt")
     _settle(page)
+    page.wait_for_selector("#page-schedule-mgmt .idoc-badge", timeout=8000)   # 배지는 목록을 그린 뒤 따로 읽어 붙음(늦을 수 있음)
     assert page.locator("#page-schedule-mgmt .idoc-badge").count() == 1
     _check(page, "이슈 문서")
+
+
+def test_plan_doc_mode(page):
+    """세부 작업계획 '문서 첨부' — 전환·작업계획 문서 올리기·보기 창(후속 조치 없음)·작업 이슈에는 안 나옴."""
+    page.evaluate("id => openEntry(id, null, 'plan')", page.info["entry"])
+    _settle(page)
+    assert page.is_visible("#wp-pane-plan") and page.is_visible("#wp-mop")
+    page.click("#wp-plan-mode .svh-tab[data-mode='doc']")
+    assert page.is_visible("#wp-plan-doc") and not page.is_visible("#wp-mop")
+    page.evaluate("() => mopDocsAdd([new File(['1. 백업\\n2. 패치\\n'], '작업계획서.txt')])")
+    _settle(page)
+    assert "작업계획서.txt" in page.inner_text("#wp-mopdoc-list")
+    page.click("#wp-mopdoc-list tbody tr")
+    _settle(page)
+    assert page.is_visible("#modal-issue-doc") and not page.is_visible("#idoc-follow")
+    # 파일 바꾸기 (보기 창의 버튼 → 파일 고르기 → 확인) — 같은 줄이 새 파일로
+    page.once("dialog", lambda dlg: dlg.accept())
+    page.evaluate("() => { _idocSwapId = _idocCur.id; }")
+    page.set_input_files("#idoc-swap-file", files=[{"name": "작업계획서_v2.txt", "mimeType": "text/plain", "buffer": "1. 백업\n2. 패치\n3. 확인\n".encode()}])
+    page.wait_for_function("() => _mopDocs.some(d => d.filename === '작업계획서_v2.txt')")
+    _settle(page)
+    assert "작업계획서_v2.txt" in page.inner_text("#wp-mopdoc-list") and "작업계획서.txt" not in page.inner_text("#wp-mopdoc-list")
+    assert "3. 확인" in page.inner_text("#idoc-body")
+    page.evaluate("() => document.querySelectorAll('.overlay.open').forEach(o => closeModal(o.id))")
+    page.evaluate("p => _navTo(p)", "work-issues")
+    _settle(page)
+    assert "작업계획서" not in page.inner_text("#wi-list")
+    _check(page, "세부 작업계획 문서 첨부")

@@ -9,6 +9,7 @@
   구분 체크박스(점검/기술지원/장애처리/납품/유선원격/이전/실사/기타, 여러 개 가능) + 따로 붙는 **퍼콜** 체크(`#wp-percall`, `#wp-types` 안에 있지만 `_entryTypes()`에서 뺌 → `EntryIn.percall`, None = 유지). **저장은 입력 1건 = `entries` 1줄**(CLAUDE.md '점검·기술지원·장애 저장 구조'). 작업자는 새 창 기본값 = 본인, 비우고 저장해도 본인 이름(`_save`, 점검은 그래서 작업자(`has_plan`)가 늘 생김). '점검'이 있으면 `is_check`(+함께 한 지원은 `support` = Schedule.extra_types), 없으면 기술지원(`wp-*`).
   수정 중 구분이 점검 ↔ 기술지원 ↔ 장애처리만 사이로 바뀌면 예전처럼 id 가 바뀐다(`rekey`, 캘린더 연결도 옮김 — 화면이 `wp-` 로 기술지원을 구분). 주간보고서는 체크한 구분마다 해당 열에 1건.
   `GET /workplans`(scope=support)는 `extra_types`가 있는 점검 일정도 `from_schedule: true`로 함께 돌려준다.
+  - **세부 작업계획 작성 방식**(2026-12-15, 마이그레이션 0021 `entries.plan_mode`): '' = 칸에 직접 입력(사전 준비·MOP 표·확인·롤백) / 'doc' = 정리해 둔 작업계획서 파일을 MOP 로 첨부. 탭 맨 위 전환(`.svh-tabs` `#wp-plan-mode`, `entryPlanMode`), 바꿔도 다른 쪽 내용은 지우지 않고 숨긴다(영향도는 두 방식 모두). 파일은 이슈 문서와 같은 `entry_files` 에 `kind='mop'`(`27-issuedocs.js` `mopDocsLoad`/`mopDocsAdd`, 보기 창 `modal-issue-doc` 재사용·후속 조치 숨김). 새 입력은 고른 파일을 `_mopPending` 에 두었다가 저장 뒤(`saveEntry`·`downloadEntryExcel`) 올린다. 'doc' 이면 작업계획서 엑셀은 MOP 표 대신 첨부 문서 이름(`mop_doc_names`), 사전 준비·확인·롤백은 '첨부한 작업계획 문서 참조'; To Do 'MOP 미작성'은 MOP 문서가 있으면 작성한 것으로 보고, 'doc' 인데 문서가 없으면 숨긴 예전 MOP 줄은 세지 않는다. 점검도 'doc' 만 골라 두면 `has_plan`.
   - 구분 **'장애처리'**를 체크하면 창 아래 탭(`세부 작업계획` / `장애처리 보고서`, `entryTab()`)에 보고서 탭이 생기고 Incident 가 함께 저장된다.
     점검/기술지원과 같이 고르면 `Incident.entry_id` = 그 일정 id, 장애처리만 고르면 Incident 1건만(일정 id = 장애 id, `kind: "incident"`).
     `GET /entries/{id}`는 장애 id 를 줘도 연결된 일정을 찾아 준다. 체크를 풀고 저장하면 보고서(Incident)는 삭제. 일정만 지우면 장애 기록은 단독으로 남는다.

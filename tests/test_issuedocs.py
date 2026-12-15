@@ -166,3 +166,98 @@ def test_dashboard_todo_has_follow_up(db, eng, make_site):
     idoc.update_issue_doc(eng.id, d["id"], idoc.DocUpdate(follow_up=True), db)
     t = next(t for t in dashboard._todo(db, eng.id, [], "2026-12-10") if t["key"] == "issue_follow")
     assert t["count"] == 1 and t["go"] == "work-issues" and t["arg"] == "follow"
+
+
+def test_docx_view_keeps_column_widths_and_code_style(tmp_path):
+    """워드 보기: 원본 표 열 너비(gridCol)·고정폭 글꼴 문단 스타일·가운데 정렬 스타일을 살린다 (2026-12-15)."""
+    W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+    doc = f'''<?xml version="1.0" encoding="UTF-8"?><w:document {W}><w:body>
+      <w:p><w:pPr><w:pStyle w:val="T"/></w:pPr><w:r><w:t>작업계획서</w:t></w:r></w:p>
+      <w:p><w:pPr><w:pStyle w:val="S"/></w:pPr><w:r><w:t>부제목</w:t></w:r></w:p>
+      <w:tbl><w:tblGrid><w:gridCol w:w="1000"/><w:gridCol w:w="3000"/></w:tblGrid>
+        <w:tr><w:tc><w:p><w:r><w:t>A-1</w:t></w:r></w:p></w:tc>
+              <w:tc><w:p><w:pPr><w:pStyle w:val="CC"/></w:pPr><w:r><w:t>q db f=d</w:t></w:r></w:p>
+                    <w:p><w:pPr><w:pStyle w:val="CC"/></w:pPr><w:r><w:t>q log f=d</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+      </w:body></w:document>'''
+    styles = f'''<?xml version="1.0" encoding="UTF-8"?><w:styles {W}>
+      <w:style w:type="paragraph" w:styleId="T"><w:name w:val="Title"/><w:pPr><w:jc w:val="center"/></w:pPr></w:style>
+      <w:style w:type="paragraph" w:styleId="S"><w:name w:val="Subtitle"/><w:pPr><w:jc w:val="center"/></w:pPr></w:style>
+      <w:style w:type="paragraph" w:styleId="CC"><w:name w:val="Cell Code"/><w:rPr><w:rFonts w:ascii="Consolas" w:hAnsi="Consolas"/></w:rPr></w:style>
+    </w:styles>'''
+    p = tmp_path / "plan.docx"
+    with zipfile.ZipFile(p, "w") as z:
+        z.writestr("[Content_Types].xml", '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                   '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+                   '<Default Extension="xml" ContentType="application/xml"/>'
+                   '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+                   '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>')
+        z.writestr("_rels/.rels", '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                   '<Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')
+        z.writestr("word/_rels/document.xml.rels", '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                   '<Relationship Id="r2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>')
+        z.writestr("word/document.xml", doc)
+        z.writestr("word/styles.xml", styles)
+    h = idoc.docx_html(str(p))
+    assert '<col style="width:25.0%">' in h and '<col style="width:75.0%">' in h and 'class="idoc-fixed"' in h
+    assert "<pre>q db f=d\nq log f=d</pre>" in h                        # 이어진 명령어 문단 = 한 상자
+    assert '<p class="idoc-title">작업계획서</p>' in h and '<p class="idoc-center">부제목</p>' in h
+    # 표 개수가 원본과 다르면 손대지 않음, 허용하지 않은 class 는 지움
+    assert idoc._apply_widths("<table><tr><td>a</td></tr></table>", []) == "<table><tr><td>a</td></tr></table>"
+    assert "evil" not in idoc.safe_html('<p class="evil">x</p>')
+
+
+def _fake_pdf(monkeypatch, calls):
+    import docpdf
+
+    def conv(src, dst):
+        calls.append(src)
+        open(dst, "wb").write(b"%PDF-1.4 fake")
+        return True
+    monkeypatch.setattr(docpdf, "to_pdf", conv)
+
+
+def test_word_view_uses_pdf_copy(db, eng, make_site, monkeypatch):
+    """워드는 올릴 때 PDF 사본을 만들고 보기 창은 그것을 보여 준다. 못 만들면 HTML 보기, 실패는 한 번만 시도."""
+    import docpdf
+    e = _entry(db, eng, make_site("가나병원"))
+    calls = []
+    _fake_pdf(monkeypatch, calls)
+    d = _up(db, eng, e.id, "계획.docx", _docx([("", "1. 백업")]))
+    pdf, fail = database.entry_file_extras(eng.id, db.get(EntryFile, d["id"]).stored_name)
+    assert len(calls) == 1 and os.path.isfile(pdf)
+    v = idoc.view_issue_doc(eng.id, d["id"], db)
+    assert v["kind"] == "pdf" and v["pdf_view"] and len(calls) == 1          # 이미 있으면 다시 안 바꿈
+    assert idoc.issue_doc_pdf(eng.id, d["id"], db).path == pdf
+    # 변환이 안 되는 서버: HTML 로 보이고, 실패 표시가 남아 다시 시도하지 않음
+    monkeypatch.setattr(docpdf, "to_pdf", lambda s, t: calls.append("x") or False)
+    d2 = _up(db, eng, e.id, "계획2.docx", _docx([("", "2. 패치")]))
+    assert idoc.view_issue_doc(eng.id, d2["id"], db)["kind"] == "html"
+    idoc.view_issue_doc(eng.id, d2["id"], db)
+    assert calls.count("x") == 1
+    with pytest.raises(HTTPException):
+        idoc.issue_doc_pdf(eng.id, d2["id"], db)
+    # 지우면 사본도
+    idoc.delete_issue_doc(eng.id, d["id"], db)
+    assert not os.path.exists(pdf)
+
+
+def test_replace_file_keeps_row(db, eng, make_site, monkeypatch):
+    """파일 바꾸기: 같은 줄(종류·후속 조치)을 두고 파일·이름·본문·PDF 사본만 새것으로, 예전 파일은 지움."""
+    e = _entry(db, eng, make_site("가나병원"))
+    calls = []
+    _fake_pdf(monkeypatch, calls)
+    d = idoc.upload_entry_file(eng.id, e.id, UploadFile(file=io.BytesIO(_docx([("", "옛 절차")])), filename="계획_v1.docx"), db, kind="mop")
+    f = db.get(EntryFile, d["id"])
+    f.follow_up, f.follow_note = True, "메모"
+    db.commit()
+    old = f.stored_name
+    old_paths = [database.entry_file_path(eng.id, old), database.entry_file_extras(eng.id, old)[0]]
+    r = idoc.replace_issue_doc(eng.id, d["id"], UploadFile(file=io.BytesIO(_docx([("", "새 절차")])), filename="계획_v2.docx"), db)
+    f = db.get(EntryFile, d["id"])
+    assert r["id"] == d["id"] and r["filename"] == "계획_v2.docx" and r["doc_kind"] == "mop"
+    assert f.follow_up and f.follow_note == "메모" and "새 절차" in f.text and f.stored_name != old
+    assert not any(os.path.exists(p) for p in old_paths)
+    assert os.path.isfile(database.entry_file_extras(eng.id, f.stored_name)[0]) and len(calls) == 2
+    assert db.query(EntryFile).count() == 1
+    with pytest.raises(HTTPException):                                        # 형식 검사는 올리기와 같음
+        idoc.replace_issue_doc(eng.id, d["id"], UploadFile(file=io.BytesIO(b"x"), filename="a.exe"), db)

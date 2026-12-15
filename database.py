@@ -147,6 +147,7 @@ class EntryFile(Base):
     follow_up   = Column(Boolean, default=False)   # 후속 조치 남음 → 대시보드 '확인할 것'
     follow_note = Column(String, default="")       # 후속 조치 한 줄 메모
     uploaded_at = Column(String, default="")       # "YYYY-MM-DD HH:MM"
+    kind        = Column(String, default="issue", server_default="issue")   # issue = 이슈 문서, mop = 세부 작업계획(MOP) 문서
 
 class SupportContract(Base):
     """장비 지원 계약 (사이트별). kind = 워런티(신규 납품) / 백계약(파트만 벤더 계약) / 자체 유지보수(자체 부품).
@@ -309,6 +310,7 @@ class Entry(Base):
     mop_content   = Column(Text, default="")
     verification  = Column(Text, default="")
     rollback_plan = Column(Text, default="")
+    plan_mode     = Column(String, default="", server_default="")   # 세부 작업계획 작성 방식: "" = 칸에 직접 입력, "doc" = 정리한 문서 첨부(entry_files kind=mop)
     inc_id        = Column(String, default="", index=True)   # 장애 보고서 id (없으면 빈 값) — 장애 API·캘린더가 쓰는 id
     inc_title     = Column(String, default="")
     inc_device    = Column(String, default="")
@@ -575,8 +577,9 @@ class PersonalEvent(Base):
     __tablename__ = "personal_events"
     id          = Column(String, primary_key=True)
     engineer_id = Column(String, ForeignKey("engineers.id"), index=True)
-    day         = Column(String, default="", index=True)   # YYYY-MM-DD
-    time        = Column(String, default="")               # HH:MM (없으면 종일)
+    day         = Column(String, default="", index=True)   # YYYY-MM-DD (시작일)
+    end_day     = Column(String, default="", server_default="")  # 여러 날 일정의 종료일 (비우면 하루, 마이그레이션 0020)
+    time        = Column(String, default="")               # HH:MM 첫날 시작 (없으면 종일)
     end_time    = Column(String, default="")
     category    = Column(String, default="개인 테스트")      # 개인 테스트 / 사내 업무 / 기타
     title       = Column(String, default="")
@@ -1203,6 +1206,7 @@ class WorkPlan(_View):
     verification  = _F("verification")
     percall       = _F("percall")
     rollback_plan = _F("rollback_plan")
+    plan_mode     = _F("plan_mode")
 
     @staticmethod
     def _scope():
@@ -1243,7 +1247,7 @@ class Incident(_View):
         return Entry.inc_id != ""
 
 
-PLAN_COLS = ("worker", "reviewer", "impact", "prerequisites", "mop_content", "verification", "rollback_plan")
+PLAN_COLS = ("worker", "reviewer", "impact", "prerequisites", "mop_content", "verification", "rollback_plan", "plan_mode")
 INC_COLS = ("inc_id", "inc_title", "inc_device", "occurred_at", "recovered_at", "inc_worker",
             "symptom", "cause", "action", "prevention", "parts", "inc_created")
 
@@ -1432,15 +1436,21 @@ def entry_file_path(engineer_id: str, stored_name: str) -> str:
     return os.path.join(UPLOAD_ROOT, engineer_id, "entries", stored_name)
 
 
+def entry_file_extras(engineer_id: str, stored_name: str) -> tuple:
+    """원본 옆에 두는 보기용 파일: (PDF 사본, 변환 실패 표시) — routers/issuedocs.py _ensure_pdf."""
+    stem = os.path.splitext(entry_file_path(engineer_id, stored_name))[0]
+    return stem + ".view.pdf", stem + ".view.fail"
+
+
 def _prune_entry_files():
     """입력이 없어진 이슈 문서(입력 삭제·사이트 삭제 등)를 파일과 함께 지운다."""
     with engine.begin() as conn:
         rows = conn.exec_driver_sql("SELECT id, engineer_id, stored_name FROM entry_files "
                                     "WHERE entry_id NOT IN (SELECT id FROM entries)").fetchall()
         for fid, eng, stored in rows:
-            path = entry_file_path(eng, stored)
-            if stored and os.path.isfile(path):
-                os.remove(path)
+            for path in (entry_file_path(eng, stored), *entry_file_extras(eng, stored)):
+                if stored and os.path.isfile(path):
+                    os.remove(path)
             conn.exec_driver_sql("DELETE FROM entry_files WHERE id = ?", (fid,))
 
 
