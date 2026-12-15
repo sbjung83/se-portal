@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from database import init_db
 from routers import auth, sites, logs, dashboard, schedules, issues, site_checklist, projects, technotes, development, incidents, reports, gcal, entries, lab, remote, leaves, carlog, carrepair, expenses, eos, notify, licenses, vulns, sanconfig, team, racks, contracts, testvm, issuedocs, todos, personal, checkscan
 from routers.auth import require_login, require_admin, require_lead
-import os, asyncio
+import os, asyncio, logging
 import slackbot
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -27,68 +27,68 @@ async def lifespan(app: FastAPI):
     for t in tasks:
         t.cancel()
 
+# 주기 작업 실패 기록: journalctl -u se-portal 에 남긴다. 같은 오류가 이어지면 처음 한 번만, 다시 되면 한 줄.
+_bg_log = logging.getLogger("uvicorn.error")
+_bg_err: dict = {}
+
+async def _bg(name: str, fn, *args):
+    """fn 을 스레드에서 돌린다. 실패하면 None 을 돌려주고 로그를 남긴다 (루프는 멈추지 않음)."""
+    try:
+        r = await asyncio.to_thread(fn, *args)
+    except Exception as e:
+        key = f"{type(e).__name__}: {e}"
+        if _bg_err.get(name) != key:
+            _bg_err[name] = key
+            _bg_log.exception("주기 작업 실패 [%s]", name)
+        return None
+    if _bg_err.pop(name, None):
+        _bg_log.info("주기 작업 회복 [%s]", name)
+    return r
+
 async def _calendar_loop():
     """구글 캘린더를 주기적으로 읽어 온다 (routers/gcal.py)."""
     await asyncio.sleep(60)
     while True:
-        try:
-            await asyncio.to_thread(gcal.sync_all)
-        except Exception:
-            pass
+        await _bg("캘린더", gcal.sync_all)
         await asyncio.sleep(gcal.SYNC_MINUTES * 60)
 
 async def _eos_loop():
     """OS EOS 현황을 하루 한 번 갱신한다 (routers/eos.py). 1시간마다 갱신할 때인지 확인."""
     await asyncio.sleep(30)
     while True:
-        try:
-            if await asyncio.to_thread(eos.refresh_due):
-                await asyncio.to_thread(eos.refresh_all)
-        except Exception:
-            pass
+        if await _bg("EOS 확인", eos.refresh_due):
+            await _bg("EOS 갱신", eos.refresh_all)
         await asyncio.sleep(3600)
 
 async def _license_loop():
     """라이선스 정책 근거 페이지를 하루 한 번 읽어 바뀐 것을 표시한다 (routers/licenses.py). 1시간마다 때가 됐는지 확인."""
     await asyncio.sleep(90)
     while True:
-        try:
-            if await asyncio.to_thread(licenses.check_due):
-                await asyncio.to_thread(licenses.check_all)
-        except Exception:
-            pass
+        if await _bg("라이선스 확인", licenses.check_due):
+            await _bg("라이선스 갱신", licenses.check_all)
         await asyncio.sleep(3600)
 
 async def _vuln_loop():
     """보안 권고(VMware·보호나라·CISA KEV)를 하루 한 번 가져온다 (routers/vulns.py). 1시간마다 때가 됐는지 확인."""
     await asyncio.sleep(120)
     while True:
-        try:
-            if await asyncio.to_thread(vulns.refresh_due):
-                await asyncio.to_thread(vulns.refresh_all)
-        except Exception:
-            pass
-        try:      # 확인할 권고 → 해당 사이트에 이슈 자동 등록 (새 권고·새 장비 모두 1시간 안에 반영)
-            await asyncio.to_thread(vulns.sync_issues_all)
-        except Exception:
-            pass
+        if await _bg("보안 권고 확인", vulns.refresh_due):
+            await _bg("보안 권고 갱신", vulns.refresh_all)
+        # 확인할 권고 → 해당 사이트에 이슈 자동 등록 (새 권고·새 장비 모두 1시간 안에 반영)
+        await _bg("보안 권고 이슈", vulns.sync_issues_all)
         await asyncio.sleep(3600)
 
 async def _testvm_loop():
     """테스트 VM 만들기·지우기를 한 단계씩 진행한다 (routers/testvm.py). 진행 중인 것이 있으면 5초, 없으면 30초마다."""
     await asyncio.sleep(15)
     while True:
-        busy = False
-        try:
-            await asyncio.to_thread(testvm.tick)
-            busy = await asyncio.to_thread(_testvm_busy)
-            await asyncio.to_thread(slackbot.ensure_running)     # 슬랙 봇 연결 켜기·끄기(설정·토큰이 바뀌면 다시 연결)
-            events = await asyncio.to_thread(testvm.expire_check)      # 기한 알림·끄기·삭제 (10분에 한 번, 9시 이후)
-            if events:
-                await asyncio.to_thread(slackbot.notify_expire, events)   # 주인에게 슬랙 DM
-            await asyncio.to_thread(slackbot.sync_now)           # 슬랙에서 만든 VM 의 진행 메시지 고치기
-        except Exception:
-            pass
+        await _bg("테스트 VM 진행", testvm.tick)
+        busy = bool(await _bg("테스트 VM 확인", _testvm_busy))
+        await _bg("슬랙 봇 연결", slackbot.ensure_running)     # 설정·토큰이 바뀌면 다시 연결
+        events = await _bg("테스트 VM 기한", testvm.expire_check)      # 기한 알림·끄기·삭제 (10분에 한 번, 9시 이후)
+        if events:
+            await _bg("테스트 VM 기한 알림", slackbot.notify_expire, events)   # 주인에게 슬랙 DM
+        await _bg("슬랙 진행 메시지", slackbot.sync_now)           # 슬랙에서 만든 VM 의 진행 메시지 고치기
         await asyncio.sleep(5 if busy else 30)
 
 def _testvm_busy():
@@ -103,10 +103,7 @@ async def _notify_loop():
     """아침 알림: 1분마다 보낼 시각이 된 엔지니어에게 웹훅으로 보낸다 (routers/notify.py)."""
     await asyncio.sleep(20)
     while True:
-        try:
-            await asyncio.to_thread(notify.send_due)
-        except Exception:
-            pass
+        await _bg("아침 알림", notify.send_due)
         await asyncio.sleep(60)
 
 # API 문서(/docs, /redoc, /openapi.json)는 외부에 노출하지 않는다
