@@ -62,7 +62,7 @@ uploads/             업로드 파일 (git 제외): 사이트 점검 보고서 `
 
 | 파일 | 내용 (화면 id · 라우터 · 화면 JS) |
 |---|---|
-| `service.md` | 기술지원 `page-work-plan`(workplans) · 공통 입력 창 `modal-add-workplan`(entries, `06-entry.js`) · 장애처리 `page-incidents`(incidents, 보고서 엑셀·사용 파트) · 서비스 지원 이력 `page-service-history` · 세 목록 공통 형식 `_svc*` · 장비별 이력 `entry_devices` |
+| `service.md` | 점검·지원·장애 메뉴 하나 + 화면 위 탭 `.svc-tabs` · 기술지원 `page-work-plan`(workplans) · 공통 입력 창 `modal-add-workplan`(entries, `06-entry.js`) · 장애처리 `page-incidents`(incidents, 보고서 엑셀·사용 파트) · 서비스 지원 이력 `page-service-history` · 세 목록 공통 형식 `_svc*` · 장비별 이력 `entry_devices` |
 | `issuedocs.md` | 작업 이슈 `page-work-issues` · 이슈 문서(issuedocs, `entry_files`, `27-issuedocs.js`) |
 | `weekly.md` | 주간보고서 `page-weekly-report`(reports — 엑셀 칸·줄 나눔·여러 날 일정·비고·확정사항) · 팀 주간보고서 `page-team-report`(team, 제출·취합) |
 | `gcal.md` | 캘린더 가져오기 `page-gcal`(gcal — 제목 규칙·동행 점검·장애·내용 확인·알림) |

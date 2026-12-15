@@ -2078,3 +2078,6 @@ td,.wk-time,.dash-range,.dp-pct{font-variant-numeric:tabular-nums}
 .idoc-body p.idoc-center{text-align:center;color:var(--slate-500)}
 .idoc-body p.idoc-title{text-align:center;font-size:20px;font-weight:700;margin:4px 0 6px}
 .idoc-body td>p:last-child,.idoc-body th>p:last-child,.idoc-body td>pre:last-child{margin-bottom:0}
+
+/* 점검·지원·장애: 메뉴는 하나, 기술지원·장애처리·전체 이력 메뉴는 숨기고 화면 위 탭(.svc-tabs)으로 옮겨 다님 */
+.nav-item[data-svc-sub]{display:none}

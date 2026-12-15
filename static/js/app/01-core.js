@@ -317,6 +317,8 @@ document.querySelectorAll('.nav-item').forEach(el=>{
     document.querySelectorAll('.nav-item').forEach(n=>n.classList.remove('active'));
     document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
     el.classList.add('active');
+    // 점검·기술지원·장애처리·전체 이력은 메뉴 하나(점검·지원·장애) + 화면 위 탭 — 숨긴 메뉴로 와도 보이는 메뉴를 켠다
+    if(el.dataset.svc !== undefined) document.querySelector('.nav-item[data-svc]:not([data-svc-sub])')?.classList.add('active');
     const page=el.dataset.page;
     $('page-'+page).classList.add('active');
     // 지금 화면을 주소에 남긴다 (새로고침·뒤로 가기용). 메뉴를 누르면 기록 추가, 새로고침·뒤로 가기로 온 것은 바꾸기만

@@ -391,3 +391,8 @@ function _leadBadge(x){
                            : `동행 점검 · 주 담당 ${x.lead} (사이트 점검 현황은 주 담당 쪽에 잡힘)`;
   return `<span class="badge b-gray" title="${esc(tip)}">${k}</span>`;
 }
+
+// 점검·지원·장애 화면 위 탭: 숨긴 메뉴를 누른 것과 같게 (주소 #화면·뒤로 가기 그대로)
+function svcTab(page){
+  document.querySelector(`.nav-item[data-page="${page}"]`)?.click();
+}

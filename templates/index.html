@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
 <title>SE Portal</title>
-<link rel="stylesheet" href="/static/css/style.css?v=158">
+<link rel="stylesheet" href="/static/css/style.css?v=159">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/9.1.2/marked.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/highlight.min.js"></script>
@@ -110,16 +110,16 @@
     <!-- 서비스 지원 그룹 -->
     <div class="nav-group">
       <div class="nav-group-label">서비스 지원</div>
-      <div class="nav-item" data-page="schedule-mgmt">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>점검
+      <div class="nav-item" data-page="schedule-mgmt" data-svc>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>점검·지원·장애
       </div>
-      <div class="nav-item" data-page="work-plan">
+      <div class="nav-item" data-page="work-plan" data-svc data-svc-sub>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z"/></svg>기술지원
       </div>
-      <div class="nav-item" data-page="incidents">
+      <div class="nav-item" data-page="incidents" data-svc data-svc-sub>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>장애처리
       </div>
-      <div class="nav-item" data-page="service-history">
+      <div class="nav-item" data-page="service-history" data-svc data-svc-sub>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>서비스 지원 이력
       </div>
       <div class="nav-item" data-page="work-issues">
@@ -279,7 +279,7 @@
 
     <!-- SCHEDULE MGMT -->
     <div class="page" id="page-schedule-mgmt">
-      <div class="page-title">점검</div>
+      <div class="lab-top"><div class="page-title">점검·지원·장애</div><div class="svh-tabs svc-tabs"><button class="svh-tab active" onclick="svcTab('schedule-mgmt')">점검</button><button class="svh-tab" onclick="svcTab('work-plan')">기술지원</button><button class="svh-tab" onclick="svcTab('incidents')">장애처리</button><button class="svh-tab" onclick="svcTab('service-history')">전체 이력</button></div></div>
       <div class="cl-toolbar">
         <div class="sm-nav">
           <button class="btn btn-sm" onclick="smMove(-1)" title="이전 달">◀</button>
@@ -322,7 +322,7 @@
     <!-- SCHED HISTORY -->
     <!-- 기술지원 (작업 계획) -->
     <div class="page" id="page-work-plan">
-      <div class="page-title">기술지원</div>
+      <div class="lab-top"><div class="page-title">점검·지원·장애</div><div class="svh-tabs svc-tabs"><button class="svh-tab" onclick="svcTab('schedule-mgmt')">점검</button><button class="svh-tab active" onclick="svcTab('work-plan')">기술지원</button><button class="svh-tab" onclick="svcTab('incidents')">장애처리</button><button class="svh-tab" onclick="svcTab('service-history')">전체 이력</button></div></div>
       <div class="cl-toolbar">
         <div class="sm-nav">
           <button class="btn btn-sm" onclick="wpMove(-1)" title="이전 달">◀</button>
@@ -351,7 +351,7 @@
 
     <!-- 장애처리 -->
     <div class="page" id="page-incidents">
-      <div class="page-title">장애처리</div>
+      <div class="lab-top"><div class="page-title">점검·지원·장애</div><div class="svh-tabs svc-tabs"><button class="svh-tab" onclick="svcTab('schedule-mgmt')">점검</button><button class="svh-tab" onclick="svcTab('work-plan')">기술지원</button><button class="svh-tab active" onclick="svcTab('incidents')">장애처리</button><button class="svh-tab" onclick="svcTab('service-history')">전체 이력</button></div></div>
       <div class="cl-toolbar">
         <div class="sm-nav">
           <button class="btn btn-sm" onclick="incMove(-1)" title="이전 달">◀</button>
@@ -397,8 +397,8 @@
 
     <!-- 서비스 지원 이력 -->
     <div class="page" id="page-service-history">
+      <div class="lab-top"><div class="page-title">점검·지원·장애</div><div class="svh-tabs svc-tabs"><button class="svh-tab" onclick="svcTab('schedule-mgmt')">점검</button><button class="svh-tab" onclick="svcTab('work-plan')">기술지원</button><button class="svh-tab" onclick="svcTab('incidents')">장애처리</button><button class="svh-tab active" onclick="svcTab('service-history')">전체 이력</button></div></div>
       <div class="wr-top">
-        <div class="page-title">서비스 지원 이력</div>
         <div class="svh-tabs" id="svh-period">
           <button class="svh-tab active" data-svp="month" onclick="svhPeriod('month')">월간</button>
           <button class="svh-tab" data-svp="year" onclick="svhPeriod('year')">연간</button>
@@ -2404,35 +2404,35 @@
 <div class="toast" id="toast"></div>
 
 <!-- 화면 스크립트: static/js/app/ 를 번호 순서대로 (일반 script — 전역 함수 공유, 99-boot 가 마지막). 바꾸면 v 를 함께 올린다 -->
-<script src="/static/js/app/01-core.js?v=253"></script>
-<script src="/static/js/app/02-dashboard.js?v=253"></script>
-<script src="/static/js/app/03-checklist.js?v=253"></script>
-<script src="/static/js/app/04-sites.js?v=253"></script>
-<script src="/static/js/app/05-svc-common.js?v=253"></script>
-<script src="/static/js/app/06-entry.js?v=253"></script>
-<script src="/static/js/app/07-incidents.js?v=253"></script>
-<script src="/static/js/app/08-svc-history.js?v=253"></script>
-<script src="/static/js/app/09-weekly.js?v=253"></script>
-<script src="/static/js/app/10-schedules.js?v=253"></script>
-<script src="/static/js/app/11-projects.js?v=253"></script>
-<script src="/static/js/app/12-technotes.js?v=253"></script>
-<script src="/static/js/app/13-gcal.js?v=253"></script>
-<script src="/static/js/app/14-admin.js?v=253"></script>
-<script src="/static/js/app/15-lab.js?v=253"></script>
-<script src="/static/js/app/16-docs.js?v=253"></script>
-<script src="/static/js/app/17-eos.js?v=253"></script>
-<script src="/static/js/app/18-licenses.js?v=253"></script>
-<script src="/static/js/app/19-project-detail.js?v=253"></script>
-<script src="/static/js/app/20-san.js?v=253"></script>
-<script src="/static/js/app/21-team-report.js?v=253"></script>
-<script src="/static/js/app/22-racks.js?v=253"></script>
-<script src="/static/js/app/23-contracts.js?v=253"></script>
-<script src="/static/js/app/24-rack-print.js?v=253"></script>
-<script src="/static/js/app/25-vulns.js?v=253"></script>
-<script src="/static/js/app/26-testvm.js?v=253"></script>
-<script src="/static/js/app/27-issuedocs.js?v=253"></script>
-<script src="/static/js/app/28-aixvm.js?v=253"></script>
-<script src="/static/js/app/29-checkscan.js?v=253"></script>
-<script src="/static/js/app/99-boot.js?v=253"></script>
+<script src="/static/js/app/01-core.js?v=254"></script>
+<script src="/static/js/app/02-dashboard.js?v=254"></script>
+<script src="/static/js/app/03-checklist.js?v=254"></script>
+<script src="/static/js/app/04-sites.js?v=254"></script>
+<script src="/static/js/app/05-svc-common.js?v=254"></script>
+<script src="/static/js/app/06-entry.js?v=254"></script>
+<script src="/static/js/app/07-incidents.js?v=254"></script>
+<script src="/static/js/app/08-svc-history.js?v=254"></script>
+<script src="/static/js/app/09-weekly.js?v=254"></script>
+<script src="/static/js/app/10-schedules.js?v=254"></script>
+<script src="/static/js/app/11-projects.js?v=254"></script>
+<script src="/static/js/app/12-technotes.js?v=254"></script>
+<script src="/static/js/app/13-gcal.js?v=254"></script>
+<script src="/static/js/app/14-admin.js?v=254"></script>
+<script src="/static/js/app/15-lab.js?v=254"></script>
+<script src="/static/js/app/16-docs.js?v=254"></script>
+<script src="/static/js/app/17-eos.js?v=254"></script>
+<script src="/static/js/app/18-licenses.js?v=254"></script>
+<script src="/static/js/app/19-project-detail.js?v=254"></script>
+<script src="/static/js/app/20-san.js?v=254"></script>
+<script src="/static/js/app/21-team-report.js?v=254"></script>
+<script src="/static/js/app/22-racks.js?v=254"></script>
+<script src="/static/js/app/23-contracts.js?v=254"></script>
+<script src="/static/js/app/24-rack-print.js?v=254"></script>
+<script src="/static/js/app/25-vulns.js?v=254"></script>
+<script src="/static/js/app/26-testvm.js?v=254"></script>
+<script src="/static/js/app/27-issuedocs.js?v=254"></script>
+<script src="/static/js/app/28-aixvm.js?v=254"></script>
+<script src="/static/js/app/29-checkscan.js?v=254"></script>
+<script src="/static/js/app/99-boot.js?v=254"></script>
 </body>
 </html>

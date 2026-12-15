@@ -290,6 +290,26 @@ def test_service_history_year_tab(page):
     _check(page, "서비스 지원 이력 연간 탭")
 
 
+def test_service_tabs(page):
+    """점검·지원·장애: 사이드바는 메뉴 하나, 화면 위 탭으로 네 화면을 오가며 메뉴는 계속 켜져 있음."""
+    page.evaluate("p => _navTo(p)", "dashboard")
+    _settle(page)
+    page.click(".nav-item[data-svc]:not([data-svc-sub])")
+    _settle(page)
+    assert page.is_visible("#page-schedule-mgmt.active")
+    for name, label in (("work-plan", "기술지원"), ("incidents", "장애처리"), ("service-history", "전체 이력"), ("schedule-mgmt", "점검")):
+        page.click(f".page.active .svc-tabs .svh-tab:text-is('{label}')")
+        _settle(page)
+        assert page.is_visible(f"#page-{name}.active"), name
+        assert page.url.endswith("#" + name)
+        assert page.locator(".nav-item.active").count() >= 1 and page.is_visible(".nav-item.active")
+        assert page.inner_text(f"#page-{name} .svc-tabs .svh-tab.active") == label
+    page.go_back()
+    _settle(page)
+    assert page.is_visible("#page-service-history.active")
+    _check(page, "점검·지원·장애 탭")
+
+
 def test_personal_event_windows(page):
     """대시보드 시간표 빈 곳 → 개인 일정 등록 → 시간표 카드 → 개인 일정 기록 창."""
     page.evaluate("p => _navTo(p)", "dashboard")

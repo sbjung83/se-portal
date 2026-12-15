@@ -2,6 +2,7 @@
 
 > `CLAUDE.md` 에서 옮긴 기능별 상세(API·표·화면 함수·사용자 결정). 이 기능을 고치기 전에 읽고, 바꾸면 같은 커밋에서 이 파일도 고친다. 공통 규칙(저장 구조·라우터·화면 규칙)은 `CLAUDE.md`.
 
+- **메뉴**(2026-12-15): 사이드바에는 `schedule-mgmt` 하나만 '점검·지원·장애'로 보이고, `work-plan`·`incidents`·`service-history` 메뉴는 `data-svc-sub`(CSS 로 숨김, `_navTo`·대시보드 이동용으로 남김). 네 화면 맨 위 `lab-top` 줄에 같은 탭 `.svc-tabs`(`svcTab(page)` = 숨긴 메뉴 클릭, 주소 `#화면` 그대로), `data-svc` 메뉴로 오면 보이는 메뉴를 켠다(`01-core.js` NAV). 화면 이름은 탭 이름(점검·기술지원·장애처리·전체 이력), 달 고르기는 화면마다 따로.
 - **기술지원** (`page-work-plan`) = WorkPlan(작업계획서/MOP, 엑셀 다운로드). URL·테이블명은 `workplans` 그대로.
   - 기술지원 화면 등록분은 id `wp-*`. 점검일정 모달이 만드는 작업자/결재자/MOP 보관 레코드는 `id = Schedule.id` 이며
     기술지원 실적(목록·월별 이력·대시보드)에서 제외. `GET /workplans?scope=support(기본)|schedule|all`, 백엔드는 `support_only()` 사용.
