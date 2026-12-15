@@ -22,7 +22,7 @@ import database
 import eos_match
 import support
 import secure_store
-from database import get_db, NotifySetting, Engineer, Site, Device, Schedule, WorkPlan, Incident, Issue
+from database import get_db, NotifySetting, Engineer, Site, Device, Schedule, WorkPlan, Incident, Issue, VulnIssue
 from routers.technotes import support_only
 from routers.remote import blocked_target
 
@@ -154,7 +154,9 @@ def build_digest(db: Session, eng_id: str, now: Optional[datetime] = None):
                          [f"{_md(i.occurred_at) + ' ' if i.occurred_at else ''}{i.site + ' : ' if i.site else ''}{i.title} ({i.status}·{i.severity})"
                           for i in incs[:10]]))
 
-    n_iss = db.query(Issue).filter(Issue.engineer_id == eng_id, Issue.status != "완료").count()
+    # 직접 등록한 이슈만 센다 (보안 권고 자동 이슈는 아침 보안 팝업·보안 권고 화면에서 따로 다룸)
+    auto = {r.issue_id for r in db.query(VulnIssue.issue_id).filter(VulnIssue.engineer_id == eng_id) if r.issue_id}
+    n_iss = sum(1 for (iid,) in db.query(Issue.id).filter(Issue.engineer_id == eng_id, Issue.status != "완료") if iid not in auto)
 
     live = [s.id for s in sites]
     devs = db.query(Device).filter(Device.site_id.in_(live)).all() if live else []

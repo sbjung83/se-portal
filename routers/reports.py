@@ -17,7 +17,7 @@ from copy import copy
 from urllib.parse import quote
 import io, os, json, uuid, re
 
-from database import get_db, Engineer, Site, Schedule, WorkPlan, Incident, Issue, CalendarEvent, WeeklySubmission, WeeklyRemark
+from database import get_db, Engineer, Site, Schedule, WorkPlan, Incident, Issue, CalendarEvent, WeeklySubmission, WeeklyRemark, VulnIssue
 from routers.technotes import support_only
 
 router = APIRouter(prefix="/api/engineers/{eng_id}/reports", tags=["reports"])
@@ -320,9 +320,18 @@ def build_weekly(eng_id: str, start: Optional[str], db: Session):
         out.append(r)
 
     # 특이사항 기본값: 미해결 이슈 + 진행 중 장애
+    # 보안 권고가 자동으로 만든 이슈는 권고×사이트마다 1건이라 그대로 넣으면 수십 줄이 된다 → 한 줄로 줄임
     notes = []
+    auto = {r.issue_id for r in db.query(VulnIssue.issue_id).filter(VulnIssue.engineer_id == eng_id) if r.issue_id}
+    vuln_sites, vuln_n = set(), 0
     for i in db.query(Issue).filter(Issue.engineer_id == eng_id, Issue.status != "완료").order_by(Issue.created_at).all():
+        if i.id in auto:
+            vuln_n += 1
+            vuln_sites.add(i.site_id)
+            continue
         notes.append(f"- {sites[i.site_id].name if i.site_id in sites else ''} : {i.title} ({i.status})")
+    if vuln_n:
+        notes.append(f"- 보안 권고 미조치 이슈 {vuln_n}건 (사이트 {len(vuln_sites)}곳)")
     for i in Incident.query(db).filter(Incident.engineer_id == eng_id, Incident.status != "완료").order_by(Incident.occurred_at).all():
         notes.append(f"- {i.site} : {i.title} 장애 {i.status}")
 
