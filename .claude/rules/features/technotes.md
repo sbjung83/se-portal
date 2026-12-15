@@ -1,3 +1,9 @@
+---
+paths:
+  - "routers/technotes.py"
+  - "static/js/app/12-technotes.js"
+  - "tests/test_technotes.py"
+---
 # 기술 노트 (`page-technotes`)
 
 라우터 `routers/technotes.py`(앞부분), 화면 `static/js/app/12-technotes.js`, 창 `modal-add-technote`(작성·수정) / `modal-view-technote`(보기). 테스트 `tests/test_technotes.py`.
@@ -18,3 +24,7 @@
 - 작성 창: '양식 넣기'(`TN_TEMPLATES` 트러블슈팅·작업 절차·명령어 모음 — 빈 본문이면 그대로, 아니면 커서 자리에), Tab = 빈칸 2개 들여쓰기(여러 줄 선택 시 줄마다, Shift+Tab 내어쓰기), Ctrl+S = 저장. 작업에서 만든 초안이면 위에 안내(`tn-from`)와 숨은 `tn-entry-id`.
 - 보기 창: 작성·수정일, 만든 작업 줄 + [작업 열기](`openEntry`), [맨 위에 고정], [.md 내려받기](브라우저에서 만듦), [복제](사본으로 작성 창), [본문 복사], [수정].
 - 공통 입력 창 머리의 [기술 노트로 남기기](`noteFromEntry`): 창 내용을 먼저 저장(`_entrySave`, 작업계획서 Excel 버튼과 같은 방식) → 초안 → 이미 이 작업으로 만든 노트가 있으면 확인 → 노트 작성 창이 입력 창 위에 열림.
+
+## 작업계획서 엑셀 (기술지원 다운로드 — 코드는 이 파일 `routers/technotes.py`)
+
+작업계획서(`_build_work_plan_workbook`)는 A4 가로·가로 1페이지 맞춤, 열 너비 `_XL_WIDTHS`(작업 내용 B=38, 작업 상세 C=78, 소요시간 D=12), MOP 작업 상세는 `f_cli`(Consolas). 칸은 모두 세로 가운데. 맑은 고딕 글은 `_fit`(주간보고서 `_hang_text`, 폭 `_avail` = 열 너비×7+5px, 8% 여유)로 직접 줄을 나눠 행 높이 = 줄 수×15+6, CLI 칸만 나누지 않고 `_line_count(mono=True)`로 어림. 입력 창 MOP 열 비율은 `app.js` `MOP_COLS`(작업 내용 28%·작업 상세 42%), 세부 작업계획의 사전 준비·확인·롤백은 `textarea.ta-grow`(내용 길이만큼 늘어남, `mopGrow`).

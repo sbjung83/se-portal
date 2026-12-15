@@ -34,7 +34,7 @@ def test_state_roundtrip(tmp_path):
 
 def test_prompts():
     p = cr.build_prompt("area", cr.AREAS[0], "2026-12-13")
-    assert "docs/features/lab.md" in p and "읽기 전용" in p and "확인 전 후보" in p and "[높음|보통|낮음]" in p
+    assert ".claude/rules/features/lab.md" in p and "읽기 전용" in p and "확인 전 후보" in p and "[높음|보통|낮음]" in p
     auth = cr.AREAS[cr.AREA_KEYS.index("auth")]
     assert "routers/auth.py" in cr.build_prompt("area", auth, "d")
     d = cr.build_prompt("diff", [("aaaaaaaa1", "첫"), ("bbbbbbbb2", "둘")], "d")

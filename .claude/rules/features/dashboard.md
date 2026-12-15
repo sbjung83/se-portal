@@ -1,6 +1,21 @@
+---
+paths:
+  - "routers/dashboard.py"
+  - "routers/todos.py"
+  - "routers/personal.py"
+  - "routers/notify.py"
+  - "routers/site_checklist.py"
+  - "routers/development.py"
+  - "static/js/app/02-dashboard.js"
+  - "static/js/app/03-checklist.js"
+  - "static/js/app/14-admin.js"
+  - "tests/test_todos.py"
+  - "tests/test_personal.py"
+  - "tests/test_dashboard_week.py"
+---
 # 대시보드 · 사이트 체크리스트 · 아침 알림 · 포털 기획서 · 폐지된 메뉴
 
-> `CLAUDE.md` 에서 옮긴 기능별 상세(API·표·화면 함수·사용자 결정). 이 기능을 고치기 전에 읽고, 바꾸면 같은 커밋에서 이 파일도 고친다. 공통 규칙(저장 구조·라우터·화면 규칙)은 `CLAUDE.md`.
+> 아래 경로의 파일을 열면 자동으로 불러오는 기능별 상세. 이 기능을 바꾸면 같은 커밋에서 이 파일도 고친다.
 
 - **대시보드** (`page-dashboard`, `routers/dashboard.py`, `renderDashboard`) — **2026-12-14 B안(주간 시간표)**. 예전 2×2 카드 대시보드(요약 띠 4칸·이번 주 일정 목록·프로젝트 현황·사이트 할 일·챙길 것 탭)는 git 태그 **`dashboard-before-b`** 에 있다(되돌리기: `git checkout dashboard-before-b -- templates/index.html static/js/app/01-core.js static/js/app/02-dashboard.js static/js/app/03-checklist.js static/js/app/06-entry.js static/css/style.css` 후 캐시 번호 올림). **한 화면 구성**(`#page-dashboard.active` 높이 = 100vh − 64px, 넘치면 칸 안에서만 스크롤): ① 머리 `.dash-head` = 왼쪽 `#dash-title`(큰 날짜 'M월 D일 O요일' + 이름·사이트·장비 수 + `#dash-sub` '이번 주 n건 중 m건 완료', `_dashHead` 01-core), 오른쪽 `.kb-head-r`(다음 주일 때만 건수 `#dash-week-cnt`·기간·이번 주/다음 주 탭 `switchDashWeek`). ② `#dash-alert` = 진행 중 장애(발생일 오늘 이전·미완료)와 지연(이번 주 월요일 전 미완료) 띠, 있을 때만. ③ `#dash-week.kb-week` = **월~일 7칸 시간표**(`renderDashWeek`, 평일 1fr·주말 .6fr, 오늘 칸 파랑 바탕): 칸마다 일정 카드 `.kb-ev`(체크박스 = 완료 처리 `weekDoneSched`/`weekDonePlan`/`dashToggleCL`, 구분·시간, 제목 두 줄, 사이트; 누르면 입력 창; 왼쪽 선 = 기술지원 파랑·장애 빨강·체크리스트 주황·점검 회색). 점검·기술지원·이번 주 마감 체크리스트·완료한 장애·앞으로 예정된 장애. ④ 아래 `.kb-low` 왼쪽 = **프로젝트 현황**(예전 카드 그대로 `renderDashProjects`: 완료 전 프로젝트 진행률, 없으면 최근 완료 — 머리 '확인할 것 n' 버튼 `dashProjTodo` = 산출물 미제출·이번 달 마감(`project_todo`)을 목록 위에 펼침, 줄 클릭 = `openProjectDetail`; 카드 안 상자 없이 줄 목록. 2026-12-14 잠깐 '올해 사이트 × 12개월 점검 격자'를 두었다가 바꿈), 오른쪽 = **To Do**(`#dash-todo-card`, 아래 'To Do' 항목). OS 지원 종료 목록은 대시보드에서 뺐다(메뉴 'OS별 EOS 현황'·사이트 관리 'OS'). 1100px 이하는 시간표가 날짜별 세로 목록, 아래 두 칸은 한 줄씩. **확인할 것**(서버 `_todo` → `todo[{key,label,count,detail,go,arg}]`, 건수 0 은 뺌): 지연 점검·기술지원 / 캘린더에서 가져온 건 제목 확인(`go='entry'` — 가장 이른 건의 입력 창을 바로 엶) / 주간보고서 미제출(누군가 처음 제출한 주 이후 + 팀장이 있을 때만) / 점검 누락·계약 임박(`sites.check_missing`·`contract_days`) / 라이선스 변경 / 보안 권고 / 테스트 VM 기한(go='lab' + arg 탭). 새 '할 일'은 `_todo`에 넣는다. 프로젝트 관련(산출물 미제출·이번 달 마감)은 `_project_todo` → 응답 `project_todo`. 화면에 있는 동안 1분마다·창으로 돌아올 때 다시 불러옴(`_dashAutoRefresh`, 입력 창이 열려 있으면 안 함).
 - **사이트 체크리스트** (`page-checklist`, `drawChecklist`) = 테두리 표(`#page-checklist` 범위 CSS로 사이트 관리와 같은 선 색). 마감 칸은 `_clDue`(D-n)만, 날짜는 title. 체크리스트 없는 사이트는 `<details class="cl-nosite">`(펼침 상태 `_clNoSiteOpen`).

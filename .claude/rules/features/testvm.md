@@ -1,6 +1,17 @@
+---
+paths:
+  - "routers/testvm.py"
+  - "testvm_aix.py"
+  - "slackbot.py"
+  - "vmplat/**"
+  - "static/js/app/26-testvm.js"
+  - "static/js/app/28-aixvm.js"
+  - "tests/test_testvm.py"
+  - "tests/test_testvm_aix.py"
+---
 # 테스트 VM 자동 생성 (Proxmox · 슬랙 봇 · 클러스터 세트 · AIX/PowerVC)
 
-> `CLAUDE.md` 에서 옮긴 기능별 상세(API·표·화면 함수·사용자 결정). 이 기능을 고치기 전에 읽고, 바꾸면 같은 커밋에서 이 파일도 고친다. 공통 규칙(저장 구조·라우터·화면 규칙)은 `CLAUDE.md`.
+> 아래 경로의 파일을 열면 자동으로 불러오는 기능별 상세. 이 기능을 바꾸면 같은 커밋에서 이 파일도 고친다.
 
 - **테스트 VM 자동 생성** (`page-lab` 의 탭 '테스트 VM' — 탭 `labTab('servers'|'vms'|'help')`, 화면 `26-testvm.js`; '사용법' 탭 `#lab-pane-help` = 엔지니어용 절차서(슬랙/포털 어디서 하는지 배지 b-purple/b-blue), 본문은 index.html 정적, `tvHelpFill` 이 포털 주소(location.origin)·슬랙 워크스페이스(목록 응답 `slack.team`)·OS·크기·규칙 숫자를 채움 — **기능·규칙을 바꾸면 이 탭 글도 맞출 것**, 실제 IP·회사 이름은 index.html 에 쓰지 않음) = `routers/testvm.py` (`/api/engineers/{eng_id}/testvms`) + 플랫폼 호출 `vmplat/proxmox.py`(포털 규칙 없음, AIX 는 아래 'AIX VM 탭'). 계획·결정·시험 기록은 포털 기획서 12장.
   - **흐름**: `request_vm`(이름 `t-` + 영문 소문자·숫자·하이픈, 1인·Windows·전체 한도, 최소 크기, IP 배정 `_pick_ip` = 범위 안 + 다른 VM 이 안 씀 + `ip_alive`(ping·ARP) 응답 없음, 비밀번호 `_password` 16자 → 암호화) → `test_vms` 줄(상태 '만드는 중', step 'clone') → `app.py` `_testvm_loop`(진행 중 5초·없으면 30초) → `tick()` 이 VM 마다 한 단계: clone(연결 복제, 풀 testvm — 템플릿 노드(설정 `node`)에서 `target` 노드로, **노드 고르기 `_pick_node`**: 설정 `proxmox.nodes`(쉼표, 비면 `nodes_online` 모두) 중 ① 같은 세트 VM 이 적은 노드(세트는 VM 마다 다른 노드) ② `nodes_free`(토큰에 Sys.Audit 이 없어 지금은 0 → 건너뜀) ③ 포털 테스트 VM 메모리 합 ④ 이름 순, 정한 노드가 모두 꺼지면 실패·목록을 못 읽으면 템플릿 노드 → `tv.node`, 화면 OS·크기 칸 '노드 …'. 이후 작업은 `tv.node`, 디스크 추가·삭제는 `_node`·삭제는 `pve.vm()` 의 실제 노드(사람이 옮긴 VM). Linux 템플릿의 snippet `se-portal-vendor.yaml` 은 노드마다 `local` 저장소라 **세 노드에 모두 있어야 함**) → cloning(작업 끝 → cloud-init ciuser·cipassword·ipconfig0·nameserver·cores·memory·tags `se-portal`·`ciupgrade=0` + 디스크 resize) → startwait(세트는 **한 대씩 켬** `_start_in_turn`: 앞 번호 VM 이 clone~starting 이면 기다림 — 2026-12-08 같은 초에 두 대를 켜자 Proxmox qmstart 가 systemd scope 완료 신호를 기다리며 멈췄음) → start → starting → booting(**SSH 는 22 열림 + `login_ok` 실제 비밀번호 로그인**, RDP 는 3389) → '사용 중' + `_register_lab`(사내 테스트서버에 분류 '테스트 VM' 줄·계정·SSH/RDP 접속 자동 등록 → 기존 웹 SSH/RDP 그대로 — `GET /lab` 응답 `testvm: true` 인 줄은 서버 목록 화면(`_labOwn`)에서 숨기고 테스트 VM 탭 표의 SSH/RDP 버튼만 씀). 단계마다 시간 제한(`STEP_LIMIT_MIN`, 부팅은 OS 별 `boot_min`). 진행 상태가 DB 에 있어 재시작해도 이어감, `_tick_lock` 으로 겹치지 않음.

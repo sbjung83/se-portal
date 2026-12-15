@@ -1,6 +1,12 @@
+---
+paths:
+  - "routers/gcal.py"
+  - "static/js/app/13-gcal.js"
+  - "tests/test_gcal.py"
+---
 # 구글 캘린더 연동 (캘린더 가져오기)
 
-> `CLAUDE.md` 에서 옮긴 기능별 상세(API·표·화면 함수·사용자 결정). 이 기능을 고치기 전에 읽고, 바꾸면 같은 커밋에서 이 파일도 고친다. 공통 규칙(저장 구조·라우터·화면 규칙)은 `CLAUDE.md`.
+> 아래 경로의 파일을 열면 자동으로 불러오는 기능별 상세. 이 기능을 바꾸면 같은 커밋에서 이 파일도 고친다.
 
 - **구글 캘린더 연동** (`page-gcal`, 메뉴 이름 **캘린더 가져오기**, 서비스 지원 그룹 맨 아래) = `routers/gcal.py`. **알림**: `calendar_links.last_ok`(마지막 성공, 마이그레이션 0006) → `sync_trouble`(실패 중이고 한 번도 성공 못 했거나 마지막 성공에서 `FAIL_HOURS` 24시간 넘음), `waiting_events`(state '확인 대기') → 대시보드 `_todo` 'gcal_fail'·'gcal_wait'(go='gcal'), 아침 알림 `build_digest` 묶음. 엔지니어별 iCal 비공개 주소(`calendar_links.url`, 암호화 저장)를 10분마다 읽어(`app.py`의 `_calendar_loop`)
   제목 `[종류] 고객사 - 엔지니어` 중 본인 이름이 든 일정만 점검 일정(Schedule)/기술지원(WorkPlan)으로 등록. `calendar_events`가 구글 일정↔포털 레코드 연결(중복 방지, 변경·삭제 반영, 완료 건은 보존).

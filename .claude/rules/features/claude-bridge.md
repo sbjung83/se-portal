@@ -1,3 +1,11 @@
+---
+paths:
+  - "tools/claude_bridge.py"
+  - "tools/code_review.py"
+  - "tools/se-portal-*"
+  - "tests/test_claude_bridge.py"
+  - "tests/test_code_review.py"
+---
 # 슬랙 /claude → Claude Code (`tools/claude_bridge.py`)
 
 포털 기능이 아니라 **운영 도구**다. 포털(appuser, uvicorn)과 따로 도는 root 서비스 `se-portal-claude`(`tools/se-portal-claude.service`)가 **별도 슬랙 앱**(Socket Mode — 테스트 VM 봇 앱과 같은 앱을 쓰면 연결 둘이 요청을 나눠 받음)으로 `/claude` 를 받아 `claude -p` 를 `/opt/se-portal` 에서 실행하고, 결과를 허용한 사용자 DM 으로 보낸다. 포털이 재시작돼도 작업이 안 끊긴다.
@@ -14,7 +22,7 @@
 같은 root 사본 폴더·venv·`/etc/se-portal-claude.env`(봇 토큰·허용 사용자)를 쓰는 **oneshot 서비스** `se-portal-review.service` + 타이머 `se-portal-review.timer`(매일 03:00, `RandomizedDelaySec` 10분, `Persistent=false` — 놓친 것을 낮에 돌리지 않음). 슬랙 연결 서비스와 별개로 돈다(Socket Mode 안 씀, `chat_postMessage`·`files_upload_v2` 만).
 
 - **할 일 고르기** `pick_job`: 일요일(`AREA_WEEKDAY`) = `AREAS` 14개 중 `state.area_idx` 차례 영역 전체 / 그 밖 = `state.last_commit..HEAD` 새 커밋이 있으면 변경분(오래된 것부터 `MAX_COMMITS` 40개, 나머지는 다음 날). 처음 실행은 HEAD 를 기준점으로만 저장. 상태 `/var/lib/se-portal-review/state.json`(root 700) — 성공했을 때만 영역 차례·`last_commit` 을 넘기고 `history`(최근 60건)에 요약을 남김. `--area KEY` 로 손으로 돌려도 그 영역이 차례면 넘어감, `--diff`·`--dry-run`.
-- **영역** `AREAS`: (키, 이름, docs/features 문서, 따로 볼 파일) — lab → testvm → auth(문서 없음: auth.py·app.py·01-core.js·secure_store.py) → ops(이 문서) → sites → service → issuedocs → projects → docs → technotes → dashboard → weekly → gcal → policy. 새 기능 문서를 만들면 여기에도 넣는다.
+- **영역** `AREAS`: (키, 이름, `.claude/rules/features` 문서, 따로 볼 파일) — lab → testvm → auth(auth.md + app.py) → ops(이 문서) → sites → service → issuedocs → projects → docs → technotes → dashboard → weekly → gcal → policy. 새 기능 문서를 만들면 여기에도 넣는다.
 - **읽기 전용** `claude_args`: `--permission-mode dontAsk` + `READ_TOOLS`(Read·Grep·Glob·ls·git log/diff/show/status/ls-files) + `DENY_TOOLS`(Edit·Write·NotebookEdit·rm·sudo·git push/commit/add/checkout/reset·systemctl). pytest 도 안 돌린다(root 로 돌면 `__pycache__` 등이 root 소유로 생김).
 - **프롬프트** `build_prompt`: `RULES`(읽는 사람은 비개발자 관리자, 찾을 것 = 실제 버그·권한 누락·보안·데이터 손실·500·문서와 다른 동작 / 찾지 말 것 = 모양·리팩터링·추측, 근거 파일:줄 필수) + 범위 + `FORMAT`(요약 줄, 항목마다 [높음|보통|낮음]·언제·영향·고치면·추천·위치, 최대 8개).
 - **한도** `is_limited`: 결과가 오류이고 글에 사용 한도 낱말이 있으면 저장·슬랙 없이 기록(`event: limited`)만 하고 끝 — 상태를 안 넘기므로 다음 날 같은 일을 함. 시간 제한 `JOB_TIMEOUT` 40분(서비스 `TimeoutStartSec` 50분).

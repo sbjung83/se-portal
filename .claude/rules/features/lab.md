@@ -1,6 +1,14 @@
+---
+paths:
+  - "routers/lab.py"
+  - "routers/remote.py"
+  - "templates/remote.html"
+  - "static/js/app/15-lab.js"
+  - "tests/test_lab.py"
+---
 # 사내 테스트서버 · 테스트 서버 원격 접속
 
-> `CLAUDE.md` 에서 옮긴 기능별 상세(API·표·화면 함수·사용자 결정). 이 기능을 고치기 전에 읽고, 바꾸면 같은 커밋에서 이 파일도 고친다. 공통 규칙(저장 구조·라우터·화면 규칙)은 `CLAUDE.md`.
+> 아래 경로의 파일을 열면 자동으로 불러오는 기능별 상세. 이 기능을 바꾸면 같은 커밋에서 이 파일도 고친다.
 
 - **사내 테스트서버** (`page-lab`, 사이드바 '도구' 그룹) = `routers/lab.py` (`/api/engineers/{eng_id}/lab`). 서버(`lab_servers`: 분류·이름·OS·주소·메모) 1대에 계정(`lab_accounts`) 여러 개.
   비밀번호는 `secure_store`로 암호화 저장, 목록에는 내려주지 않고 `GET /lab/accounts/{id}/password`로만 돌려준다. 수정(PUT)은 계정 목록 통째로 교체(비밀번호 생략 = 기존 유지). **접속 정보는 DB에만 두고 코드·git에 넣지 말 것.**

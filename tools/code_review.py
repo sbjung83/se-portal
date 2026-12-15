@@ -1,4 +1,4 @@
-"""정기 코드 리뷰 — systemd 타이머(tools/se-portal-review.timer, 매일 03시)가 부른다. 상세: docs/features/claude-bridge.md
+"""정기 코드 리뷰 — systemd 타이머(tools/se-portal-review.timer, 매일 03시)가 부른다. 상세: .claude/rules/features/claude-bridge.md
 
 - 일요일: 기능 영역 하나를 차례로(AREAS) 전체 리뷰.  월~토: 지난 리뷰 뒤 새 커밋이 있을 때만 그 변경분 리뷰.
 - Claude Code 를 **읽기 전용**으로 실행(파일 읽기·git 보기만, 수정·테스트 실행 없음) → 쉬운 한국어 보고서
@@ -30,11 +30,11 @@ JOB_TIMEOUT = 40 * 60
 AREA_WEEKDAY = 6               # 일요일 (date.weekday)
 MAX_COMMITS = 40               # 변경분 리뷰 한 번에 볼 커밋 수 (넘으면 오래된 것부터 이만큼, 나머지는 다음 날)
 
-# (키, 이름, docs/features 문서 또는 "", 따로 볼 파일) — 위험한 것부터
+# (키, 이름, .claude/rules/features 문서 또는 "", 따로 볼 파일) — 위험한 것부터
 AREAS = [
     ("lab", "사내 테스트서버·원격 접속(SSH/RDP·SFTP)", "lab.md", ""),
     ("testvm", "테스트 VM (Proxmox·AIX·슬랙 봇)", "testvm.md", ""),
-    ("auth", "로그인·계정·권한·관리자", "", "routers/auth.py, app.py(require_login·require_admin 등록), static/js/app/01-core.js, secure_store.py"),
+    ("auth", "로그인·계정·권한·관리자", "auth.md", "routers/auth.py, app.py(require_login·require_admin 등록), static/js/app/01-core.js, secure_store.py"),
     ("ops", "슬랙 /claude 연결·정기 코드 리뷰", "claude-bridge.md", "tools/claude_bridge.py, tools/code_review.py"),
     ("sites", "사이트 관리·지원 계약·랙", "sites.md", ""),
     ("service", "기술지원·공통 입력 창·장애처리", "service.md", ""),
@@ -70,8 +70,8 @@ FORMAT = """보고서 형식(이 형식 그대로, 마크다운):
 높음부터 정렬, 최대 8개."""
 
 RULES = """너는 SE Portal(FastAPI + SQLite + 바닐라 JS SPA) 정기 코드 리뷰어다. 읽는 사람은 전문 개발자가 아닌 관리자다.
-- 먼저 CLAUDE.md 를 읽어 프로젝트 규칙(엔지니어 소유 데이터는 eng_id 필터, 관리자 API 는 require_admin, 상태 값은 한국어 등)을 안다.
-- 찾을 것: 실제로 생길 수 있는 버그, 권한 확인 누락(남의 eng_id·관리자 전용), 보안(경로 조작·명령 실행·SQL 조립·화면에 사용자 글을 innerHTML 로 그대로 넣기·비밀번호/토큰 노출), 데이터 손실, 처리 안 된 예외로 500, 문서(docs/features)와 다른 동작.
+- 먼저 .claude/rules/backend.md·frontend.md 를 읽어 프로젝트 규칙(엔지니어 소유 데이터는 eng_id 필터, 관리자 API 는 require_admin, 상태 값은 한국어 등)을 안다.
+- 찾을 것: 실제로 생길 수 있는 버그, 권한 확인 누락(남의 eng_id·관리자 전용), 보안(경로 조작·명령 실행·SQL 조립·화면에 사용자 글을 innerHTML 로 그대로 넣기·비밀번호/토큰 노출), 데이터 손실, 처리 안 된 예외로 500, 기능 문서(.claude/rules/features)와 다른 동작.
 - 찾지 말 것: 코드 모양·이름·리팩터링·성능 추측·'있으면 좋을' 기능. 확신이 낮으면 빼라 — 헛짚은 항목은 관리자의 시간을 버린다.
 - 각 항목은 코드에서 직접 확인한 근거(파일:줄)와 구체적인 상황이 있어야 한다.
 - 너는 읽기 전용이다: 파일 수정·테스트 실행·git 쓰기는 막혀 있으니 시도하지 말라. Bash 는 허용된 git/ls 명령을 하나씩 따로 실행한다.
@@ -113,7 +113,7 @@ def build_prompt(kind: str, target, day: str) -> str:
         key, title, doc, extra = target
         where = []
         if doc:
-            where.append(f"기능 문서 docs/features/{doc} 를 읽고, 거기 나온 라우터·화면 JS·도움 모듈을 따라가며 읽는다")
+            where.append(f"기능 문서 .claude/rules/features/{doc} 를 읽고, 거기 나온 라우터·화면 JS·도움 모듈을 따라가며 읽는다")
         if extra:
             where.append(f"이 파일들을 본다: {extra}")
         body = f"이번 리뷰 범위는 '{title}' 영역 전체다. " + ". ".join(where) + "."

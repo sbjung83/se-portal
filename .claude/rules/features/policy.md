@@ -1,6 +1,19 @@
+---
+paths:
+  - "routers/eos.py"
+  - "routers/vulns.py"
+  - "routers/licenses.py"
+  - "eos_match.py"
+  - "vuln_ko.py"
+  - "license_guide.py"
+  - "static/js/app/17-eos.js"
+  - "static/js/app/18-licenses.js"
+  - "static/js/app/25-vulns.js"
+  - "tests/test_vulns.py"
+---
 # 정책 및 보안 권고 (OS별 EOS·장비 OS ↔ EOS·보안 권고·라이선스 정책)
 
-> `CLAUDE.md` 에서 옮긴 기능별 상세(API·표·화면 함수·사용자 결정). 이 기능을 고치기 전에 읽고, 바꾸면 같은 커밋에서 이 파일도 고친다. 공통 규칙(저장 구조·라우터·화면 규칙)은 `CLAUDE.md`.
+> 아래 경로의 파일을 열면 자동으로 불러오는 기능별 상세. 이 기능을 바꾸면 같은 커밋에서 이 파일도 고친다.
 
 - **OS별 EOS 현황** (`page-eos`, 정책 및 보안 권고 그룹) = `routers/eos.py` (`/api/eos` — 엔지니어 공용 데이터라 `eng_id` 없음, 로그인만 필요).
   OS·버전별 일반 지원 종료(`eoas`)·지원 종료(`eol`)·연장 지원 종료(`eoes`)를 `eos_products`/`eos_releases`에 저장. 대상 제품은 모듈의 `PRODUCTS`(분류 Windows/Linux/Unix/가상화/IBM — IBM 탭은 PowerVM(VIOS)·HMC·PowerVC, AIX 는 Unix). 탭은 API 의 `categories` 순서대로 화면에 생긴다.

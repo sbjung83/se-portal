@@ -1,6 +1,14 @@
+---
+paths:
+  - "routers/projects.py"
+  - "routers/sanconfig.py"
+  - "static/js/app/11-projects.js"
+  - "static/js/app/19-project-detail.js"
+  - "static/js/app/20-san.js"
+---
 # 프로젝트 관리 (장비·SAN 설정·작업 기록·제출자료)
 
-> `CLAUDE.md` 에서 옮긴 기능별 상세(API·표·화면 함수·사용자 결정). 이 기능을 고치기 전에 읽고, 바꾸면 같은 커밋에서 이 파일도 고친다. 공통 규칙(저장 구조·라우터·화면 규칙)은 `CLAUDE.md`.
+> 아래 경로의 파일을 열면 자동으로 불러오는 기능별 상세. 이 기능을 바꾸면 같은 커밋에서 이 파일도 고친다.
 
 - **프로젝트 관리** (`page-projects`) = `routers/projects.py` (`/api/engineers/{eng_id}/projects`). `projects` 에 나중에 붙인 열(`_ensure_column`): `site_id`(사이트 연결 — 고르면 `customer`=사이트 이름, 비면 고객사 직접 입력)·`kind`(구축/증설/이전/교체/구매/기타)·`delivery_date`·`accept_date`(검수 예정)·`pm`·`sales`·`cust_contact`·`cust_phone`·`req_docs`(내야 할 산출물 = 제출자료 구분, 쉼표로 이어 씀, 기본 '완료보고서,검수확인서'). 목록 응답은 `_proj_dict`(site_name·next_task·docs{required,done}·device_count·device_unreg·log_count 포함), 목록을 읽을 때 `_match_sites`가 사이트 없는 예전 프로젝트를 고객사=사이트 이름(띄어쓰기 무시)으로 자동 연결. 템플릿 storage/server/virt/migration.
   - 장비 유형(Device·ProjectDevice `dev_type`): 서버/스토리지/SAN Switch/네트워크/기타 — 화면 `DEV_TYPES`(탭·정렬 순서)·`index.html` 의 `d-type`/`ed-type`/`pd-type` 선택지·`projects.py` `DEV_TYPES` 를 함께 고친다(서버 검증은 없음).

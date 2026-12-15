@@ -1,6 +1,21 @@
+---
+paths:
+  - "routers/sites.py"
+  - "routers/checkscan.py"
+  - "routers/contracts.py"
+  - "routers/racks.py"
+  - "support.py"
+  - "static/js/app/04-sites.js"
+  - "static/js/app/22-racks.js"
+  - "static/js/app/23-contracts.js"
+  - "static/js/app/24-rack-print.js"
+  - "static/js/app/29-checkscan.js"
+  - "tests/test_racks.py"
+  - "tests/test_checkscan.py"
+---
 # 사이트 관리 (계약·엑셀·파일·지원 계약·랙 실장도·전산실 배치도)
 
-> `CLAUDE.md` 에서 옮긴 기능별 상세(API·표·화면 함수·사용자 결정). 이 기능을 고치기 전에 읽고, 바꾸면 같은 커밋에서 이 파일도 고친다. 공통 규칙(저장 구조·라우터·화면 규칙)은 `CLAUDE.md`.
+> 아래 경로의 파일을 열면 자동으로 불러오는 기능별 상세. 이 기능을 바꾸면 같은 커밋에서 이 파일도 고친다.
 
 - **사이트 관리** (`page-sites`, `renderSites`/`drawSites`) = `routers/sites.py`. 목록 표 `.st-tbl` 은 `table-layout:fixed`(검색으로 줄이 바뀌어도 열이 안 움직이게, 너비는 th). `.main` 은 `scrollbar-gutter:stable`(스크롤바가 생기고 없어져도 폭 유지 — 모든 화면). 목록 칸: 사이트 / 위치 / 담당자 / 연락처 / 장비 / 이번 달 점검(`month_sched` → `_stMonth`) / 확인할 것 / 관리.
   **확인할 것 묶음**(2026-12-12 정리, `04-sites.js` `_SITE_GROUPS`·`_siteParts`·`_siteBadge`): 요약 한 줄 6칸 = 사이트·장비 + 미해결 이슈(`open_issues`) / 점검·체크리스트(`late_sched`+`check_missing`+`checklist_todo`) / 계약·지원 만료(`contract_due`+`eos_count`+`expiring_count`) / 장비 OS 확인(`os_missing`+`os_unknown`). 칸 클릭 = 그 묶음 사이트만(`_siteFilter` = issue|check|support|osinfo, 대시보드가 넘기는 예전 칸 이름은 `_SITE_FKEY` 로 바꿈). 줄에는 묶음마다 배지 하나(항목을 ' · '로 이어 씀, 빨강 항목이 있으면 빨강, 설명은 title), 장비 OS 확인 배지는 그 묶음을 골랐을 때만(평소에는 장비 리스트 탭 아래 `_devOsNote`). **보안 권고가 만든 이슈**(`vuln_issues` 표의 issue_id — `sites.vuln_issue_ids`)는 `open_issues` 에서 빼고 `vuln_issues` 로 따로 → 배지 '권고 n'(직접 이슈가 있으면 같은 배지 뒤), 요약 '권고 n 따로', 개요 이슈 카드는 직접 이슈 뒤에 '보안 권고가 등록한 이슈 n건' 한 줄로 접음(응답 `issues[].vuln`, 건수 표시는 직접 이슈만). 개요 맨 위 건수 상자(장비·접속·파일·특이사항)는 탭 이름 건수와 겹쳐 없앰 — '지원 미입력 n'만 한 줄(누르면 지원 계약 탭). 목록 위 '장비 위치 찾기'는 버튼 `#rk-gbtn` → 누르면 `#rk-gq` 입력 칸(`rkFindOpen`, 비운 채 나가면 `rkFindClose` 로 다시 버튼). 상세 창(`modal-site-detail`, `openSiteDetail`)

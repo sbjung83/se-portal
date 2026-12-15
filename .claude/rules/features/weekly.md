@@ -1,6 +1,16 @@
+---
+paths:
+  - "routers/reports.py"
+  - "routers/team.py"
+  - "static/js/app/09-weekly.js"
+  - "static/js/app/21-team-report.js"
+  - "data/report_templates/**"
+  - "tests/test_weekly.py"
+  - "tests/test_textfit.py"
+---
 # 주간보고서 · 팀 주간보고서
 
-> `CLAUDE.md` 에서 옮긴 기능별 상세(API·표·화면 함수·사용자 결정). 이 기능을 고치기 전에 읽고, 바꾸면 같은 커밋에서 이 파일도 고친다. 공통 규칙(저장 구조·라우터·화면 규칙)은 `CLAUDE.md`.
+> 아래 경로의 파일을 열면 자동으로 불러오는 기능별 상세. 이 기능을 바꾸면 같은 커밋에서 이 파일도 고친다.
 
 - **주간보고서** (`page-weekly-report`) = `routers/reports.py`. 주(월~일) 단위로 점검(완료)·기술지원(작업완료)·장애(발생)를 사이트+일자 1행으로 묶어 양식에 채움.
   **여러 날 일정**: `schedules`·`workplans`·`calendar_events` 의 `end_date`(마지막 날, 하루면 빈 값, `_ensure_column`). 구글 = `gcal._end_day`(종일은 DTEND-1일), 새로 만들거나 연결할 때 넣고, 동기화 때 구글 종료일이 바뀌면 포털 값이 이전 구글 값과 같을 때만 따라감(완료 건은 비어 있을 때만 채움). 공통 입력 창 `#wp-end`(`EntryIn.end_date`, None = 유지, 점검↔기술지원 이동 시 따라감, 장애만이면 숨김). `build_weekly` 의 `_span` → 줄 `end`(같은 줄 여러 건이면 가장 늦은 날), 화면 `_wrDay`, 엑셀 C칸은 글자 `date_span`('2026/11/30~12/01'), 팀은 `end` 최대값·`_page_sheet` 두 줄, `_core` 에 `end` 포함. 건수 = 그 주에 든 날 수(`_days_in`, 사용자 결정 — 이틀이면 2), 주를 넘어가면 겹치는 주마다 같은 줄(시작일 그대로)이 나온다.
