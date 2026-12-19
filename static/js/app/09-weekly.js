@@ -13,7 +13,7 @@ const _wrRemarkT = {};
 function _wrRemark(r){ return r.remark || ''; }
 function _wrRemarkPut(start, key, text){
   return _apiSend('PUT', `/api/engineers/${ENG_ID}/reports/weekly/remark`, {start, key, text})
-    .then(() => { $('wr-remark-st').textContent = '비고 저장됨'; })
+    .then(() => { $('wr-remark-st').textContent = '저장됨'; })
     .catch(e => { $('wr-remark-st').textContent = ''; toast('비고 저장 실패: ' + e.message); });
 }
 function wrSaveRemark(el){
@@ -22,6 +22,43 @@ function wrSaveRemark(el){
   $('wr-remark-st').textContent = '저장 중…';
   clearTimeout(_wrRemarkT[key]);
   _wrRemarkT[key] = setTimeout(() => _wrRemarkPut(start, key, text), 600);
+}
+// 지원 내역(지원요약·교체파트·지원엔지니어)도 직접 고칠 수 있다 → 0.6초 뒤 서버에 저장 (weekly_row_edits).
+// 자동 내용과 같아지면(또는 ↺) 저장한 것을 지워 다시 자동 내용을 따른다.
+const _wrEditT = {};
+const _wrNorm = (field, text) => field === 'workers' ? String(text || '').split(/\s+/).filter(Boolean).join(' ')
+  : String(text || '').split('\n').map(l => { l = l.trim(); return field === 'summary' ? l.replace(/^[-•·]+/, '').trim() : l; }).filter(Boolean).join('\n');
+function _wrEditText(r, field){      // 칸에 보여 줄 글: 지원요약은 '- ' 줄, 파트는 줄, 작업자는 한 줄
+  const v = r[field];
+  return field === 'summary' ? (v || []).map(x => '- ' + x).join('\n') : field === 'parts' ? (v || []).join('\n') : (v || '');
+}
+function _wrEditVal(el){             // 저장할 값: 자동 내용과 같으면 null(= 자동 내용으로)
+  const r = _wrData && _wrData.rows.find(x => x.key === el.dataset.key), f = el.dataset.field;
+  if(!r) return null;
+  const auto = _wrNorm(f, _wrEditText(r.auto, f)), cur = _wrNorm(f, el.value);
+  return cur === auto ? null : el.value;
+}
+function wrSaveEdit(el){
+  const key = el.dataset.key, field = el.dataset.field, start = _wrStart, text = _wrEditVal(el);
+  const r = _wrData && _wrData.rows.find(x => x.key === key);
+  if(r){ r.edited = (r.edited || []).filter(f => f !== field).concat(text === null ? [] : [field]); }
+  el.closest('td').classList.toggle('wr-ed-on', text !== null);
+  $('wr-remark-st').textContent = '저장 중…';
+  clearTimeout(_wrEditT[key + field]);
+  _wrEditT[key + field] = setTimeout(() => _apiSend('PUT', `/api/engineers/${ENG_ID}/reports/weekly/edit`, {start, key, field, text})
+    .then(() => { $('wr-remark-st').textContent = '저장됨'; })
+    .catch(e => { $('wr-remark-st').textContent = ''; toast('저장 실패: ' + e.message); }), 600);
+}
+function wrEditReset(btn){
+  const el = btn.closest('td').querySelector('.wr-edit-in'), r = _wrData && _wrData.rows.find(x => x.key === el.dataset.key);
+  if(!r) return;
+  el.value = _wrEditText(r.auto, el.dataset.field); wrGrow(el); wrSaveEdit(el);
+}
+function _wrEditCell(r, field, ph){
+  const on = (r.edited || []).includes(field);
+  return `<textarea class="wr-remark-in wr-edit-in" data-key="${esc(r.key)}" data-field="${field}" rows="1" placeholder="${ph}"
+      oninput="wrSaveEdit(this); wrGrow(this)">${esc(_wrEditText(r, field))}</textarea>
+    <button class="wr-edit-reset" title="직접 고친 내용을 지우고 자동 내용으로 되돌립니다" onclick="wrEditReset(this)">↺ 되돌리기</button>`;
 }
 // 예전에 이 브라우저(localStorage)에만 저장해 둔 비고는 처음 열 때 서버로 옮긴다
 async function _wrRemarkMigrate(d){
@@ -107,7 +144,7 @@ async function renderWeeklyReport(){
   $('wr-summary').innerHTML = COLS.map(([c, name]) =>
       `<div class="wr-sum-i${t[c] ? '' : ' zero'}${c === 'G' && t[c] ? ' red' : ''}"><span>${name}</span><b>${t[c]}</b></div>`).join('')
     + `<div class="wr-sum-i total"><span>합계</span><b>${d.total}건</b></div>`;
-  $('wr-rows-sub').innerHTML = d.rows.length ? `${d.rows.length}줄${d.rows.length > 9 ? ' · 양식 9줄을 넘는 만큼 엑셀에 행이 추가됩니다' : ''} · 비고는 직접 입력(자동 저장) <span id="wr-remark-st" class="wr-dates" style="margin-left:4px"></span>` : '<span id="wr-remark-st"></span>';
+  $('wr-rows-sub').innerHTML = d.rows.length ? `${d.rows.length}줄${d.rows.length > 9 ? ' · 양식 9줄을 넘는 만큼 엑셀에 행이 추가됩니다' : ''} · 지원요약·교체파트·지원엔지니어·비고는 눌러서 직접 고칠 수 있습니다(자동 저장) <span id="wr-remark-st" class="wr-dates" style="margin-left:4px"></span>` : '<span id="wr-remark-st"></span>';
 
   const pend = d.pending || [];
   $('wr-pending').innerHTML = !pend.length ? '' : `<div class="wr-pend">
@@ -139,10 +176,10 @@ async function renderWeeklyReport(){
     <tbody>${d.rows.map(r => `<tr${r.review ? ' class="wr-review-row"' : ''}>
       <td class="wr-site">${esc(r.site)}</td>
       <td class="wr-date tr-cc">${_wrDay(r, fmt)}${r.planned ? '<br><span class="badge b-amber" title="아직 완료 처리하지 않은 주말 일정입니다. 엑셀에는 그대로 들어갑니다">완료 전</span>' : ''}</td>
-      <td class="wr-pre${r.review ? ' wr-sum-cell' : ''}">${r.summary.map(x => '- ' + esc(x)).join('<br>')}${r.review ? '<div><span class="badge b-review" style="margin:4px 0 0" title="구글 캘린더에서 가져와 아직 확인하지 않은 일정이 들어 있습니다">내용 확인 필요</span></div>' : ''}</td>
-      <td class="wr-pre wr-parts">${(r.parts || []).map(esc).join('<br>')}</td>
+      <td class="wr-ed${r.review ? ' wr-sum-cell' : ''}${(r.edited || []).includes('summary') ? ' wr-ed-on' : ''}">${_wrEditCell(r, 'summary', '지원요약')}${r.review ? '<div><span class="badge b-review" style="margin:4px 0 0" title="구글 캘린더에서 가져와 아직 확인하지 않은 일정이 들어 있습니다">내용 확인 필요</span></div>' : ''}</td>
+      <td class="wr-ed wr-parts${(r.edited || []).includes('parts') ? ' wr-ed-on' : ''}">${_wrEditCell(r, 'parts', '')}</td>
       ${COLS.map(([c]) => `<td class="c${r.counts[c] ? ' on' : ''}">${n(r.counts[c])}</td>`).join('')}
-      <td class="tr-cc">${esc(r.workers)}</td>
+      <td class="wr-ed wr-wk${(r.edited || []).includes('workers') ? ' wr-ed-on' : ''}">${_wrEditCell(r, 'workers', '작업자')}</td>
       <td class="wr-remark"><textarea class="wr-remark-in" data-key="${esc(r.key)}" rows="1" placeholder="직접 입력" oninput="wrSaveRemark(this); wrGrow(this)">${esc(_wrRemark(r))}</textarea></td>
     </tr>`).join('')}</tbody>
     <tfoot><tr><td colspan="4">합계</td>${COLS.map(([c]) => `<td class="c">${t[c] || ''}</td>`).join('')}<td colspan="2">총 ${d.total}건</td></tr></tfoot>
@@ -161,8 +198,12 @@ function wrReset(which){
   wrSaveText(which);
 }
 // 화면의 지금 내용 (엑셀 다운로드·제출 공통)
-const _wrBody = () => ({ start: _wrStart, notes: $('wr-notes').value, confirmed: $('wr-confirmed').value,
-  remarks: Object.fromEntries([...document.querySelectorAll('#wr-rows .wr-remark-in')].map(t => [t.dataset.key, t.value])) });
+const _wrBody = () => {
+  const edits = {};
+  document.querySelectorAll('#wr-rows .wr-edit-in').forEach(t => { (edits[t.dataset.key] = edits[t.dataset.key] || {})[t.dataset.field] = _wrEditVal(t); });
+  return { start: _wrStart, notes: $('wr-notes').value, confirmed: $('wr-confirmed').value, edits,
+    remarks: Object.fromEntries([...document.querySelectorAll('#wr-rows .wr-remark-in:not(.wr-edit-in)')].map(t => [t.dataset.key, t.value])) };
+};
 // 제출 상태: 미제출 / 제출함(시각) / 제출 뒤 포털 내용이 바뀜 → 다시 제출
 function _wrSubShow(st){
   const el = $('wr-sub-st'), btn = $('wr-submit');

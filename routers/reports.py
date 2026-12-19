@@ -17,7 +17,7 @@ from copy import copy
 from urllib.parse import quote
 import io, os, json, uuid, re
 
-from database import get_db, Engineer, Site, Schedule, WorkPlan, Incident, Issue, CalendarEvent, WeeklySubmission, WeeklyRemark, VulnIssue
+from database import get_db, Engineer, Site, Schedule, WorkPlan, Incident, Issue, CalendarEvent, WeeklySubmission, WeeklyRemark, WeeklyRowEdit, VulnIssue
 from routers.technotes import support_only
 
 router = APIRouter(prefix="/api/engineers/{eng_id}/reports", tags=["reports"])
@@ -381,10 +381,84 @@ def _saved_remarks(db, eng_id: str, week_start: str) -> dict:
     return {r.row_key: r.text for r in db.query(WeeklyRemark).filter(WeeklyRemark.engineer_id == eng_id,
                                                                      WeeklyRemark.week_start == week_start)}
 
+EDIT_FIELDS = ("summary", "parts", "workers")      # 지원 내역에서 직접 고칠 수 있는 칸
+
+def _saved_edits(db, eng_id: str, week_start: str) -> dict:
+    out = {}
+    for r in db.query(WeeklyRowEdit).filter(WeeklyRowEdit.engineer_id == eng_id, WeeklyRowEdit.week_start == week_start):
+        out.setdefault(r.row_key, {})[r.field] = r.text or ""
+    return out
+
+def _lines(text: str, bullet: bool = False) -> list:
+    """여러 줄 입력 → 줄 목록 (빈 줄 버림, 지원요약은 줄 앞 '- '·'•' 를 떼고 저장 모양과 맞춤)."""
+    out = []
+    for l in str(text or "").splitlines():
+        l = l.strip()
+        if bullet:
+            l = l.lstrip("-•·").strip()
+        if l:
+            out.append(l)
+    return out
+
+def _apply_edits(data: dict, edits: Optional[dict]):
+    """직접 고친 지원요약·교체파트·지원엔지니어를 줄에 반영. 자동 내용은 row['auto'] 에 남겨 화면이 '되돌리기'에 쓴다."""
+    for row in data["rows"]:
+        row["auto"] = {f: row[f] for f in EDIT_FIELDS}
+        row["edited"] = []
+        for f, text in ((edits or {}).get(row["key"]) or {}).items():
+            if f not in EDIT_FIELDS or text is None:
+                continue
+            row[f] = _lines(text, f == "summary") if f != "workers" else " ".join(str(text).split())
+            row["edited"].append(f)
+    return data
+
+def _merged(db, eng_id: str, start: str, body=None) -> tuple:
+    """저장해 둔 비고·수정 + 화면에서 막 보낸 값(아직 자동 저장 전일 수 있음, None = 자동 내용으로)."""
+    remarks = {**_saved_remarks(db, eng_id, start), **((body.remarks if body else None) or {})}
+    edits = _saved_edits(db, eng_id, start)
+    for k, fs in ((body.edits if body else None) or {}).items():
+        for f, t in (fs or {}).items():
+            if t is None:
+                edits.get(k, {}).pop(f, None)
+            else:
+                edits.setdefault(k, {})[f] = t
+    return remarks, edits
+
+def _weekly_full(eng_id: str, start: Optional[str], db: Session, body=None) -> dict:
+    data = build_weekly(eng_id, start, db)
+    remarks, edits = _merged(db, eng_id, data["start"], body)
+    return _apply_edits(_apply_remarks(data, remarks), edits)
+
+
 @router.get("/weekly")
 def weekly_preview(eng_id: str, start: Optional[str] = None, db: Session = Depends(get_db)):
-    data = build_weekly(eng_id, start, db)
-    return _apply_remarks(data, _saved_remarks(db, eng_id, data["start"]))   # 저장해 둔 비고
+    return _weekly_full(eng_id, start, db)      # 저장해 둔 비고·직접 고친 칸 반영
+
+
+class RowEditIn(BaseModel):
+    start: str
+    key:   str
+    field: str
+    text:  Optional[str] = None       # None = 자동 내용으로 되돌림
+
+@router.put("/weekly/edit")
+def save_row_edit(eng_id: str, body: RowEditIn, db: Session = Depends(get_db)):
+    """지원 내역 한 칸(지원요약·교체파트·지원엔지니어) 직접 수정 저장 (text 가 없으면 지워 자동 내용으로)."""
+    if body.field not in EDIT_FIELDS:
+        raise HTTPException(400, detail="고칠 수 없는 칸입니다")
+    mon, _ = _week(body.start)
+    q = db.query(WeeklyRowEdit).filter(WeeklyRowEdit.engineer_id == eng_id, WeeklyRowEdit.week_start == mon.isoformat(),
+                                       WeeklyRowEdit.row_key == body.key, WeeklyRowEdit.field == body.field)
+    row = q.first()
+    if body.text is None:
+        q.delete()
+    elif row:
+        row.text = body.text.rstrip()
+    else:
+        db.add(WeeklyRowEdit(id=str(uuid.uuid4()), engineer_id=eng_id, week_start=mon.isoformat(),
+                             row_key=body.key, field=body.field, text=body.text.rstrip()))
+    db.commit()
+    return {"ok": True}
 
 class RemarkIn(BaseModel):
     start: str
@@ -430,6 +504,7 @@ class WeeklyExportIn(BaseModel):
     notes:     Optional[str] = None   # None 이면 기본값 사용
     confirmed: Optional[str] = None
     remarks:   Optional[dict] = None  # 행별 비고 {"날짜|고객사": "내용"} — 화면에서 직접 입력한 값
+    edits:     Optional[dict] = None  # 직접 고친 칸 {"날짜|고객사": {"summary": "여러 줄", ...}} — 값 None = 자동 내용으로
 
 
 # ── 엑셀 작성 ────────────────────────────────────────
@@ -550,8 +625,7 @@ def write_weekly_xlsx(data: dict, notes: str, confirmed: str) -> bytes:
 
 @router.post("/weekly/xlsx")
 def weekly_export(eng_id: str, body: WeeklyExportIn, db: Session = Depends(get_db)):
-    data = build_weekly(eng_id, body.start, db)
-    data = _apply_remarks(data, {**_saved_remarks(db, eng_id, data["start"]), **(body.remarks or {})})
+    data = _weekly_full(eng_id, body.start, db, body)
     notes = data["notes"] if body.notes is None else body.notes
     confirmed = data["confirmed"] if body.confirmed is None else body.confirmed
     content = write_weekly_xlsx(data, notes, confirmed)
@@ -565,7 +639,7 @@ def weekly_export(eng_id: str, body: WeeklyExportIn, db: Session = Depends(get_d
 
 # ── 제출 (팀장이 팀 주간보고서에서 본다, routers/team.py) ─────────────
 def _core(rows) -> list:
-    """제출 후 바뀌었는지 비교할 내용 (비고처럼 화면에서 직접 쓰는 칸은 뺀다)."""
+    """제출 후 바뀌었는지 비교할 내용 (비고는 뺀다. 지원요약·파트·작업자는 직접 고친 값이 반영된 것)."""
     return [(r["date"], r.get("end", ""), r["site"], r["summary"], r.get("parts") or [], r["workers"], r["counts"]) for r in rows]
 
 def _apply_remarks(data: dict, remarks: Optional[dict]):
@@ -584,7 +658,7 @@ def _sub_dict(sub, cur=None):
 @router.get("/weekly/submission")
 def weekly_submission(eng_id: str, start: Optional[str] = None, db: Session = Depends(get_db)):
     """이 주 제출 상태 + 제출 뒤 포털 내용(일정·제목 등)이 바뀌었는지."""
-    cur = build_weekly(eng_id, start, db)
+    cur = _weekly_full(eng_id, start, db)          # 직접 고친 칸을 반영한 지금 내용과 비교
     sub = db.query(WeeklySubmission).filter(WeeklySubmission.engineer_id == eng_id,
                                             WeeklySubmission.week_start == cur["start"]).first()
     return _sub_dict(sub, cur)
@@ -592,9 +666,9 @@ def weekly_submission(eng_id: str, start: Optional[str] = None, db: Session = De
 @router.post("/weekly/submit")
 def weekly_submit(eng_id: str, body: WeeklyExportIn, db: Session = Depends(get_db)):
     """화면의 지금 내용(비고·특이사항·확정사항 포함)을 그 주 보고서로 제출한다. 다시 제출하면 덮어쓴다."""
-    data = build_weekly(eng_id, body.start, db)
-    data = _apply_remarks(data, {**_saved_remarks(db, eng_id, data["start"]), **(body.remarks or {})})
+    data = _weekly_full(eng_id, body.start, db, body)
     snap = {k: data[k] for k in ("start", "end", "title", "rows", "totals", "total")}
+    snap["rows"] = [{k: v for k, v in r.items() if k != "auto"} for r in snap["rows"]]   # 자동 내용 사본은 화면용
     sub = db.query(WeeklySubmission).filter(WeeklySubmission.engineer_id == eng_id,
                                             WeeklySubmission.week_start == data["start"]).first()
     if not sub:

@@ -192,3 +192,48 @@ def test_digest_counts_manual_issues_only(db, eng, make_site):
     _, sections = notify.build_digest(db, eng.id)
     extra = dict(sections).get("그 밖에", [])
     assert "미해결 이슈 1건" in extra
+
+
+# ── 지원 내역 직접 수정 (weekly_row_edits) ──
+def test_row_edit_overrides_and_resets(db, eng, make_site):
+    from routers.reports import weekly_preview, save_row_edit, RowEditIn, weekly_submit, weekly_submission, WeeklyExportIn
+    site = make_site()
+    sched(db, eng, site, "2026-12-01", title="정기점검")
+    key = rows(db, eng)["rows"][0]["key"]
+    save_row_edit(eng.id, RowEditIn(start=MON, key=key, field="summary", text="- 디스크 교체\n\n• 펌웨어 업데이트 "), db)
+    save_row_edit(eng.id, RowEditIn(start=MON, key=key, field="parts", text="PN : 01AB123\n[ 300GB HDD ]"), db)
+    save_row_edit(eng.id, RowEditIn(start=MON, key=key, field="workers", text="  홍길동,  김철수 "), db)
+    r = weekly_preview(eng.id, MON, db)["rows"][0]
+    assert r["summary"] == ["디스크 교체", "펌웨어 업데이트"]
+    assert r["parts"] == ["PN : 01AB123", "[ 300GB HDD ]"]
+    assert r["workers"] == "홍길동, 김철수"
+    assert sorted(r["edited"]) == ["parts", "summary", "workers"]
+    assert r["auto"]["summary"] == ["정기점검"]
+    # 제출한 내용에도 고친 값, 제출 직후는 '바뀜' 아님
+    weekly_submit(eng.id, WeeklyExportIn(start=MON), db)
+    assert weekly_submission(eng.id, MON, db)["changed"] is False
+    # 되돌리면(text 없음) 자동 내용 → 제출 뒤 바뀜
+    save_row_edit(eng.id, RowEditIn(start=MON, key=key, field="summary"), db)
+    r = weekly_preview(eng.id, MON, db)["rows"][0]
+    assert r["summary"] == ["정기점검"] and "summary" not in r["edited"]
+    assert weekly_submission(eng.id, MON, db)["changed"] is True
+
+
+def test_row_edit_body_overrides_saved(db, eng, make_site):
+    """다운로드·제출 때 화면이 보낸 값(아직 자동 저장 전)이 저장값보다 앞선다, None = 자동 내용."""
+    from routers.reports import _weekly_full, save_row_edit, RowEditIn, WeeklyExportIn
+    site = make_site()
+    sched(db, eng, site, "2026-12-01", title="정기점검")
+    key = rows(db, eng)["rows"][0]["key"]
+    save_row_edit(eng.id, RowEditIn(start=MON, key=key, field="summary", text="저장한 요약"), db)
+    r = _weekly_full(eng.id, MON, db, WeeklyExportIn(start=MON, edits={key: {"summary": "화면 요약"}}))["rows"][0]
+    assert r["summary"] == ["화면 요약"]
+    r = _weekly_full(eng.id, MON, db, WeeklyExportIn(start=MON, edits={key: {"summary": None}}))["rows"][0]
+    assert r["summary"] == ["정기점검"]
+
+
+def test_row_edit_rejects_unknown_field(db, eng):
+    from fastapi import HTTPException
+    from routers.reports import save_row_edit, RowEditIn
+    with pytest.raises(HTTPException):
+        save_row_edit(eng.id, RowEditIn(start=MON, key="2026-12-01|x", field="counts", text="1"), db)

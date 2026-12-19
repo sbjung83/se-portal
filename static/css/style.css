@@ -979,6 +979,14 @@ body{font-family:"Pretendard Variable",Pretendard,-apple-system,BlinkMacSystemFo
 .wr-tbl .wr-remark-in{resize:none;overflow:hidden;border-color:transparent;background:transparent;min-height:34px}
 .wr-tbl .wr-remark-in:hover{border-color:var(--line);background:#fff}
 .wr-tbl .wr-remark-in:focus{border-color:var(--brand);background:#fff}
+.wr-tbl td.wr-ed{padding:5px 6px}
+.wr-tbl .wr-edit-in{font-size:13px;color:var(--slate-800);line-height:1.6}
+.wr-tbl .wr-parts .wr-edit-in{font-size:12px;color:var(--slate-700)}
+.wr-tbl .wr-wk{text-align:center}
+.wr-tbl .wr-wk .wr-edit-in{text-align:center;font-weight:600}
+.wr-edit-reset{display:none;white-space:nowrap;margin:2px 0 0 8px;padding:0;border:none;background:none;font-size:11px;color:var(--accent);cursor:pointer}
+.wr-tbl td.wr-ed-on .wr-edit-reset{display:inline-block}
+.wr-tbl td.wr-ed-on .wr-edit-in{border-color:var(--line)}
 .wr-tbl tfoot td{background:var(--slate-100);font-weight:700;border-bottom:none;border-top:1px solid var(--line-strong)}
 .wr-tbl tfoot td:first-child{text-align:right}
 .wr-texts{gap:14px}

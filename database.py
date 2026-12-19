@@ -922,6 +922,17 @@ class WeeklyRemark(Base):
     row_key     = Column(String, nullable=False)               # "YYYY-MM-DD|고객사"
     text        = Column(Text, default="")
 
+class WeeklyRowEdit(Base):
+    """주간보고서 지원 내역을 직접 고친 칸 — 엔지니어·주·줄(날짜|고객사)·칸(summary/parts/workers)마다 1건.
+    자동 내용으로 되돌리면 지운다. summary·parts 는 줄바꿈으로 나눈 여러 줄."""
+    __tablename__ = "weekly_row_edits"
+    id          = Column(String, primary_key=True)
+    engineer_id = Column(String, ForeignKey("engineers.id"), nullable=False, index=True)
+    week_start  = Column(String, nullable=False, index=True)   # 그 주 월요일
+    row_key     = Column(String, nullable=False)               # "YYYY-MM-DD|고객사"
+    field       = Column(String, nullable=False)               # summary | parts | workers
+    text        = Column(Text, default="")
+
 def _ensure_column(table: str, column: str, ddl: str):
     """기존 테이블에 열이 없으면 추가 (create_all은 열 추가를 하지 않음). 없어진 표(0004 의 schedules 등)는 건너뜀."""
     with engine.begin() as conn:
