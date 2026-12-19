@@ -48,6 +48,7 @@ def test_read_only_tools():
     assert not any("pytest" in t or "commit" in t or "add" in t for t in allowed)
     assert {"Edit", "Write"} <= set(args[args.index("--disallowedTools") + 1:])
     assert args[args.index("--permission-mode") + 1] == "dontAsk"
+    assert args[args.index("--setting-sources") + 1] == "user" and "--strict-mcp-config" in args
 
 
 def test_limit_and_report_helpers():

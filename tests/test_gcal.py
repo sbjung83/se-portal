@@ -319,3 +319,38 @@ def test_percall_entry_save(db, eng, linked):
     assert (got["site_name"], got["percall"], got["lead"]) == ("마바상사", True, "")
     r = _save(db, eng.id, EntryIn(**base), r["id"])                   # percall 안 보내면 유지
     assert get_entry(eng.id, r["id"], db)["percall"] is True
+
+
+# ── 구글에서 지워진 일정의 올린 문서 (entry_files) 보호 ──
+def _add_file(db, eng, entry_id, kind="issue"):
+    from database import EntryFile
+    db.add(EntryFile(id=str(uuid.uuid4()), engineer_id=eng.id, entry_id=entry_id, filename="이슈.docx",
+                     stored_name=f"{uuid.uuid4()}.docx", kind=kind))
+    db.commit()
+
+
+def test_deleted_in_google_with_files_is_only_unlinked(db, eng, linked):
+    run(db, eng, ev("e1", "[점검] 가나병원 - 테스터", "2026-12-02"), ev("e2", "[점검] 가나병원 - 테스터", "2026-12-03"))
+    s = Schedule.query(db).filter(Schedule.sched_date == "2026-12-02").one()
+    _add_file(db, eng, s.id)
+    r = run(db, eng, ev("e2", "[점검] 가나병원 - 테스터", "2026-12-03"))      # e1 만 구글에서 사라짐
+    assert Schedule.query(db).filter(Schedule.id == s.id).count() == 1         # 문서를 올린 일정은 남김
+    assert db.query(CalendarEvent).filter(CalendarEvent.target_id == s.id).count() == 0   # 연결만 끊음
+    assert r["removed"] == 0
+
+
+def test_deleted_in_google_without_files_is_removed(db, eng, linked):
+    run(db, eng, ev("e1", "[점검] 가나병원 - 테스터", "2026-12-02"), ev("e2", "[점검] 가나병원 - 테스터", "2026-12-03"))
+    run(db, eng, ev("e2", "[점검] 가나병원 - 테스터", "2026-12-03"))
+    assert Schedule.query(db).filter(Schedule.sched_date == "2026-12-02").count() == 0
+
+
+def test_detach_incident_moves_files(db, eng, linked):
+    from database import EntryFile, detach_incident
+    run(db, eng, ev("e1", "[점검/장애처리] 가나병원 - 테스터", "2026-12-02", desc="디스크 경고"))
+    s = Schedule.query(db).one()
+    _add_file(db, eng, s.id)
+    _add_file(db, eng, s.id, kind="mop")
+    inc = detach_incident(db, Incident.query(db).one())
+    db.commit()
+    assert {f.entry_id for f in db.query(EntryFile).all()} == {inc.id}

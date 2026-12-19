@@ -312,8 +312,11 @@ function _navTo(page, replace){
 window.addEventListener('popstate', () => { if(!ENG_ID) return; const p = _navFromHash(); _navTo(p || 'dashboard', !p); });   // 모르는 #주소면 대시보드로 바꿔 씀
 
 // ── NAV ───────────────────────────────────
+// 휴대폰 폭에서 접힌 사이드바 열기·닫기 (메뉴를 고르면 닫힘)
+function toggleNav(on){ document.body.classList.toggle('nav-open', on); }
 document.querySelectorAll('.nav-item').forEach(el=>{
   el.addEventListener('click',()=>{
+    document.body.classList.remove('nav-open');
     document.querySelectorAll('.nav-item').forEach(n=>n.classList.remove('active'));
     document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
     el.classList.add('active');

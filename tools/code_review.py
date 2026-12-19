@@ -127,7 +127,7 @@ def build_prompt(kind: str, target, day: str) -> str:
 
 
 def claude_args(prompt: str) -> list:
-    return [cb.CLAUDE, "-p", prompt, "--output-format", "json", "--permission-mode", "dontAsk",
+    return [cb.CLAUDE, "-p", prompt, "--output-format", "json", "--permission-mode", "dontAsk", *cb.TRUST_ARGS,
             "--allowedTools", *READ_TOOLS, "--disallowedTools", *DENY_TOOLS]
 
 
@@ -233,7 +233,7 @@ def run_claude(prompt: str) -> dict:
 def read_usage() -> dict:
     """공식 `claude -p /usage` (토큰을 쓰지 않음) → parse_usage. 실패하면 모두 None."""
     try:
-        p = subprocess.run([cb.CLAUDE, "-p", "/usage", "--output-format", "json"], cwd=ROOT,
+        p = subprocess.run([cb.CLAUDE, "-p", "/usage", "--output-format", "json", *cb.TRUST_ARGS], cwd=ROOT,
                            capture_output=True, text=True, timeout=120)
         return parse_usage(cb.summarize(p.stdout, p.returncode)["text"], datetime.now())
     except (OSError, subprocess.TimeoutExpired):

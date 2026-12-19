@@ -1363,6 +1363,9 @@ def detach_incident(db, inc: Incident) -> Incident:
     db.flush()
     for r in db.query(EntryDevice).filter(EntryDevice.entry_id == e.id).all():
         db.add(EntryDevice(entry_id=n.id, device_id=r.device_id, pos=r.pos))
+    # 올린 문서(이슈 문서·MOP)도 남는 장애 기록으로 옮긴다 — 부르는 쪽(gcal 일정 삭제)이 곧 일정을 지우므로
+    # 그대로 두면 _prune_entry_files 가 파일까지 지운다
+    db.query(EntryFile).filter(EntryFile.entry_id == e.id).update({"entry_id": n.id}, synchronize_session=False)
     _clear_incident(e)
     return Incident(n)
 

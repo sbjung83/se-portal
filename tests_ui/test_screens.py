@@ -205,6 +205,27 @@ def test_every_menu(page):
     assert not bad, "\n".join(bad)
 
 
+def test_mobile_nav_toggle(page):
+    """휴대폰 폭: 사이드바는 접혀 있고 ☰ 로 열며, 메뉴를 고르면 닫힌다. 넓은 화면에선 ☰ 가 없다."""
+    page.set_viewport_size({"width": 390, "height": 844})
+    try:
+        page.evaluate("p => _navTo(p)", "dashboard")
+        _settle(page)
+        assert page.is_visible(".nav-toggle")
+        assert page.evaluate("document.querySelector('.sidebar').getBoundingClientRect().right") <= 0
+        page.click(".nav-toggle")
+        page.wait_for_timeout(300)
+        assert page.evaluate("document.querySelector('.sidebar').getBoundingClientRect().left") == 0
+        page.click(".nav-item[data-page=sites]")
+        _settle(page)
+        assert page.is_visible("#page-sites.active")
+        assert not page.evaluate("document.body.classList.contains('nav-open')")
+    finally:
+        page.set_viewport_size({"width": 1600, "height": 1000})
+    assert not page.is_visible(".nav-toggle")
+    _check(page, "휴대폰 메뉴")
+
+
 @pytest.mark.parametrize("tab", ["overview", "devices", "contracts", "racks", "access", "checks", "reports", "notes"])
 def test_site_detail_tabs(page, tab):
     page.evaluate("([s, t]) => openSiteDetail(s, t)", [page.info["site"], tab])

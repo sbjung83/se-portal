@@ -49,6 +49,9 @@ DENY_TOOLS = ["Bash(git push:*)", "Bash(systemctl restart:*)", "Bash(systemctl s
               f"Edit({ROOT}/data/portal.db)", f"Edit({ROOT}/data/secret.key)",
               f"Write({ROOT}/data/**)", f"Write({ROOT}/uploads/**)", f"Edit({ROOT}/uploads/**)",
               "Write(/etc/**)", "Edit(/etc/**)"]
+# root 로 도는 Claude 는 저장소(appuser 소유)의 .claude/settings*.json·.mcp.json 을 읽지 않는다 — 포털 계정을 빼앗긴
+# 공격자가 hook·허용 규칙·MCP 서버를 심어 root 로 실행시키는 길을 막음 (root 소유 /root/.claude 의 사용자 설정만 읽음)
+TRUST_ARGS = ["--setting-sources", "user", "--strict-mcp-config"]
 SYSTEM_NOTE = ("이 요청은 슬랙 /claude 로 왔다. 사용자에게 되물을 수 없으니 합리적으로 판단해 끝까지 진행하고, "
                "마지막 답은 슬랙에서 읽기 좋게 짧은 한국어로 요약한다(바꾼 파일·시험 결과·남은 일). "
                "커밋은 요청받았을 때만, push·서비스 재시작·운영 데이터 수정은 하지 않는다(필요하면 그렇다고 적는다). "
@@ -90,7 +93,7 @@ def parse(text: str) -> dict:
 
 
 def claude_args(prompt: str, edit: bool, resume: str = "") -> list:
-    args = [CLAUDE, "-p", prompt, "--output-format", "json", "--permission-mode", "dontAsk",
+    args = [CLAUDE, "-p", prompt, "--output-format", "json", "--permission-mode", "dontAsk", *TRUST_ARGS,
             "--append-system-prompt", SYSTEM_NOTE + MODE_NOTE[bool(edit)],
             "--allowedTools", *(EDIT_TOOLS if edit else READ_TOOLS), "--disallowedTools", *DENY_TOOLS]
     if resume:

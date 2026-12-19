@@ -20,7 +20,7 @@
 """
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
-from database import get_db, SessionLocal, Engineer, Site, Schedule, WorkPlan, Incident, CalendarLink, CalendarEvent
+from database import get_db, SessionLocal, Engineer, Site, Schedule, WorkPlan, Incident, CalendarLink, CalendarEvent, EntryFile
 from database import new_schedule, add_plan, new_workplan, new_incident, remove, attach_incident, detach_incident
 from pydantic import BaseModel
 from typing import Optional
@@ -341,6 +341,11 @@ def _inc_in_use(inc: Incident, desc: str) -> bool:
     return (inc.symptom or "").strip() not in ("", (desc or "").strip())
 
 
+def _has_files(db, obj) -> bool:
+    """이슈 문서·MOP 문서를 올린 입력인지 (구글에서 지워져도 자동으로 지우지 않고 연결만 끊는다 — 파일이 같이 지워지므로)."""
+    return db.query(EntryFile.id).filter(EntryFile.entry_id == obj.e.id).first() is not None
+
+
 def _linked_incidents(db, obj):
     return Incident.query(db).filter(Incident.engineer_id == obj.engineer_id, Incident.entry_id == obj.id).all()
 
@@ -576,7 +581,7 @@ def sync_engineer(db: Session, eng_id: str, events=None) -> dict:
                 obj = _target(db, row)
                 if obj is not None and _is_finished(obj):
                     continue                           # 완료 처리한 건은 그대로 둔다
-                if obj is not None and not row.adopted:    # 포털에 원래 있던 건은 연결만 끊는다
+                if obj is not None and not row.adopted and not _has_files(db, obj):   # 포털에 원래 있던 건·문서를 올린 건은 연결만 끊는다
                     if isinstance(obj, Incident):
                         if not _inc_in_use(obj, row.description):    # 보고서를 쓰기 시작한 장애는 남긴다
                             remove(db, obj)

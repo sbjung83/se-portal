@@ -46,6 +46,7 @@ def test_tools_read_vs_edit():
     assert "Edit" in allowed(e) and "Bash(git commit:*)" in allowed(e)
     for a in (r, e):
         assert a[a.index("--permission-mode") + 1] == "dontAsk"      # 목록에 없으면 묻지 않고 거부
+        assert a[a.index("--setting-sources") + 1] == "user" and "--strict-mcp-config" in a   # 저장소 설정·MCP 를 읽지 않음
         deny = a[a.index("--disallowedTools") + 1:]
         assert {"Bash(git push:*)", "Bash(systemctl restart:*)", "Bash(sudo:*)", "Bash(rm:*)"} <= set(deny)
         assert not any(x.startswith("Bash(git push") or x == "Bash" for x in allowed(a))
