@@ -453,7 +453,7 @@ def export_devices(eng_id: str, site_id: str, db: Session = Depends(get_db)):
         dv.add(f"{col}2:{col}{last}"); ws.add_data_validation(dv)
     info = wb.create_sheet("안내")
     for i, line in enumerate([
-        f"{site.name} 장비 목록 — 고쳐서 [사이트 관리 > 장비 리스트 > 엑셀 올리기]로 올리면 한 번에 반영됩니다.",
+        f"{site.name} 장비 목록 — 고쳐서 [사이트 > 장비 리스트 > 엑셀 올리기]로 올리면 한 번에 반영됩니다.",
         "· 새 장비: 맨 아래 빈 줄에 적습니다. 관리번호 칸은 비워 둡니다.",
         "· 고칠 장비: 그 줄의 칸을 고칩니다. 관리번호는 지우거나 바꾸지 마세요 (줄을 복사해 새 장비를 만들 때는 관리번호를 지웁니다).",
         "· 빈 칸은 기존 값을 그대로 둡니다 (칸을 비워도 지워지지 않음). 지우려면 포털 화면에서 고칩니다.",

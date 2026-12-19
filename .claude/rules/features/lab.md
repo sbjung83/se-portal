@@ -10,7 +10,7 @@ paths:
 
 > 아래 경로의 파일을 열면 자동으로 불러오는 기능별 상세. 이 기능을 바꾸면 같은 커밋에서 이 파일도 고친다.
 
-- **사내 테스트서버** (`page-lab`, 사이드바 '도구' 그룹) = `routers/lab.py` (`/api/engineers/{eng_id}/lab`). 서버(`lab_servers`: 분류·이름·OS·주소·메모) 1대에 계정(`lab_accounts`) 여러 개.
+- **사내 테스트서버** (`page-lab`, 사이드바 '도구' 묶음의 메뉴·화면 제목 **테스트 서버·VM** — 탭 서버 목록 / 테스트 VM / AIX VM / 사용법) = `routers/lab.py` (`/api/engineers/{eng_id}/lab`). 서버(`lab_servers`: 분류·이름·OS·주소·메모) 1대에 계정(`lab_accounts`) 여러 개.
   비밀번호는 `secure_store`로 암호화 저장, 목록에는 내려주지 않고 `GET /lab/accounts/{id}/password`로만 돌려준다. 수정(PUT)은 계정 목록 통째로 교체(비밀번호 생략 = 기존 유지). **접속 정보는 DB에만 두고 코드·git에 넣지 말 것.**
 - **테스트 서버 원격 접속** = `routers/remote.py` + `templates/remote.html`(새 탭 접속 화면, `/remote?c=<conn_id>&k=ssh|rdp`). 접속 대상은 `lab_conns`(kind 웹/SSH/RDP, `account_id`=쓸 계정) — `routers/lab.py`의 서버 저장(PUT/POST `conns`, 계정은 `account_idx`=같이 보낸 accounts 순번)으로 관리.
   - 웹 = 새 탭으로 주소 열기(포털 경유 아님). SSH = `asyncssh` ↔ WebSocket `/api/remote/{conn_id}/ssh` ↔ xterm.js. TERM 은 `xterm-256color`(키가 xterm.js 와 맞음), 접속 때 `_remote_os`(`uname -s`, 실패하면 '')를 `ready` 의 `os` 로 보내고 **AIX 면 `remote.html` 이 대체 화면 전환(`?47/1047/1049 h·l`)을 무시** — smitty 가 명령 실행 중 rmcup 으로 대체 화면에서 나와 결과를 찍어 예전 셸 화면 위에 덮어쓰던 문제. **지우기 키**는 `_erase_char(os)`: 보통 DEL(0x7f, `PTY_VERASE`), AIX 는 terminfo 백스페이스(kbs)가 ^H 라 DEL 이면 smitty(curses)에서 안 지워짐 → 서버는 ^H 로 맞추고 `remote.html` 도 백스페이스(`\x7f`)를 `bsKey`(^H)로 바꿔 보냄. RDP = guacd(127.0.0.1:4822) ↔ WebSocket `/api/remote/{conn_id}/rdp`(부프로토콜 `guacamole`) ↔ guacamole-common-js.

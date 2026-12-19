@@ -50,7 +50,7 @@ function drawChecks(){
   $('ck-sum').innerHTML = `${y}년 ${have}${unit} 보관${miss ? ` · <span style="color:var(--red-600)">없음 ${miss}${unit}</span>` : ''}${_ckData.cycle ? '' : ' · 점검 주기 없는 사이트'}`;
 
   const el = $('ck-table');
-  if(!_ckData.nas){ el.innerHTML = `<div class="empty">점검표는 NAS 에 저장합니다 — 사이트 관리 위 '점검표 수집'에서 NAS 를 설정하세요</div>`; return; }
+  if(!_ckData.nas){ el.innerHTML = `<div class="empty">점검표는 NAS 에 저장합니다 — 사이트 화면 위 '점검표 수집'에서 NAS 를 설정하세요</div>`; return; }
   if(_ckData.error){ el.innerHTML = `<div class="empty" style="color:var(--red-600)">NAS 목록을 읽지 못했습니다: ${esc(_ckData.error)}</div>`; return; }
   const sel = cells.find(c => c.key === _ckMon);
   const list = items.filter(r => r.period.startsWith(y) && (!sel || sel.months.includes(r.period)))

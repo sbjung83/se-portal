@@ -1917,14 +1917,19 @@ td,.wk-time,.dash-range,.dp-pct{font-variant-numeric:tabular-nums}
 #page-dashboard .dash-h-title{font-size:28px;font-weight:800;letter-spacing:-.03em}
 .kb-head-r{display:flex;align-items:center;gap:10px;flex-shrink:0}
 .kb-head-r .dcl-summary{margin:0;color:var(--slate-500)}
-#dash-alert{flex-shrink:0;display:flex;flex-direction:column;gap:8px}
-#dash-alert:not(:empty){margin-bottom:12px}
-.kb-alert{display:flex;align-items:stretch;gap:8px;overflow-x:auto;padding:8px;background:var(--card-bg);border:1px solid var(--line);border-radius:10px;box-shadow:inset 3px 0 0 var(--amber-600)}
+#dash-alert{flex-shrink:0;display:flex;flex-direction:column;gap:6px}
+#dash-alert:not(:empty){margin-bottom:10px}
+/* 띠 안 카드는 한 줄(체크·구분·날짜·심각도 · 제목 … · 사이트) — 넘치면 다음 줄로 (가로 스크롤로 숨기지 않음), 전체 제목은 title */
+.kb-alert{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:6px 8px;background:var(--card-bg);border:1px solid var(--line);border-radius:10px;box-shadow:inset 3px 0 0 var(--amber-600)}
 .kb-alert.hot{box-shadow:inset 3px 0 0 var(--red-600)}
-.kb-alert-h{flex-shrink:0;align-self:center;padding:0 8px;font-size:12.5px;font-weight:700;color:var(--amber-700);white-space:nowrap}
+.kb-alert-h{flex-shrink:0;padding:0 8px;font-size:12.5px;font-weight:700;color:var(--amber-700);white-space:nowrap}
 .kb-alert.hot .kb-alert-h{color:var(--red-600)}
-.kb-alert-h small{display:block;font-size:11px;font-weight:500;color:var(--slate-500)}
-.kb-alert .kb-ev{width:240px;flex-shrink:0}
+.kb-alert-h small{margin-left:6px;font-size:11px;font-weight:500;color:var(--slate-500)}
+.kb-alert .kb-ev{display:flex;align-items:center;gap:6px;max-width:340px;min-height:28px;padding:3px 9px 3px 10px}
+.kb-alert .kb-ev-top{margin:0;flex-shrink:0}
+.kb-alert .kb-k{margin-right:0}
+.kb-alert .kb-ev>b{display:block;-webkit-line-clamp:unset;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;word-break:normal;min-width:0}
+.kb-alert .kb-ev>small{margin:0;flex-shrink:0;max-width:120px}
 /* 7일 시간표 */
 .kb-week{flex:1 1 0;min-height:210px;display:grid;grid-template-columns:repeat(5,minmax(0,1fr)) repeat(2,minmax(0,.6fr));background:var(--card-bg);border:1px solid var(--line);border-radius:10px;overflow:hidden}
 /* 칸 배경(.kb-col, 1행~끝) 위에 머리(.kb-dh) · 여러 날 막대 줄(.kb-span) · 하루 카드 목록(.kb-evs)을 같은 열에 겹쳐 놓음 */

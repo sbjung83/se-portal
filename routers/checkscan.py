@@ -423,7 +423,7 @@ def _site(eng_id, site_id, db) -> Site:
 
 def _nas_or_400(db, eng_id):
     nas = open_nas(_setting(db, eng_id))
-    if not nas: raise HTTPException(400, detail="NAS 가 설정되지 않았습니다 (사이트 관리 › 점검표 수집)")
+    if not nas: raise HTTPException(400, detail="NAS 가 설정되지 않았습니다 (사이트 › 점검표 수집)")
     return nas
 
 def _rel(path: str):

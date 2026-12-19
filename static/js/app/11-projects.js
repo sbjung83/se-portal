@@ -110,7 +110,7 @@ function drawProjects(){
     const nt = p.next_task;
     const site = p.site_id
       ? `<button class="pj-site" title="사이트 상세 보기" onclick="event.stopPropagation();openSiteDetail('${p.site_id}')">${esc(p.site_name || p.customer)}</button>`
-      : `<span title="사이트 관리와 연결되지 않은 고객사">${esc(p.customer || '-')}</span>`;
+      : `<span title="사이트 목록과 연결되지 않은 고객사">${esc(p.customer || '-')}</span>`;
     return `<tr onclick="openProjectDetail('${p.id}')">
       <td><div class="pj-name"><span class="badge ${PROJ_KIND_CLS[p.kind] || 'b-gray'} pj-kind">${esc(p.kind)}</span>${esc(p.name)}</div>${desc ? `<div class="pj-desc" title="${esc(desc)}">${esc(desc)}</div>` : ''}</td>
       <td>${site}${p.pm ? `<div class="pj-desc">PM ${esc(p.pm)}</div>` : ''}</td>
@@ -140,7 +140,7 @@ async function _reloadProj(){
 async function _pjFormPrep(p){
   if(!_sites.length){ try { _sites = await api.get(`/api/engineers/${ENG_ID}/sites`); } catch(e){} }
   const sel = $('p-site');
-  sel.innerHTML = '<option value="">— 사이트 관리에 없는 고객 (직접 입력) —</option>'
+  sel.innerHTML = '<option value="">— 사이트 목록에 없는 고객 (직접 입력) —</option>'
     + _liveSites(_sites, p.site_id).sort((a, b) => a.name.localeCompare(b.name)).map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('');
   sel.value = p.site_id || '';
   const req = p.req_docs || ['완료보고서', '검수확인서'];
