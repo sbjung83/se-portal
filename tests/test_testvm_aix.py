@@ -243,6 +243,9 @@ def test_set_create_volumes_nim_and_delete(db, eng, cfg, pvc, ssh):
     assert any("# se-portal" in c and "t-ha-1" in c for c in nimc)
     assert any("niminit -a name=t-ha-1" in c and "connect=nimsh" in c and "installp -ug bos.sysmgt.nim.master" in c
                for h, c in ssh.cmds if h == one.ip)
+    # AIX 7.3 TL4 niminit 은 기본이 SSL 등록 — 사용법에 -C 가 있으면 붙임 (SSL 을 안 쓰는 NIM 서버)
+    assert any("Disable cryptographic' && echo -C" in c and c.rstrip().endswith("$nossl")
+               for h, c in ssh.cmds if h == one.ip and "niminit -a" in c)
     cust = next(c for c in nimc if "nim -o cust" in c and "t-ha-1.sh" in c)
     assert "lpp_source=powerha_7_2_7" in cust and "cluster.es.server" in cust and "nohup" in cust
     assert "fixes=update_all" not in cust                       # 패치 매체가 없으면 기본만

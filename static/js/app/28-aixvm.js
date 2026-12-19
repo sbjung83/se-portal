@@ -9,10 +9,10 @@ function openAxAdd(){
   $('ax-image').innerHTML = o.images.map(i => `<option value="${esc(i.key)}">${esc(i.name)}</option>`).join('');
   $('ax-size').innerHTML = o.sizes.map(s => `<option value="${esc(s.key)}">${esc(s.name)} · ${s.cores}코어 · ${s.mem_gb}GB</option>`).join('');
   if(o.sizes.some(s => s.key === 'small')) $('ax-size').value = 'small';
-  const q = _tvData.aix.quota, left = Math.max(0, q.per_user - q.mine);
+  const q = _tvData.aix.quota, left = q.per_user ? Math.max(0, q.per_user - q.mine) : Infinity;
   $('ax-count').innerHTML = Array.from({length: o.set_max}, (_, i) => i + 1).map(n =>
     `<option value="${n}" ${n > left ? 'disabled' : ''}>${n === 1 ? '1대' : `${n}대 세트 (클러스터 시험)`}${n > left ? ' — 한도 초과' : ''}</option>`).join('');
-  $('ax-count-hint').textContent = `내 AIX VM ${q.mine}/${q.per_user}대`;
+  $('ax-count-hint').textContent = `내 AIX VM ${tvLim(q.mine, q.per_user)}`;
   $('ax-sw').innerHTML = '';
   $('ax-name').value = ''; $('ax-memo').value = ''; $('ax-vip').checked = false;
   $('ax-data').innerHTML = ''; $('ax-shared').innerHTML = '';

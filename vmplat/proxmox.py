@@ -90,6 +90,14 @@ class Proxmox:
         except PveError:
             return {}
 
+    def storage_free(self, node: str, storage: str):
+        """저장소 (남은 바이트, 전체 바이트) — Ceph 는 복제본을 뺀 실제로 쓸 수 있는 양. 못 보면 None."""
+        try:
+            st = self._call("GET", f"/nodes/{node}/storage/{urllib.parse.quote(storage)}/status")
+        except PveError:
+            return None
+        return (int(st.get("avail") or 0), int(st["total"])) if st and st.get("total") else None
+
     def nodes_online(self) -> list:
         """켜진 노드 이름 (클러스터 전체, 이름 순) — 못 읽으면 빈 목록."""
         try:

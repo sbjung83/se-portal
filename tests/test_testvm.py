@@ -24,6 +24,7 @@ class FakePve:
         self.running = set()           # 아직 안 끝난 작업
         self.nodes = ["pve01", "pve02", "pve03"]   # 켜진 노드
         self.free = {}                 # 노드 남은 메모리 (빈 dict = 토큰이 못 봄)
+        self.storage = None            # 저장소 (남은 바이트, 전체 바이트) — None = 못 봄
 
     def _upid(self, what):
         self.n += 1
@@ -40,6 +41,12 @@ class FakePve:
 
     def nodes_free(self):
         return dict(self.free)
+
+    def storage_free(self, node, storage):
+        return self.storage
+
+    def close(self):
+        pass
 
     def task(self, upid):
         if upid in self.running:
@@ -105,6 +112,7 @@ def _env(monkeypatch):
     monkeypatch.setattr(testvm, "ip_alive", lambda ip: False)
     monkeypatch.setattr(testvm, "port_open", lambda ip, port: True)
     monkeypatch.setattr(testvm, "login_ok", lambda ip, user, pw: True)
+    monkeypatch.setattr(testvm, "_capacity_pve", lambda db, cfg: None)     # 요청 때 자원 확인은 Proxmox 에 붙지 않음
 
 
 @pytest.fixture
@@ -155,6 +163,51 @@ def test_limits_per_user_and_total(db, eng, cfg):
     with pytest.raises(HTTPException) as e:
         _req(db, eng, "v4")
     assert "전체" in e.value.detail
+
+
+def test_limit_zero_is_unlimited(db, eng, cfg):
+    c = testvm._clean_settings({"per_user": 0, "total": 0, "win_per_user": 0}, testvm.load_settings(db))
+    assert (c["per_user"], c["total"], c["win_per_user"]) == (0, 0, 0)
+    testvm.save_settings(db, c)
+    for i in range(12):
+        _req(db, eng, f"v{i}")
+    for i in range(3):
+        _req(db, eng, f"w{i}", "win2022", "medium")
+
+
+GB = 2 ** 30
+
+
+def test_capacity_memory_and_storage(db, eng, cfg, monkeypatch):
+    pve = FakePve()
+    monkeypatch.setattr(testvm, "_capacity_pve", lambda db, cfg: pve)
+    _req(db, eng, "a")                                       # 노드 메모리·저장소를 못 보면 확인 건너뜀
+    pve.free = {"pve01": 20 * GB, "pve02": 21 * GB, "pve03": 19 * GB}     # 16GB 남기면 4·5·3GB
+    _req(db, eng, "b")                                       # 아직 안 켠 a(4GB)는 가장 여유 있는 노드에 셈 → 4·1·3 → b 는 pve01
+    with pytest.raises(HTTPException) as e:                  # 0·1·3GB 남음 → small 4GB 모자람
+        _req(db, eng, "c")
+    assert "메모리" in e.value.detail and "16GB" in e.value.detail
+    c = testvm.load_settings(db); c["capacity"]["mem_free_gb"] = 0; testvm.save_settings(db, c)
+    pve.storage = (150 * GB, 1000 * GB)                      # 10% 남기면 50GB, 아직 복제 안 한 a·b 가 40GB 씩
+    with pytest.raises(HTTPException) as e:
+        _req(db, eng, "c")
+    assert "저장소" in e.value.detail
+    pve.storage = (300 * GB, 1000 * GB)
+    assert _req(db, eng, "c").status == "만드는 중"
+
+
+def test_capacity_checked_again_before_clone(db, eng, cfg):
+    tv = _req(db, eng, "a")
+    pve = FakePve()
+    pve.free = {"pve01": 18 * GB, "pve02": 17 * GB, "pve03": 30 * GB}
+    testvm.tick(db, pve)
+    db.refresh(tv)
+    assert tv.node == "pve03"                                # 16GB 를 남기고도 4GB 가 되는 노드만
+    tv2 = _req(db, eng, "b")
+    pve.free = {"pve01": 17 * GB, "pve02": 17 * GB, "pve03": 17 * GB}
+    _run(db, pve, 2)
+    db.refresh(tv2)
+    assert tv2.status == "실패" and "메모리" in (tv2.error or "")
 
 
 def test_windows_min_size_and_per_user(db, eng, cfg):

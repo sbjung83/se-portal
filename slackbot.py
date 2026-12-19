@@ -424,10 +424,15 @@ def aix_view(cfg: dict, quota: str) -> dict:
             "submit": {"type": "plain_text", "text": "만들기"}, "close": {"type": "plain_text", "text": "취소"}, "blocks": blocks}
 
 
+def _lim(n: int, lim: int) -> str:
+    """'2/4대', 한도 0(무제한)이면 '2대'."""
+    return f"{n}/{lim}대" if lim else f"{n}대"
+
+
 def _aix_quota(db, eng_id: str, cfg: dict) -> str:
     act = [v for v in db.query(TestVM).filter(TestVM.status.in_(testvm.ACTIVE)).all() if _is_aix(v)]
     p = cfg["powervc"]
-    return f"내 AIX VM {sum(1 for v in act if v.engineer_id == eng_id)}/{p['per_user']}대 · 전체 {len(act)}/{p['total']}대"
+    return f"내 AIX VM {_lim(sum(1 for v in act if v.engineer_id == eng_id), p['per_user'])} · 전체 {_lim(len(act), p['total'])}"
 
 
 def _size_label(s: dict) -> str:
@@ -436,7 +441,7 @@ def _size_label(s: dict) -> str:
 
 def _quota(db, eng_id: str, cfg: dict) -> str:
     act = [v for v in db.query(TestVM).filter(TestVM.status.in_(testvm.ACTIVE)).all() if not _is_aix(v)]
-    return f"내 VM {sum(1 for v in act if v.engineer_id == eng_id)}/{cfg['per_user']}대 · 전체 {len(act)}/{cfg['total']}대"
+    return f"내 VM {_lim(sum(1 for v in act if v.engineer_id == eng_id), cfg['per_user'])} · 전체 {_lim(len(act), cfg['total'])}"
 
 
 def list_blocks(db, eng_id: str, cfg: dict) -> list:

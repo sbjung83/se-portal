@@ -52,6 +52,8 @@ function _tvDday(v){
 }
 
 // 테스트 VM 탭(Proxmox)과 AIX VM 탭(PowerVC)이 같은 표를 쓴다 — 목록 응답 하나를 platform 으로 나눔
+// '2/4대', 한도 0(무제한)이면 '2대'
+function tvLim(n, lim){ return lim ? `${n}/${lim}대` : `${n}대`; }
 function drawTv(){
   const ax = _labTab === 'aix', P = ax ? 'ax' : 'tv', el = $(P + '-content');
   const d = {..._tvData, vms: _tvData.vms.filter(v => (v.platform === 'powervc') === ax)};
@@ -61,7 +63,7 @@ function drawTv(){
   const soon = live.filter(v => v.status === '사용 중' && v.days_left !== null && v.days_left <= 3).length;
   if(_labTab === 'vms' || ax) $('lab-summary').textContent = live.length ? `사용 중 ${n('사용 중')}대${n('만드는 중') ? ` · 만드는 중 ${n('만드는 중')}` : ''}${soon ? ` · 3일 안 기한 ${soon}` : ''}${n('실패') ? ` · 실패 ${n('실패')}` : ''}` : '';
   $(P + '-note').innerHTML = cfgd
-    ? `내 ${ax ? 'AIX ' : ''}VM <b>${quota.mine}/${quota.per_user}</b>대 · 전체 ${quota.used}/${quota.total}대 · 기본 기한 ${d.options.days}일 (연장 ${d.options.extend_days}일 × ${d.options.extend_max}번)`
+    ? `내 ${ax ? 'AIX ' : ''}VM <b>${tvLim(quota.mine, quota.per_user)}</b> · 전체 ${tvLim(quota.used, quota.total)} · 기본 기한 ${d.options.days}일 (연장 ${d.options.extend_days}일 × ${d.options.extend_max}번)`
     : `아직 설정되지 않았습니다${IS_ADMIN ? ` — [설정]에서 ${ax ? 'PowerVC' : 'Proxmox'} 연결을 시험하고 저장하세요` : ' (관리자 설정 필요)'}`;
   $(P + '-add-btn').disabled = !cfgd;
   if(!d.vms.length){
@@ -252,12 +254,12 @@ function tvOsChanged(){
   const cur = $('tv-size').value;
   $('tv-size').innerHTML = sizes.map(s => `<option value="${esc(s.key)}">${esc(s.name)} · ${s.cores}코어 · ${s.mem_gb}GB</option>`).join('');
   if(sizes.some(s => s.key === cur)) $('tv-size').value = cur;
-  const q = _tvData.quota, left = Math.max(0, q.per_user - q.mine), cnt = $('tv-count').value;
+  const q = _tvData.quota, left = q.per_user ? Math.max(0, q.per_user - q.mine) : Infinity, cnt = $('tv-count').value;
   const sets = os.conn === 'RDP' ? [] : Array.from({length: dk.set_max - dk.set_min + 1}, (_, i) => dk.set_min + i);
   $('tv-count').innerHTML = `<option value="1">1대</option>` + sets.map(n =>
     `<option value="${n}" ${n > left ? 'disabled' : ''}>${n}대 클러스터 세트 (공유 디스크)${n > left ? ' — 한도 초과' : ''}</option>`).join('');
   if([...$('tv-count').options].some(x => x.value === cnt && !x.disabled)) $('tv-count').value = cnt;
-  $('tv-count-hint').textContent = os.conn === 'RDP' ? 'Windows 는 1대만' : `내 VM ${q.mine}/${q.per_user}대`;
+  $('tv-count-hint').textContent = os.conn === 'RDP' ? 'Windows 는 1대만' : `내 VM ${tvLim(q.mine, q.per_user)}`;
   $('tv-osdisk').min = os.min_disk_gb; $('tv-osdisk').max = dk.os_max_gb;
   $('tv-osdisk-hint').textContent = `${os.min_disk_gb}~${dk.os_max_gb}`;
   tvOsDiskDefault();
@@ -358,6 +360,7 @@ async function openTvSettings(){
     <td><input data-k="disk_gb" type="number" value="${z.disk_gb}"></td></tr>`).join('');
   [['tvs-days', 'days'], ['tvs-ext-days', 'extend_days'], ['tvs-ext-max', 'extend_max'], ['tvs-per-user', 'per_user'], ['tvs-win', 'win_per_user'], ['tvs-total', 'total']]
     .forEach(([id, k]) => { $(id).value = s[k]; });
+  $('tvs-mem-free').value = s.capacity.mem_free_gb; $('tvs-disk-free').value = s.capacity.disk_free_pct;
   $('tvs-storage').value = p.storage || ''; $('tvs-nodes').value = p.nodes || '';
   TVS_DISK.forEach(([id, k]) => { $(id).value = s.disks[k]; });
   const sl = s.slack || {};
@@ -399,6 +402,7 @@ function _tvsBody(){
     os: _tvsRows('tvs-os'), sizes: _tvsRows('tvs-sizes').map(z => ({...z, name: z.key})),
     days: Number($('tvs-days').value), extend_days: Number($('tvs-ext-days').value), extend_max: Number($('tvs-ext-max').value),
     per_user: Number($('tvs-per-user').value), win_per_user: Number($('tvs-win').value), total: Number($('tvs-total').value),
+    capacity: {mem_free_gb: Number($('tvs-mem-free').value), disk_free_pct: Number($('tvs-disk-free').value)},
     slack: {enabled: $('tvs-slack-on').checked, portal_url: $('tvs-portal').value.trim(), bot_token: $('tvs-bot').value.trim(), app_token: $('tvs-app').value.trim()}};
 }
 async function tvsTest(){
@@ -429,7 +433,7 @@ async function tvHelpFill(){
   const dk = o.disks;
   if($('tvh-disk')) $('tvh-disk').textContent = `OS 디스크 최대 ${dk.os_max_gb}GB · 데이터 디스크 ${dk.data_max_count}개(하나에 ${dk.data_max_gb}GB, 합계 ${dk.data_total_gb}GB)`;
   if($('tvh-set')) $('tvh-set').textContent = `VM ${dk.set_min}~${dk.set_max}대 · 공유 디스크 ${dk.shared_max_count}개까지(하나에 ${dk.shared_max_gb}GB, 합계 ${dk.shared_total_gb}GB)`;
-  $('tvh-rules').innerHTML = [[`${q.per_user}대`, '한 사람이 동시에 쓸 수 있는 VM'], [`${q.win_per_user}대`, '그중 Windows'],
+  $('tvh-rules').innerHTML = [[q.per_user ? `${q.per_user}대` : '제한 없음', '한 사람이 동시에 쓸 수 있는 VM'], [q.win_per_user ? `${q.win_per_user}대` : '제한 없음', '그중 Windows'],
     [`${o.days}일`, '처음 기한'], [`${o.extend_days}일 × ${o.extend_max}번`, '연장할 수 있는 만큼'], ['다음 날 9시', '기한이 지나면 꺼짐 (그다음 날 삭제)']]
     .map(([a, b]) => `<div><b>${esc(a)}</b><span>${esc(b)}</span></div>`).join('');
 }

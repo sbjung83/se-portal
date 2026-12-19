@@ -726,6 +726,7 @@
             <tr><td>"다른 포털 계정에 연결되어 있습니다"</td><td>그 슬랙 계정이 이미 다른 포털 계정에 이어져 있습니다. 관리자에게 알려 주세요.</td></tr>
             <tr><td>[포털에서 접속·비밀번호] 가 안 열림</td><td>회사 네트워크(또는 VPN) 밖입니다. 처음 열 때 나오는 인증서 경고는 평소처럼 넘어가면 됩니다.</td></tr>
             <tr><td>"한 사람당 n대까지입니다"</td><td>다 쓴 VM 을 지운 뒤 다시 만드세요. 세트는 VM 수만큼 한도를 씁니다.</td></tr>
+            <tr><td>"노드 메모리가 / 저장소의 남은 용량이 모자라 만들 수 없습니다"</td><td>Proxmox 서버 자원이 남겨 둘 만큼보다 적습니다. 다 쓴 VM 을 지우거나 작은 크기·작은 디스크로 다시 만드세요.</td></tr>
             <tr><td>새 디스크가 안 보임</td><td>디스크는 비어 있는 상태로 붙습니다. Linux 는 <code>lsblk</code> 로 확인 후 파티션·포맷, Windows 는 '디스크 관리'에서 온라인·초기화하세요.</td></tr>
             <tr><td>메시지가 "만들지 못했습니다" 로 바뀜</td><td>만들다 만 VM 은 자동으로 정리됩니다. 한 번 더 해 보고, 또 실패하면 메시지의 이유를 관리자에게 알려 주세요.</td></tr>
             <tr><td><code>/testvm</code> 을 쳐도 반응이 없음</td><td>슬랙 봇이 꺼져 있을 수 있습니다. 관리자에게 알려 주세요. 그동안은 테스트 VM 탭에서 [+ VM 만들기]로 만들 수 있습니다.</td></tr>
@@ -2179,8 +2180,8 @@
     <div class="tvs-h">규칙 · 디스크</div>
     <div class="tvs-net">
       <div class="form-row"><label>부팅 (분)</label><input type="number" id="axs-boot" min="5"></div>
-      <div class="form-row"><label>1인 한도</label><input type="number" id="axs-per-user" min="1"></div>
-      <div class="form-row"><label>전체 한도</label><input type="number" id="axs-total" min="1"></div>
+      <div class="form-row"><label>1인 한도</label><input type="number" id="axs-per-user" min="0" title="0 = 무제한"></div>
+      <div class="form-row"><label>전체 한도</label><input type="number" id="axs-total" min="0" title="0 = 무제한"></div>
       <div class="form-row"><label>VM 수 최대</label><input type="number" id="axs-set-max" min="1" max="5"></div>
       <div class="form-row"></div><div class="form-row"></div>
       <div class="form-row"><label>데이터 개수</label><input type="number" id="axs-data-n" min="0"></div>
@@ -2241,7 +2242,7 @@
 <div class="overlay" id="modal-tv-settings">
   <div class="modal" style="width:min(860px,96vw)">
     <div class="modal-head"><div class="modal-title">테스트 VM 설정</div><button class="btn btn-sm" onclick="closeModal('modal-tv-settings')">✕</button></div>
-    <div class="cp-note" style="margin:0 0 12px">Proxmox 의 <b>전용 API 토큰</b>(풀 testvm 에만 권한)으로 템플릿을 복제합니다. 토큰은 내 사내 테스트서버의 계정(이름에 <code>!</code> 가 있는 것)으로 등록해 두고 여기서 고릅니다. 주소나 토큰을 바꾸면 <b>연결 시험</b>을 다시 누르세요(그때 받은 서버 인증서로만 연결).</div>
+    <div class="cp-note" style="margin:0 0 12px">Proxmox 의 <b>전용 API 토큰</b>(풀 testvm 에만 권한)으로 템플릿을 복제합니다. 토큰은 내 테스트 서버 목록의 계정(이름에 <code>!</code> 가 있는 것)으로 등록해 두고 여기서 고릅니다. 주소나 토큰을 바꾸면 <b>연결 시험</b>을 다시 누르세요(그때 받은 서버 인증서로만 연결).</div>
     <div class="tvs-h">연결</div>
     <div class="grid2">
       <div class="form-row"><label>Proxmox 주소</label><input type="text" id="tvs-url" placeholder="https://10.10.10.101:8006"></div>
@@ -2272,14 +2273,17 @@
       <thead><tr><th>키</th><th>vCPU</th><th>메모리 GB</th><th>디스크 GB</th></tr></thead>
       <tbody id="tvs-sizes"></tbody>
     </table>
-    <div class="tvs-h">규칙</div>
+    <div class="tvs-h">규칙 <span class="en-hint">한도 0 = 무제한 · 노드 메모리나 저장소가 남겨 둘 만큼보다 모자라면 만들지 않음</span></div>
     <div class="tvs-net">
       <div class="form-row"><label>기한 (일)</label><input type="number" id="tvs-days" min="1"></div>
       <div class="form-row"><label>연장 (일)</label><input type="number" id="tvs-ext-days" min="1"></div>
       <div class="form-row"><label>연장 횟수</label><input type="number" id="tvs-ext-max" min="0"></div>
-      <div class="form-row"><label>1인 한도</label><input type="number" id="tvs-per-user" min="1"></div>
+      <div class="form-row"><label>1인 한도</label><input type="number" id="tvs-per-user" min="0"></div>
       <div class="form-row"><label>Windows 1인</label><input type="number" id="tvs-win" min="0"></div>
-      <div class="form-row"><label>전체 한도</label><input type="number" id="tvs-total" min="1"></div>
+      <div class="form-row"><label>전체 한도</label><input type="number" id="tvs-total" min="0"></div>
+      <div class="form-row"><label>노드 남길 메모리 GB</label><input type="number" id="tvs-mem-free" min="0" max="512"></div>
+      <div class="form-row"><label>저장소 남길 %</label><input type="number" id="tvs-disk-free" min="0" max="90"></div>
+      <div class="form-row"></div>
     </div>
     <div class="tvs-h">디스크 · 클러스터 세트 <span class="en-hint">Ceph 저장소라 디스크는 늘 thin (쓴 만큼만 차지)</span></div>
     <div class="tvs-net">

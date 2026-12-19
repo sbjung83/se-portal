@@ -61,7 +61,9 @@ DEFAULTS = {
         {"key": "medium", "name": "medium", "cores": 4, "mem_gb": 8, "disk_gb": 80},
     ],
     "days": 14, "extend_days": 7, "extend_max": 2,
-    "per_user": 4, "total": 10, "win_per_user": 1,
+    "per_user": 4, "total": 10, "win_per_user": 1,       # 한도 0 = 무제한
+    # 남은 자원 확인(_capacity_error): 노드에 남겨 둘 메모리, 저장소에 남겨 둘 비율 — 모자라면 만들지 않음
+    "capacity": {"mem_free_gb": 16, "disk_free_pct": 10},
     # 디스크: OS 디스크 크기(템플릿보다 작게는 못 줄임 → OS 별 min_disk_gb), VM 마다 데이터 디스크, 클러스터 세트의 공유 디스크.
     # Ceph(RBD)는 늘 thin — thick 선택은 Proxmox API 에 없다(기획서 12장).
     "disks": {"os_max_gb": 200, "data_max_count": 4, "data_max_gb": 100, "data_total_gb": 300,
@@ -279,14 +281,97 @@ def _check_quota(db: Session, cfg: dict, eng_id: str, names: list, rdp: bool, pl
     active = [v for v in every if _plat(v) == plat]
     mine = [v for v in active if v.engineer_id == eng_id]
     n = len(names)
-    if len(mine) + n > lim["per_user"]:
+    if lim["per_user"] and len(mine) + n > lim["per_user"]:          # 한도 0 = 무제한
         left = max(0, lim["per_user"] - len(mine))
         raise HTTPException(400, f"{what}한 사람당 {lim['per_user']}대까지입니다 — 지금 {len(mine)}대 사용 중"
                                  + (f", {left}대만 더 만들 수 있습니다" if n > 1 and left else " · 다 쓴 VM 을 지운 뒤 만드세요"))
-    if rdp and sum(1 for v in mine if v.conn == "RDP") >= cfg["win_per_user"]:
+    if rdp and cfg["win_per_user"] and sum(1 for v in mine if v.conn == "RDP") >= cfg["win_per_user"]:
         raise HTTPException(400, f"Windows 는 한 사람당 {cfg['win_per_user']}대까지입니다")
-    if len(active) + n > lim["total"]:
+    if lim["total"] and len(active) + n > lim["total"]:
         raise HTTPException(400, f"전체 {'AIX ' if what else ''}테스트 VM 이 {lim['total']}대까지라 더 만들 수 없습니다 (지금 {len(active)}대)")
+
+
+PRE_RUN = ("clone", "cloning", "startwait", "start")     # 아직 노드 메모리를 쓰지 않는 단계
+GB = 2 ** 30
+
+
+def _cand_nodes(cfg: dict, pve) -> list:
+    want = [n.strip() for n in str(cfg["proxmox"].get("nodes") or "").split(",") if n.strip()]
+    return [n for n in pve.nodes_online() if not want or n in want]
+
+
+def _tv_disk_gb(tv: TestVM, cfg: dict) -> int:
+    """이 VM 이 저장소에 잡을 크기: OS + 데이터 (+ 세트 1번은 공유 디스크 — 나중에 더한 VM 은 1번 것을 붙임)."""
+    gb = int(tv.os_disk_gb or os_disk_gb(tv, cfg)) + sum(gb_list(tv.data_disks))
+    if tv.group_idx == 1 and ADDED not in (tv.via or ""):
+        gb += sum(gb_list(tv.shared_disks))
+    return gb
+
+
+def _node_room(db: Session, cfg: dict, pve, skip_id: str = "") -> dict:
+    """노드별 더 켤 수 있는 메모리(GB) = 남은 메모리 − 남겨 둘 메모리 − 아직 켜지 않은 포털 VM. 노드 메모리가 안 보이면 {}."""
+    cand = _cand_nodes(cfg, pve)
+    free = pve.nodes_free()
+    if not cand or not all(free.get(n, 0) > 0 for n in cand):
+        return {}
+    room = {n: free[n] / GB - int(cfg["capacity"]["mem_free_gb"]) for n in cand}
+    for v in db.query(TestVM).filter(TestVM.status == "만드는 중", TestVM.step.in_(PRE_RUN), TestVM.id != skip_id).all():
+        if _plat(v) != "proxmox":
+            continue
+        n = v.node if v.node in room else max(room, key=room.get)
+        room[n] -= int((_size(cfg, v.size) or {}).get("mem_gb") or 0)
+    return room
+
+
+def _capacity_error(db: Session, cfg: dict, pve, specs: list, skip_id: str = "") -> str:
+    """specs = [(메모리 GB, 디스크 GB)] 새로 만들 VM. 노드 메모리·저장소가 모자라면 이유 글, 넉넉하거나 못 보면 ''.
+    메모리는 VM 마다 가장 여유 있는 노드에 놓아 보고, 저장소는 아직 복제하지 않은 VM 의 디스크까지 뺀다(Ceph 는 늘 thin 이지만 잡은 크기로 셈)."""
+    cap = cfg["capacity"]
+    room = _node_room(db, cfg, pve, skip_id)
+    if room:
+        for mem, _ in specs:
+            n = max(room, key=room.get)
+            if room[n] < mem:
+                return (f"Proxmox 노드 메모리가 모자라 만들 수 없습니다 — 가장 여유 있는 노드 {n} 에 {max(0, room[n]):.0f}GB 더 쓸 수 있고"
+                        f"(노드마다 {cap['mem_free_gb']}GB 는 남겨 둠) VM 은 {mem}GB 가 필요합니다 · 다 쓴 VM 을 지우거나 작은 크기로 만드세요")
+            room[n] -= mem
+    p = cfg["proxmox"]
+    st = pve.storage_free(p["node"], p["storage"])
+    if st:
+        avail, total = st
+        pend = sum(_tv_disk_gb(v, cfg) for v in db.query(TestVM).filter(TestVM.status == "만드는 중", TestVM.step == "clone",
+                                                                         TestVM.id != skip_id).all() if _plat(v) == "proxmox")
+        left = avail / GB - total / GB * int(cap["disk_free_pct"]) / 100 - pend
+        need = sum(d for _, d in specs)
+        if need > left:
+            return (f"저장소 {p['storage']} 의 남은 용량이 모자라 만들 수 없습니다 — {max(0, left):.0f}GB 더 쓸 수 있고"
+                    f"(전체의 {cap['disk_free_pct']}% 는 남겨 둠) 디스크는 {need}GB 가 필요합니다")
+    return ""
+
+
+def _capacity_pve(db: Session, cfg: dict):
+    """요청 때 남은 자원을 볼 연결 — 못 만들면 None(복제 직전에 다시 확인하므로 요청은 받음)."""
+    try:
+        return platform(db, cfg)
+    except Exception:
+        return None
+
+
+def _check_capacity(db: Session, cfg: dict, specs: list):
+    pve = _capacity_pve(db, cfg)
+    if pve is None:
+        return
+    try:
+        err = _capacity_error(db, cfg, pve, specs)
+    except proxmox.PveError:
+        return
+    finally:
+        try:
+            pve.close()
+        except Exception:
+            pass
+    if err:
+        raise HTTPException(400, err)
 
 
 def _new_tv(eng_id, full, o, sz, ip, os_gb, data, memo, via, cfg, **kw) -> TestVM:
@@ -305,6 +390,7 @@ def request_vm(db: Session, eng_id: str, name: str, os_key: str, size: str, memo
     full = "t-" + _clean_name(name)
     os_gb, data, _ = _check_disks(cfg, o, sz, os_disk, data_disks)
     _check_quota(db, cfg, eng_id, [full], o.get("conn") == "RDP")
+    _check_capacity(db, cfg, [(int(sz["mem_gb"]), os_gb + sum(data))])
     tv = _new_tv(eng_id, full, o, sz, _pick_ip(db, cfg), os_gb, data, memo, via, cfg)
     db.add(tv)
     _log(db, eng_id, "VM 생성 요청", tv)
@@ -329,6 +415,7 @@ def request_set(db: Session, eng_id: str, name: str, os_key: str, size: str, cou
     if not shared:
         raise HTTPException(400, "공유 디스크를 1개 이상 넣으세요")
     _check_quota(db, cfg, eng_id, names, False)
+    _check_capacity(db, cfg, [(int(sz["mem_gb"]), os_gb + sum(data) + (sum(shared) if i == 0 else 0)) for i in range(count)])
     if db.query(TestVM).filter(TestVM.status.in_(ACTIVE), TestVM.name == "t-" + base).count():
         raise HTTPException(400, f"'t-{base}' 은(는) 이미 있는 VM 이름이라 세트 이름으로 쓸 수 없습니다")
     ips = []
@@ -369,6 +456,7 @@ def add_to_set(db: Session, tv: TestVM, memo: str = "", via: str = "포털") -> 
     idx = max(m.group_idx or 0 for m in members(db, tv)) + 1
     full = f"{owner.group_name}-{idx}"
     _check_quota(db, cfg, owner.engineer_id, [full], False)
+    _check_capacity(db, cfg, [(int(sz["mem_gb"]), int(owner.os_disk_gb or os_disk_gb(owner, cfg)) + sum(gb_list(owner.data_disks)))])
     new = _new_tv(owner.engineer_id, full, o, sz, _pick_ip(db, cfg), owner.os_disk_gb or os_disk_gb(owner, cfg),
                   gb_list(owner.data_disks), memo or owner.memo, f"{via} · {ADDED}", cfg, group_id=owner.group_id,
                   group_name=owner.group_name, group_idx=idx, shared_disks=owner.shared_disks, vip="")
@@ -919,7 +1007,7 @@ def _vmid_free(db: Session, cfg: dict, pve) -> int:
 
 def _pick_node(db: Session, tv: TestVM, cfg: dict, pve) -> str:
     """만들 노드 고르기: 설정 '만들 노드'(비면 켜진 노드 모두) 중
-    ① 같은 세트 VM 이 적은 노드(세트는 노드를 나눠야 노드 장애 시험이 됨) ② 남은 메모리가 많은 노드(토큰이 노드 메모리를 못 보면 건너뜀)
+    (노드 메모리가 보이면 여유가 VM 메모리보다 큰 노드만) ① 같은 세트 VM 이 적은 노드(세트는 노드를 나눠야 노드 장애 시험이 됨) ② 남은 메모리가 많은 노드(토큰이 노드 메모리를 못 보면 건너뜀)
     ③ 포털 테스트 VM 메모리 합이 적은 노드 ④ 이름 순. 노드 목록을 못 읽으면 템플릿 노드."""
     p = cfg["proxmox"]
     want = [n.strip() for n in str(p.get("nodes") or "").split(",") if n.strip()]
@@ -932,6 +1020,10 @@ def _pick_node(db: Session, tv: TestVM, cfg: dict, pve) -> str:
     free = pve.nodes_free()
     if not all(free.get(n, 0) > 0 for n in cand):
         free = {}
+    room = _node_room(db, cfg, pve, tv.id)
+    mem = int((_size(cfg, tv.size) or {}).get("mem_gb") or 0)
+    if room and any(room.get(n, 0) >= mem for n in cand):     # 메모리가 남는 노드만 (세트라도 모자란 노드에 두지 않음)
+        cand = [n for n in cand if room.get(n, 0) >= mem]
     load, same = dict.fromkeys(cand, 0), dict.fromkeys(cand, 0)
     for v in db.query(TestVM).filter(TestVM.status.in_(ACTIVE), TestVM.id != tv.id).all():
         if v.node in load:
@@ -961,6 +1053,9 @@ def _step_create(db: Session, tv: TestVM, cfg: dict, pve):
         raise proxmox.PveError(f"'{STEP_NAMES.get(tv.step, tv.step)}' 단계가 시간 안에 끝나지 않았습니다")
     node = tv.node or p["node"]
     if tv.step == "clone":
+        err = _capacity_error(db, cfg, pve, [(int(sz["mem_gb"]), _tv_disk_gb(tv, cfg))], skip_id=tv.id)
+        if err:                                # 요청 뒤 다른 VM 이 자원을 썼으면 여기서 멈춤
+            raise proxmox.PveError(err)
         vmid = _vmid_free(db, cfg, pve)
         target = _pick_node(db, tv, cfg, pve)
         upid = pve.clone(p["node"], int(o["template"]), vmid, tv.name, p["pool"], target=target)
@@ -1366,10 +1461,15 @@ def _clean_settings(d: dict, cur: dict) -> dict:
                 out["slack"][k] = ""
         if "powervc" in d:
             out["powervc"] = aix.clean_settings(d["powervc"] or {}, out["powervc"])
-        for k, lo, hi in (("days", 1, 90), ("extend_days", 1, 30), ("extend_max", 0, 10), ("per_user", 1, 20),
-                          ("total", 1, 100), ("win_per_user", 0, 10)):
+        for k, lo, hi in (("days", 1, 90), ("extend_days", 1, 30), ("extend_max", 0, 10), ("per_user", 0, 20),
+                          ("total", 0, 100), ("win_per_user", 0, 10)):            # 한도 0 = 무제한
             if k in d:
                 out[k] = max(lo, min(hi, int(d[k])))
+        if "capacity" in d:
+            c = d["capacity"] or {}
+            for k, lo, hi in (("mem_free_gb", 0, 512), ("disk_free_pct", 0, 90)):
+                if k in c:
+                    out["capacity"][k] = max(lo, min(hi, int(c[k])))
     except (ValueError, KeyError, TypeError) as e:
         raise HTTPException(400, f"설정 값 오류: {e}")
     return out
@@ -1379,11 +1479,11 @@ def _clean_settings(d: dict, cur: dict) -> dict:
 def put_settings(eng_id: str, body: SettingsIn, db: Session = Depends(get_db), user: dict = Depends(require_admin)):
     cfg = _clean_settings(body.data, load_settings(db))
     if cfg["proxmox"].get("account_id") and not any(a["id"] == cfg["proxmox"]["account_id"] for a in _token_accounts(db, eng_id)):
-        raise HTTPException(400, "토큰 계정은 내 사내 테스트서버에 등록된 API 토큰(이름에 ! 가 있는 계정)만 고를 수 있습니다")
+        raise HTTPException(400, "토큰 계정은 내 테스트 서버 목록에 등록된 API 토큰(이름에 ! 가 있는 계정)만 고를 수 있습니다")
     mine = {a["id"] for a in _all_accounts(db, eng_id)}
     for what, acc in (("PowerVC", cfg["powervc"].get("account_id")), ("NIM", cfg["powervc"]["nim"].get("account_id"))):
         if acc and acc not in mine:
-            raise HTTPException(400, f"{what} 계정은 내 사내 테스트서버에 등록된 계정만 고를 수 있습니다")
+            raise HTTPException(400, f"{what} 계정은 내 테스트 서버 목록에 등록된 계정만 고를 수 있습니다")
     save_settings(db, cfg)
     return get_settings(eng_id, db, user)
 

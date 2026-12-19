@@ -548,11 +548,14 @@ def _nim_define(db, tv: TestVM, cfg: dict):
         raise powervc.PvcError(f"NIM 서버에 '{name}' 이(가) 이미 있습니다 (포털이 등록한 것이 아님 — 관리자 확인)")
     # 2) VM: niminit (연결 방식 nimsh — NIM 서버의 기존 클라이언트와 같음). 이미지에 NIM master 파일셋이 있으면
     #    niminit 이 'NIM master 에서는 못 함'(0042-376)으로 거부하므로 먼저 지운다 (2026-12-11 AIX 7.2.5.12 이미지)
+    #    AIX 7.3 TL4 의 niminit 은 기본으로 SSL(암호 인증)로 등록해 SSL 을 안 쓰는 NIM 서버에서
+    #    '(sending to master) Error 0' 으로 실패 → 사용법에 -C(암호 인증 끔)가 있는 niminit 에만 붙임 (2026-12-18)
     vcmd = ("if lslpp -l bos.sysmgt.nim.master >/dev/null 2>&1; then installp -ug bos.sysmgt.nim.master bos.sysmgt.nim.spot "
             ">/tmp/se-portal-nimmaster.log 2>&1; fi; " + _hosts_cmd([(n["master_ip"], n["master"])]) + "; "
             f"pif=$(netstat -in | awk -v ip={shlex.quote(tv.ip)} '$4==ip {{print $1; exit}}'); "
+            "nossl=$(niminit 2>&1 | grep -q 'Disable cryptographic' && echo -C); "
             f"niminit -a name={q} -a master={shlex.quote(n['master'])} -a pif_name=${{pif:-en0}} -a connect=nimsh "
-            f"-a platform=chrp -a netboot_kernel=64 -a cable_type1=N/A")
+            f"-a platform=chrp -a netboot_kernel=64 -a cable_type1=N/A $nossl")
     rc, out = aixssh.run(tv.ip, tv.username, secure_store.decrypt(tv.password), vcmd, 300)
     if rc != 0:
         raise powervc.PvcError(f"NIM 등록(niminit) 실패: {out.strip()[-300:]}")
@@ -682,7 +685,7 @@ def clean_settings(d: dict, cur: dict) -> dict:
         out["enabled"] = bool(d["enabled"])
     if out["url"] and not re.fullmatch(r"https://[A-Za-z0-9.\-]+(:\d+)?", out["url"].rstrip("/")):
         raise ValueError("PowerVC 주소는 https://주소 형식")
-    for k, lo, hi in (("boot_min", 5, 120), ("per_user", 1, 20), ("total", 1, 100), ("set_max", 1, 5)):
+    for k, lo, hi in (("boot_min", 5, 120), ("per_user", 0, 20), ("total", 0, 100), ("set_max", 1, 5)):      # 한도 0 = 무제한
         if k in d:
             out[k] = max(lo, min(hi, int(d[k])))
     if "pools" in d:
