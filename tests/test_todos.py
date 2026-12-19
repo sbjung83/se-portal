@@ -94,3 +94,13 @@ def test_skip_memo_and_done_today(db, eng, make_site):
     db.add(other); db.commit()
     with pytest.raises(HTTPException):
         todos.update_memo("other", mid, todos.MemoUpdate(done=False), db)            # 남의 할 일
+
+
+def test_weekly_this_week_not_late(db, eng):
+    """주간보고서 미제출: 금요일부터 미리 알리는 이번 주 것은 '이번 주', 지난주 것만 '기한 지남'."""
+    db.add(database.User(id="lead", username="lead", password="x", is_lead=True))
+    db.add(database.WeeklySubmission(id="w0", engineer_id="other", week_start="2026-11-30"))   # 팀 주간보고서 시작
+    db.commit()
+    k = {t["key"]: t for t in todos.compute(db, eng.id, "2026-12-18")}             # 금요일
+    assert k["go:weekly_2026-12-14"]["bucket"] == "week"
+    assert k["go:weekly_2026-12-07"]["bucket"] == "late"

@@ -141,6 +141,9 @@ def compute(db: Session, eng_id: str, today: Optional[str] = None) -> list:
         if t["key"] in _DUP_KEYS:
             continue
         b = "late" if t["key"].startswith(_LATE_KEYS) else "week" if t["key"].startswith(_WEEK_KEYS) else "any"
+        # 주간보고서: 금요일부터 미리 알리는 '이번 주' 미제출은 아직 기한 전 → 이번 주 (지난주 것만 기한 지남)
+        if t["key"].startswith("weekly_") and t.get("arg", "") >= (td - timedelta(days=td.weekday())).isoformat():
+            b = "week"
         out.append(_item(f"go:{t['key']}", "확인", t["label"], b, "go", sub=t["detail"], when=str(t["count"]),
                          go=t["go"], arg=t.get("arg", ""), tab=t.get("tab", ""), order=t["key"]))
     for g in dashboard._project_todo(db, eng_id, today):
