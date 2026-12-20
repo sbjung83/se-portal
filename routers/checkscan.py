@@ -12,6 +12,7 @@
   **NAS 가 유일한 저장소**(2026-12-14 사용자 결정) — 포털 DB·서버에는 파일도 목록도 남기지 않고,
   사이트 점검표 탭은 NAS 폴더를 그때그때 읽어 보여 주고 받기도 NAS 에서 가져온다.
 """
+import inspection
 import io, json, re
 from datetime import datetime, timedelta
 from email.utils import parsedate_to_datetime
@@ -434,13 +435,19 @@ def _rel(path: str):
         raise HTTPException(400, detail="잘못된 경로입니다")
     return p
 
+
+def _cycle(s) -> str:
+    """점검표 띠 칸: 월간 점검 계약이 있으면 12개월, 분기만 있으면 4분기, 없으면 '' (inspection.py)."""
+    cy = inspection.contracts_by_cycle(s)
+    return "월간" if "월간" in cy else "분기" if cy else ""
+
 @router.get("/sites/{site_id}/checks")
 def list_checks(eng_id: str, site_id: str, db: Session = Depends(get_db)):
     s = _site(eng_id, site_id, db)
     nas = open_nas(_setting(db, eng_id))
-    if not nas: return {"cycle": s.check_cycle or "", "nas": False, "items": [], "error": ""}
-    try: return {"cycle": s.check_cycle or "", "nas": True, "items": site_files(nas, site_dir(s.name)), "error": ""}
-    except Exception as e: return {"cycle": s.check_cycle or "", "nas": True, "items": [], "error": str(e)[:200] or type(e).__name__}
+    if not nas: return {"cycle": _cycle(s), "nas": False, "items": [], "error": ""}
+    try: return {"cycle": _cycle(s), "nas": True, "items": site_files(nas, site_dir(s.name)), "error": ""}
+    except Exception as e: return {"cycle": _cycle(s), "nas": True, "items": [], "error": str(e)[:200] or type(e).__name__}
     finally: nas.close()
 
 @router.get("/sites/{site_id}/checks/file")

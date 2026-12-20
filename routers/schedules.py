@@ -175,7 +175,7 @@ def _sch_dict(s, db, names: dict = None):
     name = name or (s.customer or "")          # 동행 점검 = 사이트 없이 고객사 이름
     return {
         "id": s.id, "site_id": s.site_id,
-        "site_name": name, "lead": s.lead or "", "lead_kind": s.lead_kind, "percall": bool(s.percall),
+        "site_name": name, "lead": s.lead or "", "lead_kind": s.lead_kind, "percall": bool(s.percall), "night": bool(s.night),
         "title": s.title, "sched_date": s.sched_date,
         "sched_type": s.sched_type, "status": s.status,
         "memo": s.memo or "",

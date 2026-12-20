@@ -2,7 +2,7 @@
 // static/js/app/ 의 파일들은 index.html 이 번호 순서대로 일반 <script> 로 불러온다(전역 함수·변수 공유, onclick 에서 바로 부름).
 // ── 문서 양식: 휴가원 · 차량 운행 일지 · 개인 경비 (양식 파일은 서버의 data/doc_templates/ 에 둔다) ─────────────
 
-const DOC_TABS = {leave: () => renderLeaves(), car: () => renderCarLog(), repair: () => renderCarRepairs(), expense: () => renderExpenses()};   // 문서 종류가 늘면 여기에 탭을 추가
+const DOC_TABS = {leave: () => renderLeaves(), car: () => renderCarLog(), repair: () => renderCarRepairs(), expense: () => renderExpenses(), night: () => renderNightWork()};   // 문서 종류가 늘면 여기에 탭을 추가
 function docTab(k){
   document.querySelectorAll('#doc-tabs .svh-tab').forEach(t => t.classList.toggle('active', t.dataset.doc === k));
   Object.keys(DOC_TABS).forEach(x => { $('doc-pane-' + x).style.display = x === k ? '' : 'none'; });
@@ -469,3 +469,69 @@ function exDownload(){
   setTimeout(() => { location.href = `${_exBase()}/download?month=${_exYM}`; }, 300);
 }
 
+
+// ── 야간·휴일 지원 보고서: 입력 창에서 '야간·휴일'을 체크한 점검·기술지원·장애를 달마다 모아 양식에 채운다 (routers/nightwork.py) ─────────
+let _nwYM = _ymd(new Date()).slice(0, 7), _nwData = null, _nwRemarkT = null;
+const _nwBase = () => `/api/engineers/${ENG_ID}/nightwork`;
+function nwMove(d){ const [y, m] = _nwYM.split('-').map(Number); _nwYM = _ymd(new Date(y, m - 1 + d, 1)).slice(0, 7); renderNightWork(); }
+async function renderNightWork(){
+  try { _nwData = await _apiSend('GET', `${_nwBase()}?month=${_nwYM}`); }
+  catch(e) { $('nw-list').innerHTML = `<div class="empty" style="color:#dc2626">불러오지 못했습니다 (${esc(e.message)})</div>`; return; }
+  drawNightWork();
+}
+function drawNightWork(){
+  const d = _nwData, [y, m] = d.month.split('-'), mm = Number(m);
+  $('nw-month').textContent = `${y}년 ${mm}월`;
+  if(document.activeElement !== $('nw-written')) $('nw-written').value = d.written || '';
+  if(document.activeElement !== $('nw-remark')) $('nw-remark').value = d.remark || '';
+  const item = (label, val, sub, cls) => `<div class="wr-sum-i ${cls}"><span>${label}${sub ? `<em>${sub}</em>` : ''}</span><b>${val}</b></div>`;
+  $('nw-summary').innerHTML = item('지원', `${d.rows.length}건`, d.no_time ? `시간 미입력 ${d.no_time}건` : '', d.rows.length ? (d.no_time ? 'amber' : '') : 'zero')
+    + item('이 달 공휴일', Object.keys(d.holidays).length ? Object.entries(d.holidays).map(([k, v]) => `${Number(k.slice(8))}일`).join('·') : '-', '', 'sm')
+    + item('총 지원 시간', `${d.total_hours}시간`, '', 'total');
+  const fmt = x => `${Number(x.slice(5, 7))}/${Number(x.slice(8, 10))}`;
+  $('nw-suggest').innerHTML = !d.suggest.length ? '' : `<div class="wr-pend">
+    <div class="wr-pend-head">주말·공휴일·야간 일정인데 '야간·휴일'을 체크하지 않은 ${d.suggest.length}건 — 야간·휴일 지원이면 넣으세요</div>
+    <table><tbody>${d.suggest.map(x => `<tr>
+      <td class="k">${esc(x.kind)}</td><td class="d">${fmt(x.day)} (${x.weekday})</td><td class="s">${esc(x.customer || '-')}</td>
+      <td>${esc(x.title)} <span class="badge b-gray">${esc(x.why)}</span></td>
+      <td class="b"><button class="btn btn-sm" onclick="nwMark('${x.id}', true)">넣기</button></td></tr>`).join('')}</tbody></table></div>`;
+  $('nw-title').textContent = `${mm}월 지원 내역`;
+  $('nw-sub').innerHTML = (d.rows.length ? '칸을 고치면 바로 저장됩니다 · 지원 내용이 비면 제목이 들어갑니다' : '')
+    + (d.rows.length > d.max_rows ? ` <span class="doc-warn">양식에는 ${d.max_rows}줄까지만 들어갑니다</span>` : '')
+    + (d.has_template ? '' : ' <span class="doc-warn">양식 파일이 서버에 없어 엑셀을 내려받을 수 없습니다</span>');
+  $('nw-list').innerHTML = !d.rows.length ? `<div class="empty doc-empty">${mm}월에 야간·휴일 지원으로 체크한 일정이 없습니다.<br>점검·기술지원·장애 입력 창에서 <b>야간·휴일</b>을 체크하거나 위 목록에서 <b>넣기</b>를 눌러 주세요.</div>`
+    : `<table class="wr-tbl doc-tbl car-tbl nw-tbl"><colgroup><col style="width:110px"><col style="width:13%"><col><col style="width:270px"><col style="width:76px"><col style="width:110px"><col style="width:110px"><col style="width:84px"></colgroup>
+      <thead><tr><th>지원일시</th><th>고객사</th><th>지원 내용</th><th>지원 시간</th><th class="r">총 시간</th><th>지원 엔지니어</th><th>담당영업</th><th></th></tr></thead><tbody>${d.rows.map(r => `
+      <tr data-id="${esc(r.id)}">
+        <td>${fmt(r.day)} (${r.weekday})${r.day_kind ? `<div class="nw-kind">${esc(r.day_kind)}</div>` : ''}</td>
+        <td>${esc(r.customer || '-')}<div class="nw-kind">${esc(r.kind)}</div></td>
+        <td><textarea rows="1" class="nw-content" placeholder="${esc(r.title)}" onchange="nwEdit('${esc(r.id)}', {content: this.value})">${esc(r.content)}</textarea></td>
+        <td><span class="nw-time"><input type="time" value="${esc(r.from)}" onchange="nwEdit('${esc(r.id)}', {t_from: this.value})"${r.from ? '' : ' class="car-miss"'}>
+          <span>~</span><input type="time" value="${esc(r.to)}" onchange="nwEdit('${esc(r.id)}', {t_to: this.value})"${r.to ? '' : ' class="car-miss"'}></span></td>
+        <td class="r car-ro">${esc(r.hours_text || '-')}</td>
+        <td class="car-ro">${esc(r.workers)}</td>
+        <td><input type="text" value="${esc(r.sales)}" placeholder="-" onchange="nwEdit('${esc(r.id)}', {sales: this.value})"></td>
+        <td class="c"><span class="cl-act"><button class="icon-btn edit" title="입력 창 열기" onclick="openEntry('${esc(r.id)}')">${ICO_EDIT}</button><button class="icon-btn del" title="보고서에서 빼기 (일정은 그대로, '야간·휴일' 체크만 풂)" onclick="nwMark('${esc(r.id)}', false)">${ICO_DEL}</button></span></td>
+      </tr>`).join('')}</tbody></table>`;
+}
+async function nwEdit(id, body){
+  try { await _apiSend('PATCH', `${_nwBase()}/rows/${id}`, body); }
+  catch(e) { toast('저장 실패: ' + e.message); }
+  renderNightWork();
+}
+async function nwMark(id, on){
+  if(!on && !confirm('이 일정을 야간·휴일 지원 보고서에서 뺄까요? (일정은 그대로 두고 야간·휴일 체크만 풉니다)')) return;
+  await nwEdit(id, {night: on});
+  if(on) toast('보고서에 넣었습니다 — 지원 시간을 채워 주세요');
+}
+async function nwSaveReport(extra = {}){
+  try { await _apiSend('PUT', `${_nwBase()}/report`, {month: _nwYM, written: $('nw-written').value, ...extra}); }
+  catch(e) { toast('저장 실패: ' + e.message); }
+}
+function nwRemarkInput(){ clearTimeout(_nwRemarkT); const ym = _nwYM, v = $('nw-remark').value;
+  _nwRemarkT = setTimeout(() => _apiSend('PUT', `${_nwBase()}/report`, {month: ym, remark: v}).catch(e => toast('비고 저장 실패: ' + e.message)), 600); }
+function nwDownload(){
+  if(!_nwData || !_nwData.rows.length){ toast('이 달 야간·휴일 지원 내역이 없습니다'); return; }
+  if(_nwData.no_time && !confirm(`지원 시간을 넣지 않은 줄이 ${_nwData.no_time}건 있습니다. 그 줄은 시간이 빈 채로 내려받습니다. 계속할까요?`)) return;
+  location.href = `${_nwBase()}/download?month=${_nwYM}`;
+}

@@ -19,6 +19,17 @@ function entrySiteChanged(){
   if(manual && !$('wp-site-manual').value) $('wp-site-manual').focus();
   _entryLeadShow();
   _entryLoadDevs(manual ? '' : $('wp-site').value);
+  // 새 점검: 사이트의 점검 계약이 한 주기뿐이면 점검 유형 기본값을 그 주기로 (월간·분기는 따로 판정 — inspection.py)
+  const cy = _entryCycles();
+  if(!$('wp-id').value && cy.length === 1) $('wp-sched-type').value = cy[0];
+  entryCycleHint();
+}
+let _entrySites = [];
+const _entryCycles = () => ((_entrySites.find(x => x.id === $('wp-site').value) || {}).check_cycles) || [];
+// 점검 유형이 사이트의 점검 계약 주기와 다르면 안내 (월간 점검은 월간 계약, 분기 점검은 분기 계약의 이행으로만 셈)
+function entryCycleHint(){
+  const cy = _entryCycles(), t = $('wp-sched-type').value;
+  $('wp-sched-hint').textContent = cy.length && t !== '특별' && !cy.includes(t) ? ` · 이 사이트 점검 계약은 ${cy.join('·')}` : '';
 }
 // 대상 장비: 고른 사이트의 장비를 눌러서 고른다 (장비별 이력 — routers/sites.py device_history)
 let _entryDevs = [], _entryDevSel = new Set(), _entryDevSite = '';
@@ -73,7 +84,37 @@ document.addEventListener('mousedown', e => {      // 목록 밖을 누르면 �
   if(pop && pop.style.display !== 'none' && !$('wp-devbox').contains(e.target)) pop.style.display = 'none';
 });
 function entryDevToggle(id){ _entryDevSel.has(id) ? _entryDevSel.delete(id) : _entryDevSel.add(id); _entryDrawDevs(); }
-function _entryTypes(){ return [...document.querySelectorAll('#wp-types input:checked')].filter(c => c.value && c.id !== 'wp-percall').map(c => c.value); }
+function _entryTypes(){ return [...document.querySelectorAll('#wp-types input:checked')].filter(c => c.value && c.id !== 'wp-percall' && c.id !== 'wp-night').map(c => c.value); }
+// 야간·휴일 지원 (결재 문서 '야간·휴일 지원' 보고서, routers/nightwork.py): 체크하면 지원 시간 칸,
+// 체크 안 했는데 날짜가 주말·공휴일이거나 시작 시각이 18시 이후·6시 전이면 옆에 알려 준다(공휴일 목록은 서버 holidays_kr)
+const _holidays = {};
+async function _holidayName(day){
+  const y = (day || '').slice(0, 4); if(!y) return '';
+  if(!_holidays[y]) _holidays[y] = _apiSend('GET', `/api/engineers/${ENG_ID}/nightwork/holidays?year=${y}`).catch(() => ({}));
+  return (await _holidays[y])[day] || '';
+}
+const _nightH = (a, b) => { if(!a || !b) return null; let m = (+b.slice(0, 2) * 60 + +b.slice(3)) - (+a.slice(0, 2) * 60 + +a.slice(3)); if(m <= 0) m += 1440; return Math.round(m / 60 * 100) / 100; };
+function entryNightHours(){ const h = _nightH($('wp-night-from').value, $('wp-night-to').value); $('wp-night-h').textContent = h === null ? '' : `총 ${h}시간`; }
+async function entryNightShow(){
+  const on = $('wp-night').checked, day = $('wp-day').value, t = $('wp-time').value;
+  $('wp-night-row').style.display = on ? '' : 'none';
+  if(on && !$('wp-night-from').value && t) $('wp-night-from').value = t;
+  // 장애처리면 끝 = 복구 일시 (발생부터 24시간 안일 때만, 서버 nightwork.fill_times 와 같은 규칙) — 끝은 짐작해 넣지 않음
+  const occ = $('inc-occurred').value, rec = $('inc-recovered').value;
+  if(on && !$('wp-night-to').value && _entryTypes().includes('장애처리') && occ && rec && occ.slice(11, 16) === $('wp-night-from').value){
+    const gap = (new Date(rec) - new Date(occ)) / 3600000;
+    if(gap > 0 && gap <= 24) $('wp-night-to').value = rec.slice(11, 16);
+  }
+  entryNightHours();
+  let why = '';
+  if(day){
+    const hn = await _holidayName(day), wd = new Date(day + 'T00:00').getDay();
+    why = hn ? `공휴일(${hn})` : wd === 0 ? '일요일' : wd === 6 ? '토요일' : (t && (t >= '18:00' || t < '06:00')) ? `야간 ${t} 시작` : '';
+  }
+  const sug = $('wp-night-sug');
+  sug.textContent = !on && why ? ` · ${why} — 야간·휴일 지원이면 '야간·휴일'을 체크` : '';
+  sug.style.display = sug.textContent ? '' : 'none';
+}
 let _entryTab = '';          // 펼쳐 놓은 탭 ('' = 접힘 | plan | report | docs)
 let _entryHadInc = false;    // 직전에 '장애처리'가 체크되어 있었는지
 let _entryIncId = '';        // 열 때 이미 저장되어 있던 장애처리 보고서 id
@@ -194,7 +235,7 @@ function entrySyncOccurred(){
 function openAddWorkPlan(){ return openEntry(null, ['기술지원']); }
 function openEditWorkPlan(p){ return openEntry(typeof p === 'string' ? p : p && p.id); }
 
-async function openEntry(id, types = ['기술지원'], tab){
+async function openEntry(id, types = ['기술지원'], tab, preset){
   const newInc = !id && types.includes('장애처리');      // 장애 등록: 지금 시각·본인 이름을 기본값으로
   const now = new Date();
   let e = { id:'', types, title:'', day:_ymd(now), time: newInc ? `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}` : '',
@@ -205,6 +246,8 @@ async function openEntry(id, types = ['기술지원'], tab){
     sites = await api.get(`/api/engineers/${ENG_ID}/sites`);
     if(id) e = await _apiSend('GET', `/api/engineers/${ENG_ID}/entries/${id}`);
   } catch(err) { toast(id ? '일정을 찾을 수 없습니다' : '사이트 목록을 불러오지 못했습니다'); if(id) return; }
+  if(!id && preset) Object.assign(e, preset);       // 새 입력의 기본값 (사이트 관리 '점검 이행'의 빈 칸 → 사이트·유형·날짜)
+  _entrySites = sites;
 
   $('wp-modal-title').textContent = id ? '일정 수정' : '일정 등록';
   $('wp-id').value = e.id || '';
@@ -217,12 +260,14 @@ async function openEntry(id, types = ['기술지원'], tab){
   $('wp-site-manual').style.display = manualName ? '' : 'none';
   $('wp-lead').value = e.lead || '';
   $('wp-percall').checked = !!e.percall;
+  $('wp-night').checked = !!e.night; $('wp-night-from').value = e.night_from || ''; $('wp-night-to').value = e.night_to || '';
   _entryDevSel = new Set(e.device_ids || []);
   _entryLoadDevs(e.site_id || '', true);
   $('wp-title').value = e.title;
   $('wp-review-note').style.display = e.need_review ? '' : 'none';
   $('wp-day').value = e.day; $('wp-time').value = e.time || ''; $('wp-end').value = e.end_date || '';
   $('wp-sched-type').value = e.sched_type || '월간';
+  entryCycleHint();
   $('wp-worker').value = e.worker || ''; $('wp-reviewer').value = e.reviewer || '';
   $('wp-purpose').value = e.memo || '';
   $('wp-impact').value = e.impact || '없음';
@@ -252,6 +297,7 @@ async function openEntry(id, types = ['기술지원'], tab){
   _mopDocs = []; _mopPending = [];
   entryPlanMode(e.plan_mode);
   entryTypesChanged();
+  entryNightShow();
   entryTab(tab === 'docs' ? 'docs' : tab === 'plan' ? 'plan' : hasInc && (tab === 'report' || !planFilled) ? 'report' : planFilled ? 'plan' : '', true);
   entryDocsLoad();
   mopDocsLoad();
@@ -267,6 +313,7 @@ function _entryPayload(){
     site_id: manual ? '' : $('wp-site').value, site_name: manual ? $('wp-site-manual').value.trim() : '',
     lead: manual && types.includes('점검') ? $('wp-lead').value.trim() : '',
     percall: $('wp-percall').checked,
+    night: $('wp-night').checked, night_from: $('wp-night-from').value, night_to: $('wp-night-to').value,
     sched_type: $('wp-sched-type').value, status: hasInc ? (st === '완료' ? '완료' : '예정') : st, memo: $('wp-purpose').value,
     worker: $('wp-worker').value.trim(), reviewer: $('wp-reviewer').value.trim(),
     impact: $('wp-impact').value, prerequisites: $('wp-prerequisites').value, mop_content: mopGet('wp-mop'),

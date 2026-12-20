@@ -17,6 +17,7 @@ from routers.incidents import PartIn, clean_parts, load_parts
 from pydantic import BaseModel
 from typing import Optional, List
 from datetime import datetime
+import re
 import uuid
 
 router = APIRouter(prefix="/api/engineers/{eng_id}/entries", tags=["entries"])
@@ -50,6 +51,9 @@ class EntryIn(BaseModel):
     site_name: Optional[str] = ""         # 사이트로 등록되지 않은 고객사 이름 (기술지원, 또는 동행 점검)
     lead: Optional[str] = ""              # 동행·대신 점검: 주 담당 엔지니어 이름 (점검인데 내 사이트가 아니고 퍼콜도 아닐 때 필수)
     percall: Optional[bool] = None        # 퍼콜(건당 유상). None = 기존 값 유지
+    night: Optional[bool] = None          # 야간·휴일 지원(결재 문서 보고서에 들어감). None = 기존 값 유지
+    night_from: Optional[str] = None      # 지원 시간 시작 "HH:MM" (None = 유지)
+    night_to: Optional[str] = None        # 지원 시간 끝 "HH:MM" (시작보다 이르면 다음 날)
     sched_type: Optional[str] = "월간"
     status: Optional[str] = "예정"
     memo: Optional[str] = ""              # 점검: 메모 / 기술지원: 작업 목적
@@ -149,6 +153,7 @@ def get_entry(eng_id: str, entry_id: str, db: Session = Depends(get_db)):
         d["device_ids"] = get_device_ids(db, inc)
         d["percall"] = bool(inc.e.percall)
         d["need_review"] = _need_review(db, eng_id, [inc.id])
+        d.update(_night_fields(inc.e))
         return d
     else:
         raise HTTPException(404, detail="일정을 찾을 수 없습니다")
@@ -156,9 +161,23 @@ def get_entry(eng_id: str, entry_id: str, db: Session = Depends(get_db)):
     if inc:
         d["types"].append(INCIDENT)
     d["percall"] = bool((sch or plan).e.percall)
+    d.update(_night_fields((sch or plan).e))
     d["device_ids"] = get_device_ids(db, sch or plan) or get_device_ids(db, inc)
     d["need_review"] = _need_review(db, eng_id, [(sch or plan).id] + ([inc.id] if inc else []))
     return d
+
+
+def _night_fields(e) -> dict:
+    return {"night": bool(e.night), "night_from": e.night_from or "", "night_to": e.night_to or ""}
+
+
+_HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+
+def _hhmm(v: str, what: str) -> str:
+    v = (v or "").strip()
+    if v and not _HHMM.match(v):
+        raise HTTPException(400, detail=f"{what}은 HH:MM 형식이어야 합니다")
+    return v
 
 
 def _need_review(db, eng_id, ids) -> bool:
@@ -277,6 +296,12 @@ def _save(db, eng_id: str, data: EntryIn, entry_id: Optional[str]):
     e.lead = lead if (is_check and not e.site_id) else ""     # 고객사 이름이 내 사이트와 같으면 내 점검
     if data.percall is not None:
         e.percall = bool(data.percall)
+    if data.night is not None:
+        e.night = bool(data.night)
+    if data.night_from is not None:
+        e.night_from = _hhmm(data.night_from, "지원 시작 시간")
+    if data.night_to is not None:
+        e.night_to = _hhmm(data.night_to, "지원 끝 시간")
     if is_check and not e.site_id and not e.lead and not e.percall:
         raise HTTPException(400, detail="내 사이트가 아닌 점검은 주 담당(동행·대신)을 적거나 '퍼콜'을 체크해야 합니다")
     if inc_only:                                         # 장애처리만: 날짜·시간 = 발생 일시, 일정 쪽 칸은 비움
@@ -325,6 +350,9 @@ def _save(db, eng_id: str, data: EntryIn, entry_id: Optional[str]):
             ev.kind = CHECK if is_check else INCIDENT if inc_only else "기술지원"
             ev.sub_type = sched_type if is_check else "" if inc_only else ",".join(supports)
             ev.site_id = site.id if site else ""
+    if e.night:                       # 야간·휴일: 비운 지원 시간은 일정 시간·장애 발생/복구 시각으로 채움 (routers/nightwork.py)
+        from routers.nightwork import fill_times
+        fill_times(e)
     db.commit()
     return {"ok": True, "id": new_id, "kind": kind, "inc_id": inc_id}
 

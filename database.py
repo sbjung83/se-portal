@@ -83,7 +83,7 @@ class Site(Base):
     created_at  = Column(DateTime, default=datetime.utcnow)
     contract_start = Column(String, default="")    # 유지보수 계약 시작일 YYYY-MM-DD
     contract_end   = Column(String, default="")    # 유지보수 계약 종료일
-    check_cycle    = Column(String, default="")    # 점검 주기: "" 없음 / 월간 / 분기 → 점검 누락 표시
+    check_cycle    = Column(String, default="")    # 옛 칸(안 씀): 점검 주기는 지원 계약으로 옮김 (마이그레이션 0024, inspection.py)
     archived       = Column(Boolean, default=False)  # 보관(계약 종료 등): 목록·선택 칸·알림에서 빠지고 데이터는 남는다
 
     engineer   = relationship("Engineer",      back_populates="sites")
@@ -164,6 +164,7 @@ class SupportContract(Base):
     end_date    = Column(String, default="")
     memo        = Column(Text, default="")
     created_at  = Column(String, default="")
+    check_cycle = Column(String, default="", server_default="")   # 점검 주기 "" 없음 / 월간 / 분기 → 점검 이행 판정 (inspection.py)
     links       = relationship("SupportContractDevice", cascade="all, delete", back_populates="contract")
 
 
@@ -325,6 +326,12 @@ class Entry(Base):
     prevention    = Column(Text, default="")
     parts         = Column(Text, default="")                 # 사용(교체) 파트 JSON [{name, part_no, qty, old_sn, new_sn, note}]
     inc_created   = Column(String, default="")
+    # 야간·휴일 지원 (결재 문서 '야간·휴일 지원 보고서', routers/nightwork.py) — 입력 창에서 체크, 지원 시간은 시작~끝 "HH:MM"
+    night         = Column(Boolean, default=False, server_default="0")
+    night_from    = Column(String, default="", server_default="")
+    night_to      = Column(String, default="", server_default="")   # 시작보다 이르면 다음 날(자정 넘김)
+    night_content = Column(Text, default="", server_default="")     # 보고서 '지원 내용' (비면 제목)
+    night_sales   = Column(String, default="", server_default="")   # 보고서 '담당영업'
     site          = relationship("Site", back_populates="entries")
 
 # ── 사이트 이슈 ───────────────────────────────
@@ -922,6 +929,15 @@ class WeeklyRemark(Base):
     row_key     = Column(String, nullable=False)               # "YYYY-MM-DD|고객사"
     text        = Column(Text, default="")
 
+class NightReport(Base):
+    """야간·휴일 지원 보고서 — 엔지니어·달마다 1건: 작성일·비고 (줄은 entries.night 인 입력)."""
+    __tablename__ = "night_reports"
+    id          = Column(String, primary_key=True)
+    engineer_id = Column(String, ForeignKey("engineers.id"), nullable=False, index=True)
+    month       = Column(String, nullable=False, index=True)   # "YYYY-MM"
+    written     = Column(String, default="")                   # 작성일 "YYYY-MM-DD" (비면 내려받는 날)
+    remark      = Column(Text, default="")
+
 class WeeklyRowEdit(Base):
     """주간보고서 지원 내역을 직접 고친 칸 — 엔지니어·주·줄(날짜|고객사)·칸(summary/parts/workers)마다 1건.
     자동 내용으로 되돌리면 지운다. summary·parts 는 줄바꿈으로 나눈 여러 줄."""
@@ -1185,6 +1201,7 @@ class Schedule(_View):
     end_date    = _F("end_date")
     lead        = _F("lead")             # 동행·대신 점검이면 주 담당(그 사이트 담당) 엔지니어 이름 (site_id 없음, 고객사 = customer)
     lead_kind   = property(lambda self: lead_kind(self.e))           # '동행' / '대신' / ''
+    night       = _F("night")            # 야간·휴일 지원 (routers/nightwork.py)
     percall     = _F("percall")          # 퍼콜(건당 유상) — 사이트 없이 고객사 이름만으로도 저장
     customer    = _F("customer")
     site        = property(lambda self: self.e.site)
@@ -1216,6 +1233,7 @@ class WorkPlan(_View):
     mop_content   = _F("mop_content")
     verification  = _F("verification")
     percall       = _F("percall")
+    night         = _F("night")
     rollback_plan = _F("rollback_plan")
     plan_mode     = _F("plan_mode")
 
@@ -1244,6 +1262,7 @@ class Incident(_View):
     recovered_at = _F("recovered_at")
     worker       = _F("inc_worker")
     percall      = _F("percall")
+    night        = _F("night")
     symptom      = _F("symptom")
     cause        = _F("cause")
     action       = _F("action")
@@ -1357,6 +1376,8 @@ def detach_incident(db, inc: Incident) -> Incident:
               status="완료" if e.inc_status == "완료" else "예정", is_check=False, has_plan=False, support="",
               site_id=e.site_id, customer=e.customer, inc_severity=e.inc_severity, inc_status=e.inc_status)
     for k in INC_COLS:
+        setattr(n, k, getattr(e, k))
+    for k in ("night", "night_from", "night_to", "night_content", "night_sales"):   # 야간·휴일 표시도 따라감 (부르는 쪽이 원래 입력을 곧 지우므로 두 번 세지 않음)
         setattr(n, k, getattr(e, k))
     db.add(n)
     _split_when(n, (e.occurred_at or "")[:16])

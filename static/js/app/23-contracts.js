@@ -3,6 +3,7 @@
 // ── 지원 계약 (사이트 상세 '지원 계약' 탭, routers/contracts.py · support.py) ──────────────
 // 종류: 워런티(신규 납품) / 백계약(파트만 벤더 계약) / 자체 유지보수(자체 부품). 계약마다 장비 여러 대.
 // 장비의 '지금 지원' = 기간 안 계약 중 가장 늦게 끝나는 것 → 없으면 최근에 끝난 계약 → 계약이 없으면 워런티 만료일 칸.
+// 점검 주기(check_cycle 월간/분기)를 고른 계약 = 점검 이행 판정 기준 (inspection.py, 30-inspection.js).
 const SUP_KINDS = ['워런티', '백계약', '자체 유지보수'];
 const SUP_CLS = {'워런티': 'b-blue', '백계약': 'b-purple', '자체 유지보수': 'b-green'};
 const _supShort = k => k === '자체 유지보수' ? '자체' : (k || '');
@@ -46,11 +47,11 @@ function drawContracts(){
     : c.days < 0 ? '<span class="badge b-red">만료</span>'
     : c.days <= 90 ? `<span class="badge ${c.days <= 30 ? 'b-red' : 'b-amber'}">D-${c.days}</span>` : `<span class="dev-muted">D-${c.days}</span>`;
   el.innerHTML = `<div class="dev-wrap"><table class="dev-tbl">
-    <colgroup><col style="width:96px"><col style="width:22%"><col style="width:20%"><col style="width:11%"><col style="width:16%"><col style="width:72px"><col><col style="width:62px"></colgroup>
+    <colgroup><col style="width:140px"><col style="width:20%"><col style="width:20%"><col style="width:11%"><col style="width:16%"><col style="width:72px"><col><col style="width:62px"></colgroup>
     <thead><tr><th>종류</th><th>계약명</th><th>계약처 · 계약번호</th><th>지원 수준</th><th>기간</th><th>남은 기간</th><th>장비</th><th class="act-h r">관리</th></tr></thead><tbody>
     ${list.map(c => { const names = c.device_ids.map(devName).filter(Boolean);
       return `<tr class="clickable${c.renewed || (c.days !== null && c.days < 0) ? ' ct-past' : ''}" onclick="openContract('${c.id}')">
-      <td><span class="badge ${SUP_CLS[c.kind] || 'b-gray'}">${esc(c.kind)}</span></td>
+      <td><span class="badge ${SUP_CLS[c.kind] || 'b-gray'}">${esc(c.kind)}</span>${c.check_cycle ? ` <span class="badge b-gray" title="${esc(c.check_cycle)} 점검 계약 (사이트 관리 '점검 이행')">${esc(c.check_cycle)}</span>` : ''}</td>
       <td class="dev-name" title="${esc(c.title + (c.memo ? '\n' + c.memo : ''))}">${c.title ? esc(c.title) : none}</td>
       <td title="${esc([c.vendor, c.contract_no].filter(Boolean).join(' · '))}">${esc([c.vendor, c.contract_no].filter(Boolean).join(' · ')) || none}</td>
       <td title="${esc(c.sla)}">${c.sla ? esc(c.sla) : none}</td>
@@ -82,7 +83,7 @@ function openContract(id){
   $('ct-kind').value = c ? c.kind : '워런티';
   $('ct-name').value = c ? c.title : ''; $('ct-vendor').value = c ? c.vendor : ''; $('ct-no').value = c ? c.contract_no : '';
   $('ct-start').value = c ? c.start_date : ''; $('ct-end').value = c ? c.end_date : ''; $('ct-sla').value = c ? c.sla : '';
-  $('ct-memo').value = c ? c.memo : ''; $('ct-dev-q').value = '';
+  $('ct-memo').value = c ? c.memo : ''; $('ct-dev-q').value = ''; $('ct-cycle').value = c ? c.check_cycle || '' : '';
   _ctSel = new Set(c ? c.device_ids : []);
   $('ct-del').style.display = c ? '' : 'none';
   contractKindChanged(); _ctDrawDevs();
@@ -105,19 +106,19 @@ function ctDevToggle(id){ _ctSel.has(id) ? _ctSel.delete(id) : _ctSel.add(id); _
 async function saveContract(){
   const id = $('ct-id').value, body = {kind: $('ct-kind').value, title: $('ct-name').value.trim(), vendor: $('ct-vendor').value.trim(),
     contract_no: $('ct-no').value.trim(), sla: $('ct-sla').value.trim(), start_date: $('ct-start').value, end_date: $('ct-end').value,
-    memo: $('ct-memo').value, device_ids: [..._ctSel]};
+    memo: $('ct-memo').value, check_cycle: $('ct-cycle').value, device_ids: [..._ctSel]};
   if(!body.end_date){ toast('종료일(만료일)을 입력하세요'); return; }
   try { await _apiSend(id ? 'PUT' : 'POST', `/api/engineers/${ENG_ID}/sites/${currentSiteId}/contracts${id ? '/' + id : ''}`, body); }
   catch(e){ toast(e.message); return; }
   closeModal('modal-contract'); toast('저장했습니다');
-  await loadDevices(); loadContracts();   // 장비의 지원 칸·워런티 만료일도 바뀜
+  await loadDevices(); loadContracts(); _refreshDash();   // 장비의 지원 칸·워런티 만료일, 사이트 점검 주기·누락도 바뀜
 }
 async function deleteContract(id){
   id = id || $('ct-id').value;
   const c = _ctData.contracts.find(x => x.id === id);
   if(!c || !confirm(`'${c.title || c.kind}' 계약을 삭제할까요?\n장비는 그대로 남습니다.`)) return;
   try { await _apiSend('DELETE', `/api/engineers/${ENG_ID}/sites/${currentSiteId}/contracts/${id}`); } catch(e){ toast(e.message); return; }
-  closeModal('modal-contract'); await loadDevices(); loadContracts();
+  closeModal('modal-contract'); await loadDevices(); loadContracts(); _refreshDash();
 }
 
 

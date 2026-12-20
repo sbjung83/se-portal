@@ -155,13 +155,13 @@ function buildSvcEntries(scheds, plans, incs, schedPlans = []){
   scheds.forEach(c => {
     const extra = (Array.isArray(c.extra_types) ? c.extra_types : String(c.extra_types || '').split(',')).filter(Boolean);
     const lp = planOf[c.id];                          // 점검에 함께 체크한 지원(작업자·작업 내용)
-    add({id: c.id, kinds: ['점검', ...extra], date: c.sched_date, site: c.site_name, lead: c.lead || '', lead_kind: c.lead_kind || '', percall: !!c.percall, title: c.title, sub: '',
+    add({id: c.id, kinds: ['점검', ...extra], date: c.sched_date, site: c.site_name, lead: c.lead || '', lead_kind: c.lead_kind || '', percall: !!c.percall, night: !!c.night, title: c.title, sub: '',
          worker: lp ? lp.worker : '', status: c.status, stCls: WP_ST_CLS[c.status] || 'b-gray', inc: null,
          text: [c.site_name, c.title, c.memo, lp && lp.purpose, lp && lp.worker, c.lead ? (c.lead_kind || '동행') + ' ' + c.lead : '', c.percall ? '퍼콜' : ''].join(' ')});
   });
   plans.forEach(p => {
     if(p.from_schedule || byId[p.id]) return;          // 점검 줄에 이미 합쳐짐
-    add({id: p.id, kinds: _wpTypes(p), date: p.work_date, site: p.site, title: p.title, sub: '', percall: !!p.percall,
+    add({id: p.id, kinds: _wpTypes(p), date: p.work_date, site: p.site, title: p.title, sub: '', percall: !!p.percall, night: !!p.night,
          worker: p.worker, status: p.status, stCls: WP_ST_CLS[p.status] || 'b-gray', inc: null,
          text: [p.site, p.title, p.purpose, p.worker, p.percall ? '퍼콜' : ''].join(' ')});
   });

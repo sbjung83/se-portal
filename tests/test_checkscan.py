@@ -71,7 +71,7 @@ def test_year_from_month():
 
 
 def test_run_puts_on_nas_and_deletes_from_printer(db, eng, make_site):
-    make_site("가나 병원", check_cycle="월간")
+    make_site("가나 병원")
     make_site("보관 사이트", archived=True)
     old = NOW - timedelta(hours=2)
     share = FakeShare({
@@ -138,7 +138,9 @@ def test_bad_pdf_skipped(db, eng, make_site):
 
 
 def test_site_api_upload_list_delete(db, eng, make_site, monkeypatch):
-    s = make_site("가나병원", check_cycle="분기")
+    s = make_site("가나병원")
+    db.add(database.SupportContract(id="c-q", site_id=s.id, kind="자체 유지보수", check_cycle="분기", end_date="2099-12-31"))
+    db.commit()                                                     # 점검표 띠 칸은 계약의 점검 주기를 따름
     nas = FakeNas()
     monkeypatch.setattr(cs, "open_nas", lambda st: nas)
 

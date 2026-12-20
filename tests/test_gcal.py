@@ -258,7 +258,10 @@ def test_substitute_inspection_covers_owner_site(db, eng, linked, other):
     from database import Site
     from routers import sites as sites_r
     owner_site = db.query(Site).filter(Site.engineer_id == other.id).one()
-    owner_site.check_cycle = "월간"
+    import uuid
+    from database import SupportContract
+    db.add(SupportContract(id=str(uuid.uuid4()), site_id=owner_site.id, kind="자체 유지보수", check_cycle="월간",
+                           start_date="2026-01-01", end_date="2027-12-31"))     # 점검 주기는 지원 계약에 (inspection.py)
     db.commit()
     assert sites_r.check_missing(owner_site, "2026-12-06") == "12월"
     run(db, eng, ev("e1", "[점검] 다라병원 - 테스터", "2026-12-02"))

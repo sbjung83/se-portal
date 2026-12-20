@@ -4,7 +4,8 @@ from sqlalchemy.orm import Session
 from database import get_db, Site, Device, Schedule, Issue, WorkPlan, Incident, Project, User, WeeklySubmission, VulnIssue
 from datetime import datetime, timedelta, date
 from routers.technotes import support_only
-from routers.sites import check_missing, contract_days, CONTRACT_WARN
+from routers.sites import contract_days, CONTRACT_WARN
+import inspection
 from routers.projects import _docs
 from routers import gcal, licenses, vulns, issuedocs, testvm
 import eos_match
@@ -171,10 +172,13 @@ def _todo(db, eng_id, sites, today):
         for w, name in weeks:
             if w not in mine:
                 add(f"weekly_{w}", f"{name} 주간보고서 미제출", 1, f"{w[5:].replace('-', '/')} 주", "weekly-report", w)
-    # 4) 사이트: 이번 달·분기 점검 일정 없음 / 계약 종료 임박
-    miss = [(s.name, check_missing(s, today)) for s in sites]
-    miss = [x for x in miss if x[1]]
+    # 4) 사이트: 이번 달·분기 점검 일정 없음 / 지난 기간 점검 누락(최근 12개월, 완료 기준) / 계약 종료 임박 — inspection.py
+    ins = [(s.name, inspection.site_status(s, today)) for s in sites if not s.archived]
+    miss = [(n, x["missing"]) for n, x in ins if x["missing"]]
     add("check_missing", "점검 일정 누락", len(miss), ", ".join(f"{n}({p})" for n, p in miss[:3]) + (" 외" if len(miss) > 3 else ""), "sites", "check_missing")
+    late = [(n, x["late"]) for n, x in ins if x["late"]]
+    add("check_late", "지난 점검 누락", sum(len(l) for _, l in late),
+        ", ".join(f"{n}({l[-1]['label']}{' 외' if len(l) > 1 else ''})" for n, l in late[:3]) + (" 외" if len(late) > 3 else ""), "sites", "check")
     due = sorted((contract_days(s), s.name) for s in sites if not s.archived and contract_days(s) is not None and contract_days(s) <= CONTRACT_WARN)
     add("contract_due", "계약 종료·임박", len(due), ", ".join(f"{n} {'D-' + str(d) if d >= 0 else '종료'}" for d, n in due[:3]) + (" 외" if len(due) > 3 else ""), "sites", "contract_due")
     # 5) 프로젝트 관련(산출물 미제출·이번 달 마감)은 프로젝트 현황 카드의 '확인할 것'(_project_todo)

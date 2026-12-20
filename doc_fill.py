@@ -201,6 +201,43 @@ def _col_num(letters: str) -> int:
     return n
 
 
+def _col_letters(n: int) -> str:
+    s = ""
+    while n > 0:
+        n, r = divmod(n - 1, 26)
+        s = chr(65 + r) + s
+    return s
+
+
+def xlsx_view_top(data: bytes) -> bytes:
+    """틀 고정 아래 칸이 아래로 스크롤된 채 저장된 양식이면 고정 바로 아래 줄부터 보이게 고친다.
+    (엑셀은 저장된 스크롤 위치(pane topLeftCell)로 열어서, 위쪽에 채운 줄이 가려져 빈 문서처럼 보였음)"""
+    zf = zipfile.ZipFile(io.BytesIO(data))
+    changed = {}
+    for part in _sheet_parts(zf).values():
+        if not part or part not in zf.namelist():
+            continue
+        root = _parse(zf.read(part))
+        hit = False
+        for sv in root.iter(S + "sheetView"):
+            pane = sv.find(S + "pane")
+            if pane is None or pane.get("state") not in ("frozen", "frozenSplit"):
+                continue
+            m = _REF.match(sv.get("topLeftCell") or "A1") or _REF.match("A1")
+            col = _col_num(m.group(1)) + int(float(pane.get("xSplit") or 0))
+            row = int(m.group(2)) + int(float(pane.get("ySplit") or 0))
+            ref = f"{_col_letters(col)}{row}"
+            pane.set("topLeftCell", ref)
+            for sel in sv.findall(S + "selection"):          # 고정 아래 칸의 선택도 첫 칸으로 (화면 밖 칸이 선택돼 있지 않게)
+                if sel.get("pane") == pane.get("activePane"):
+                    sel.set("activeCell", ref)
+                    sel.set("sqref", ref)
+            hit = True
+        if hit:
+            changed[part] = _dump(root)
+    return _rewrite(zf, changed) if changed else data
+
+
 def _sheet_parts(zf: zipfile.ZipFile) -> dict:
     """시트 이름 → 압축 안의 경로."""
     wb = _parse(zf.read("xl/workbook.xml"))

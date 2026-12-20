@@ -869,9 +869,11 @@ body{font-family:"Pretendard Variable",Pretendard,-apple-system,BlinkMacSystemFo
 .en-plan{border:1px solid var(--slate-200);border-radius:10px;background:#fff;margin-bottom:4px}
 .en-type-inc input{accent-color:var(--red-600)}
 .en-type-inc:has(input:checked){border-color:#ef4444;background:var(--red-50);color:#b91c1c}
-/* 퍼콜: 구분이 아니라 따로 붙는 표시 — 구분 체크들과 떨어뜨려 둠 */
-.en-type-pc{margin-left:10px;position:relative}
-.en-type-pc::before{content:"";position:absolute;left:-10px;top:6px;bottom:6px;border-left:1px solid var(--line-strong)}
+/* 퍼콜·야간·휴일: 구분이 아니라 따로 붙는 표시 — 묶음(en-flags)으로 구분 체크들과 떨어뜨려 두고, 줄이 넘치면 함께 내려감 */
+.en-flags{display:inline-flex;gap:8px;margin-left:10px;position:relative}
+.en-flags::before{content:"";position:absolute;left:-10px;top:6px;bottom:6px;border-left:1px solid var(--line-strong)}
+.en-flags .en-type{padding:7px 11px}
+#wp-night-row .en-days input{flex:0 0 170px}
 .en-type-pc input{accent-color:var(--amber-600)}
 .en-type-pc:has(input:checked){border-color:var(--amber-600);background:var(--amber-50);color:var(--amber-700)}
 .en-tabs{display:flex;align-items:center;gap:6px;padding:8px 10px;background:var(--slate-50);border-radius:10px}
@@ -1108,6 +1110,13 @@ tr.done .inc-down{color:var(--slate-500)}
 .lab-log-all{display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;color:var(--slate-600);margin:8px 2px}
 .ex-head-t{font-size:13px;color:var(--slate-900)}
 .car-tbl input.car-diff{color:var(--blue-700);font-weight:600}
+/* 야간·휴일 지원 보고서 (결재 문서 탭) — 입력 칸 모양은 car-tbl 을 그대로 씀 */
+.nw-kind{font-size:11.5px;color:var(--slate-500);margin-top:2px}
+.nw-time{display:flex;align-items:center;gap:4px}
+.nw-time input{width:auto;flex:1;min-width:0}
+.car-tbl textarea.nw-content{width:100%;padding:5px 7px;border:1px solid transparent;border-radius:5px;background:transparent;font-size:13px;font-family:inherit;color:var(--slate-900);resize:vertical;min-height:30px}
+.car-tbl textarea.nw-content:hover{border-color:var(--slate-300);background:#fff}
+.car-tbl textarea.nw-content:focus{outline:none;border-color:var(--brand);background:#fff}
 
 /* ── OS EOS 현황 ── */
 .eos-info{display:flex;align-items:center;gap:14px;border:1px solid var(--line-strong);background:var(--slate-50);padding:10px 14px;margin-bottom:14px}
@@ -2100,3 +2109,17 @@ td,.wk-time,.dash-range,.dp-pct{font-variant-numeric:tabular-nums}
 
 /* 점검·지원·장애: 메뉴는 하나, 기술지원·장애처리·전체 이력 메뉴는 숨기고 화면 위 탭(.svc-tabs)으로 옮겨 다님 */
 .nav-item[data-svc-sub]{display:none}
+.en-hint.nw-sug{color:var(--amber-700);font-weight:600}
+/* 사이트 관리 '점검 이행' (30-inspection.js) — 칸 색은 상태만: 완료 초록·예정 파랑·누락 빨강·일정 없음 주황·계약 밖 회색 */
+.ins-tbl{table-layout:fixed}
+.ins-tbl td.ins-c{font-size:12px;font-weight:600;white-space:nowrap;cursor:pointer;font-variant-numeric:tabular-nums}
+.ins-tbl td.ins-c:hover{background:var(--slate-100)}
+.ins-done{color:var(--green-600)}
+.ins-plan{color:var(--blue-600)}
+.ins-miss{color:var(--red-600);background:var(--red-50)}
+.ins-none{color:var(--amber-700)}
+.ins-tbl td.ins-out{color:var(--slate-300);background:var(--slate-50);cursor:default}
+.ins-tbl td.ins-out:hover{background:var(--slate-50)}
+.ins-tbl th.ins-cur{color:var(--accent)}
+.ins-tbl td.ins-cur{box-shadow:inset 0 0 0 2px var(--blue-200)}
+.ins-tbl td.ins-c{padding-left:2px;padding-right:2px}

@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
 <title>SE Portal</title>
-<link rel="stylesheet" href="/static/css/style.css?v=162">
+<link rel="stylesheet" href="/static/css/style.css?v=165">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/9.1.2/marked.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/highlight.min.js"></script>
@@ -255,6 +255,7 @@
     <div class="page" id="page-sites">
       <div class="wr-top">
         <div class="page-title">사이트</div>
+        <div class="svh-tabs" id="site-view-tabs"><button class="svh-tab active" data-v="list" onclick="siteView('list')">사이트 목록</button><button class="svh-tab" data-v="insp" onclick="siteView('insp')" title="점검 주기(월간·분기)를 정한 지원 계약별로 달·분기마다 점검을 완료했는지">점검 이행</button></div>
         <input type="text" id="site-search" class="st-search" placeholder="사이트명 · 위치 · 담당자 · 메모 검색">
         <div class="rk-findbox rk-findall">
           <button class="btn" id="rk-gbtn" onclick="rkFindOpen()" title="모든 사이트에서 장비가 어느 랙에 있는지 찾기 (시스템명 · S/N)">장비 위치 찾기</button>
@@ -265,10 +266,27 @@
         <button class="btn" onclick="exportSites()" title="사이트 목록과 전체 장비(워런티·OS 지원 종료 포함)를 엑셀로 내려받기">엑셀 내려받기</button>
         <button class="btn btn-primary" onclick="openAddSite()">+ 사이트 추가</button>
       </div>
-      <div class="wr-sum" id="site-summary"></div>
-      <div class="wr-box">
-        <div class="wr-box-head"><span>사이트 목록</span><span class="wr-box-sub" id="site-list-sub"></span></div>
-        <div id="site-list"></div>
+      <div id="site-pane-list">
+        <div class="wr-sum" id="site-summary"></div>
+        <div class="wr-box">
+          <div class="wr-box-head"><span>사이트 목록</span><span class="wr-box-sub" id="site-list-sub"></span></div>
+          <div id="site-list"></div>
+        </div>
+      </div>
+      <!-- 점검 이행 (30-inspection.js, routers/sites.py inspection_year, inspection.py) -->
+      <div id="site-pane-insp" style="display:none">
+        <div class="wr-top">
+          <div class="wr-nav">
+            <button class="btn btn-sm" onclick="insMove(-1)" title="이전 해">◀</button>
+            <span id="ins-year" class="lv-year sv-month" title="눌러서 년도 고르기" onclick="ymPick(this, _insYear, v => { _insYear = v; renderInspection(); })"></span>
+            <button class="btn btn-sm" onclick="insMove(1)" title="다음 해">▶</button>
+          </div>
+        </div>
+        <div class="wr-sum" id="ins-summary"></div>
+        <div class="wr-box">
+          <div class="wr-box-head"><span>점검 이행</span><span class="wr-box-sub" id="ins-sub"></span></div>
+          <div id="ins-table"></div>
+        </div>
       </div>
     </div>
 
@@ -802,6 +820,7 @@
           <button class="svh-tab" data-doc="car" onclick="docTab('car')">차량 운행 일지</button>
           <button class="svh-tab" data-doc="repair" onclick="docTab('repair')">법인차량 점검 품의서</button>
           <button class="svh-tab" data-doc="expense" onclick="docTab('expense')">개인 경비</button>
+          <button class="svh-tab" data-doc="night" onclick="docTab('night')">야간·휴일 지원</button>
         </div>
       </div>
 
@@ -880,6 +899,31 @@
           <div id="ex-list"></div>
         </div>
         <datalist id="ex-contents"><option>식대</option><option>음료</option><option>주차비</option><option>숙박비</option><option>유류비</option><option>통행료</option><option>교통비</option><option>소모품</option></datalist>
+      </div>
+      <div id="doc-pane-night" style="display:none">
+        <div class="wr-top">
+          <div class="wr-nav">
+            <button class="btn btn-sm" onclick="nwMove(-1)" title="이전 달">◀</button>
+            <span id="nw-month" class="lv-year sv-month" style="min-width:110px" title="눌러서 년도·월 고르기" onclick="ymPick(this, _nwYM, v => { _nwYM = v; renderNightWork(); })"></span>
+            <button class="btn btn-sm" onclick="nwMove(1)" title="다음 달">▶</button>
+          </div>
+          <span style="flex:1"></span>
+          <button class="btn btn-primary" onclick="nwDownload()">엑셀 내려받기</button>
+        </div>
+        <div class="ex-head">
+          <label>작성일 <input type="date" id="nw-written" onchange="nwSaveReport()"></label>
+          <span class="doc-hint" style="margin:0">비워 두면 내려받는 날 · 줄은 점검·기술지원·장애 입력 창에서 <b>야간·휴일</b>을 체크한 건입니다</span>
+        </div>
+        <div class="wr-sum" id="nw-summary"></div>
+        <div id="nw-suggest"></div>
+        <div class="wr-box">
+          <div class="wr-box-head"><span id="nw-title">지원 내역</span><span class="wr-box-sub" id="nw-sub"></span></div>
+          <div id="nw-list"></div>
+        </div>
+        <div class="wr-box">
+          <div class="wr-box-head"><span>비고</span><span class="wr-box-sub">양식 아래 비고 칸에 들어갑니다 (자동 저장)</span></div>
+          <textarea id="nw-remark" class="wr-text" style="min-height:90px" oninput="nwRemarkInput()"></textarea>
+        </div>
       </div>
       <div id="doc-pane-repair" style="display:none">
         <div class="wr-top">
@@ -1194,12 +1238,11 @@
       <div class="form-row"><label>담당자</label><input type="text" id="s-mgr"></div>
     </div>
     <div class="form-row"><label>연락처</label><input type="text" id="s-contact"></div>
-    <div class="grid3">
+    <div class="grid2">
       <div class="form-row"><label>유지보수 계약 시작</label><input type="date" id="s-cstart"></div>
       <div class="form-row"><label>계약 종료</label><input type="date" id="s-cend"></div>
-      <div class="form-row"><label>점검 주기</label><select id="s-cycle"><option value="">없음</option><option>월간</option><option>분기</option></select></div>
     </div>
-    <div class="form-desc">점검 주기를 정하면 이번 달(분기)에 점검 일정이 없을 때 '점검 누락'으로 알려 줍니다. 계약 종료 60일 전부터 '확인할 것'에 표시합니다.</div>
+    <div class="form-desc">계약 종료 60일 전부터 '확인할 것'에 표시합니다. 월간·분기 점검 주기는 사이트 상세 '지원 계약' 탭의 계약마다 정합니다(장비별로 나눌 수 있음).</div>
     <div class="form-row"><label>메모</label><textarea id="s-memo"></textarea></div>
     <label class="nt-chk" id="s-archived-row" style="display:none"><input type="checkbox" id="s-archived"> 보관 — 목록·사이트 선택 칸·알림에서 빼기 (데이터는 남음)</label>
     <div class="form-actions">
@@ -1639,7 +1682,7 @@
     <div class="en-review" id="wp-review-note" style="display:none"><b>내용 확인</b> 구글 캘린더에서 가져온 일정입니다. 제목(주간보고서 지원요약에 들어감)과 내용을 확인·수정하고 <b>저장</b>하면 확인된 것으로 바뀌고, 그 뒤로는 캘린더가 내용을 덮어쓰지 않습니다.</div>
 
     <div class="form-section">
-      <div class="form-row"><label>구분 * <span class="en-hint">여러 개 선택 가능 · 주간보고서에서 체크한 구분마다 1건씩 집계</span></label>
+      <div class="form-row"><label>구분 * <span class="en-hint">여러 개 선택 가능 · 주간보고서에서 체크한 구분마다 1건씩 집계</span><span class="en-hint nw-sug" id="wp-night-sug" style="display:none"></span></label>
         <div class="en-types" id="wp-types">
           <label class="en-type"><input type="checkbox" value="점검" onchange="entryTypesChanged()"><span>점검</span></label>
           <label class="en-type"><input type="checkbox" value="기술지원" onchange="entryTypesChanged()"><span>기술지원</span></label>
@@ -1649,7 +1692,10 @@
           <label class="en-type"><input type="checkbox" value="이전" onchange="entryTypesChanged()"><span>이전</span></label>
           <label class="en-type"><input type="checkbox" value="실사" onchange="entryTypesChanged()"><span>실사</span></label>
           <label class="en-type"><input type="checkbox" value="기타" onchange="entryTypesChanged()"><span>기타</span></label>
-          <label class="en-type en-type-pc" title="건당 유상 지원(퍼콜) — 구분과 함께 붙는 표시. 점검도 사이트 없이 고객사 이름만으로 저장됩니다"><input type="checkbox" id="wp-percall" onchange="entryTypesChanged()"><span>퍼콜</span></label>
+          <span class="en-flags">
+            <label class="en-type en-type-pc" title="건당 유상 지원(퍼콜) — 구분과 함께 붙는 표시. 점검도 사이트 없이 고객사 이름만으로 저장됩니다"><input type="checkbox" id="wp-percall" onchange="entryTypesChanged()"><span>퍼콜</span></label>
+            <label class="en-type en-type-pc" title="야간·주말·공휴일에 한 지원 — 결재 문서 '야간·휴일 지원' 보고서에 들어갑니다"><input type="checkbox" id="wp-night" onchange="entryNightShow()"><span>야간·휴일</span></label>
+          </span>
         </div>
       </div>
       <div class="grid2">
@@ -1675,14 +1721,16 @@
         </div></div>
       <div class="grid3">
         <div class="form-row"><label><span id="wp-day-lbl">날짜</span> *<span class="en-hint" id="wp-end-hint"> · 여러 날이면 끝나는 날도</span></label>
-          <div class="en-days"><input type="date" id="wp-day" onchange="entrySyncOccurred()"><span id="wp-end-wrap"><span class="en-days-sep">~</span><input type="date" id="wp-end" title="여러 날 일정의 마지막 날 (하루면 비워 둠) — 주간보고서 지원일자가 '11/30~12/01'로 들어갑니다"></span></div></div>
-        <div class="form-row"><label><span id="wp-time-lbl">시간</span> <span class="en-hint">선택</span></label><input type="time" id="wp-time" onchange="entrySyncOccurred()"></div>
+          <div class="en-days"><input type="date" id="wp-day" onchange="entrySyncOccurred(); entryNightShow()"><span id="wp-end-wrap"><span class="en-days-sep">~</span><input type="date" id="wp-end" title="여러 날 일정의 마지막 날 (하루면 비워 둠) — 주간보고서 지원일자가 '11/30~12/01'로 들어갑니다"></span></div></div>
+        <div class="form-row"><label><span id="wp-time-lbl">시간</span> <span class="en-hint">선택</span></label><input type="time" id="wp-time" onchange="entrySyncOccurred(); entryNightShow()"></div>
         <div class="form-row" id="wp-status-row"><label>상태 <span class="en-hint" id="wp-status-hint"></span></label><select id="wp-status"><option>예정</option><option>완료</option></select></div>
       </div>
+      <div class="form-row" id="wp-night-row" style="display:none"><label>야간·휴일 지원 시간 <span class="en-hint">결재 문서 '야간·휴일 지원' 보고서의 지원 시간 · 끝이 시작보다 이르면 다음 날</span></label>
+        <div class="en-days"><input type="time" id="wp-night-from" oninput="entryNightHours()"><span class="en-days-sep">~</span><input type="time" id="wp-night-to" oninput="entryNightHours()"><span class="en-hint" id="wp-night-h" style="margin-left:10px"></span></div></div>
       <div class="grid-auto">
         <div class="form-row"><label>작업자</label><input type="text" id="wp-worker" placeholder="예: 홍길동, 이순신"></div>
         <div class="form-row" id="wp-reviewer-row"><label>결재자/공유자</label><input type="text" id="wp-reviewer" placeholder="예: 김팀장"></div>
-        <div class="form-row" id="wp-sched-type-row"><label>점검 유형</label><select id="wp-sched-type"><option>월간</option><option>분기</option><option>특별</option></select></div>
+        <div class="form-row" id="wp-sched-type-row"><label>점검 유형<span class="en-hint nw-sug" id="wp-sched-hint"></span></label><select id="wp-sched-type" onchange="entryCycleHint()"><option>월간</option><option>분기</option><option>특별</option></select></div>
       </div>
       <div class="form-row" id="wp-purpose-row" style="margin-bottom:0"><label>작업 내용 / 메모 <span class="en-hint">구글 캘린더의 설명이 들어오는 칸 (제목은 설명의 첫 줄)</span></label><textarea id="wp-purpose" style="min-height:64px" placeholder="무슨 작업을 하는지 적습니다. 여러 줄이면 줄마다 한 항목으로 봅니다."></textarea></div>
     </div>
@@ -1846,6 +1894,8 @@
       <div class="form-row"><label>지원 수준</label><input type="text" id="ct-sla" list="ct-sla-list" placeholder="예: 24x7 4시간, NBD"><datalist id="ct-sla-list"><option value="24x7 4시간"><option value="9x5 NBD"><option value="NBD"><option value="파트만"></datalist></div>
     </div>
     <div class="en-hint" id="ct-kind-hint" style="margin:-4px 0 10px"></div>
+    <div class="form-row"><label>점검 주기 <span class="en-hint">월간·분기 점검을 하는 계약이면 고름 — 사이트 관리 '점검 이행'·누락 알림의 기준 (월간과 분기는 따로 셈)</span></label>
+      <select id="ct-cycle" style="max-width:200px"><option value="">없음</option><option>월간</option><option>분기</option></select></div>
     <div class="form-row"><label>대상 장비 <span class="en-hint" id="ct-dev-cnt"></span></label>
       <input type="search" id="ct-dev-q" class="en-devq" placeholder="장비명 · 모델 · S/N 찾기" oninput="_ctDrawDevs()" style="margin-bottom:6px">
       <div class="en-devlist" id="ct-dev-list" style="max-height:240px"></div></div>
@@ -2403,35 +2453,36 @@
 <div class="toast" id="toast"></div>
 
 <!-- 화면 스크립트: static/js/app/ 를 번호 순서대로 (일반 script — 전역 함수 공유, 99-boot 가 마지막). 바꾸면 v 를 함께 올린다 -->
-<script src="/static/js/app/01-core.js?v=258"></script>
-<script src="/static/js/app/02-dashboard.js?v=258"></script>
-<script src="/static/js/app/03-checklist.js?v=258"></script>
-<script src="/static/js/app/04-sites.js?v=258"></script>
-<script src="/static/js/app/05-svc-common.js?v=258"></script>
-<script src="/static/js/app/06-entry.js?v=258"></script>
-<script src="/static/js/app/07-incidents.js?v=258"></script>
-<script src="/static/js/app/08-svc-history.js?v=258"></script>
-<script src="/static/js/app/09-weekly.js?v=258"></script>
-<script src="/static/js/app/10-schedules.js?v=258"></script>
-<script src="/static/js/app/11-projects.js?v=258"></script>
-<script src="/static/js/app/12-technotes.js?v=258"></script>
-<script src="/static/js/app/13-gcal.js?v=258"></script>
-<script src="/static/js/app/14-admin.js?v=258"></script>
-<script src="/static/js/app/15-lab.js?v=258"></script>
-<script src="/static/js/app/16-docs.js?v=258"></script>
-<script src="/static/js/app/17-eos.js?v=258"></script>
-<script src="/static/js/app/18-licenses.js?v=258"></script>
-<script src="/static/js/app/19-project-detail.js?v=258"></script>
-<script src="/static/js/app/20-san.js?v=258"></script>
-<script src="/static/js/app/21-team-report.js?v=258"></script>
-<script src="/static/js/app/22-racks.js?v=258"></script>
-<script src="/static/js/app/23-contracts.js?v=258"></script>
-<script src="/static/js/app/24-rack-print.js?v=258"></script>
-<script src="/static/js/app/25-vulns.js?v=258"></script>
-<script src="/static/js/app/26-testvm.js?v=258"></script>
-<script src="/static/js/app/27-issuedocs.js?v=258"></script>
-<script src="/static/js/app/28-aixvm.js?v=258"></script>
-<script src="/static/js/app/29-checkscan.js?v=258"></script>
-<script src="/static/js/app/99-boot.js?v=258"></script>
+<script src="/static/js/app/01-core.js?v=262"></script>
+<script src="/static/js/app/02-dashboard.js?v=262"></script>
+<script src="/static/js/app/03-checklist.js?v=262"></script>
+<script src="/static/js/app/04-sites.js?v=262"></script>
+<script src="/static/js/app/05-svc-common.js?v=262"></script>
+<script src="/static/js/app/06-entry.js?v=262"></script>
+<script src="/static/js/app/07-incidents.js?v=262"></script>
+<script src="/static/js/app/08-svc-history.js?v=262"></script>
+<script src="/static/js/app/09-weekly.js?v=262"></script>
+<script src="/static/js/app/10-schedules.js?v=262"></script>
+<script src="/static/js/app/11-projects.js?v=262"></script>
+<script src="/static/js/app/12-technotes.js?v=262"></script>
+<script src="/static/js/app/13-gcal.js?v=262"></script>
+<script src="/static/js/app/14-admin.js?v=262"></script>
+<script src="/static/js/app/15-lab.js?v=262"></script>
+<script src="/static/js/app/16-docs.js?v=262"></script>
+<script src="/static/js/app/17-eos.js?v=262"></script>
+<script src="/static/js/app/18-licenses.js?v=262"></script>
+<script src="/static/js/app/19-project-detail.js?v=262"></script>
+<script src="/static/js/app/20-san.js?v=262"></script>
+<script src="/static/js/app/21-team-report.js?v=262"></script>
+<script src="/static/js/app/22-racks.js?v=262"></script>
+<script src="/static/js/app/23-contracts.js?v=262"></script>
+<script src="/static/js/app/24-rack-print.js?v=262"></script>
+<script src="/static/js/app/25-vulns.js?v=262"></script>
+<script src="/static/js/app/26-testvm.js?v=262"></script>
+<script src="/static/js/app/27-issuedocs.js?v=262"></script>
+<script src="/static/js/app/28-aixvm.js?v=262"></script>
+<script src="/static/js/app/29-checkscan.js?v=262"></script>
+<script src="/static/js/app/30-inspection.js?v=262"></script>
+<script src="/static/js/app/99-boot.js?v=262"></script>
 </body>
 </html>

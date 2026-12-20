@@ -4,6 +4,7 @@
 - 계약 하나에 그 사이트 장비 여러 대를 연결(device_ids 를 통째로 보냄). 장비 하나가 여러 계약에 들어가도 된다(워런티 → 백계약처럼 이어짐).
 - 워런티 계약을 저장하면 연결된 장비의 워런티 만료일 칸도 계약 종료일로 맞춘다 (엑셀·예전 화면과 같은 값).
 - 장비의 '지금 지원'은 support.device_support() 로 계산한다.
+- 점검 주기(check_cycle 월간/분기)를 정한 계약이 점검 이행 판정의 기준이다 (inspection.py).
 """
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
@@ -15,6 +16,7 @@ import re, uuid
 from database import get_db, Device, SupportContract, SupportContractDevice
 from routers.sites import _get_valid_site
 import support
+import inspection
 
 router = APIRouter(prefix="/api/engineers/{eng_id}/sites/{site_id}/contracts", tags=["contracts"])
 
@@ -28,6 +30,7 @@ class ContractIn(BaseModel):
     start_date:  Optional[str] = ""
     end_date:    Optional[str] = ""
     memo:        Optional[str] = ""
+    check_cycle: Optional[str] = ""            # "" 없음 / 월간 / 분기
     device_ids:  Optional[List[str]] = None     # None = 그대로
 
 
@@ -50,6 +53,9 @@ def _clean(data: ContractIn):
         raise HTTPException(400, detail="종료일(만료일)을 입력해주세요")
     if data.start_date and data.start_date > data.end_date:
         raise HTTPException(400, detail="시작일이 종료일보다 늦습니다")
+    data.check_cycle = data.check_cycle or ""
+    if data.check_cycle not in ("",) + inspection.CYCLES:
+        raise HTTPException(400, detail="점검 주기는 없음·월간·분기 중 하나입니다")
     return data
 
 
@@ -90,6 +96,7 @@ def list_contracts(eng_id: str, site_id: str, db: Session = Depends(get_db)):
     for c in cons:
         d = {"id": c.id, "kind": c.kind, "title": c.title or "", "vendor": c.vendor or "", "contract_no": c.contract_no or "",
              "sla": c.sla or "", "start_date": c.start_date or "", "end_date": c.end_date or "", "memo": c.memo or "",
+             "check_cycle": c.check_cycle or "",
              "days": _days(c.end_date), "active": support.contract_active(c, today), "device_ids": [l.device_id for l in c.links]}
         # 든 장비가 모두 더 늦게 끝나는 다른 계약으로 넘어갔으면 '이어짐' (만료 알림 대상 아님)
         d["renewed"] = bool(c.links) and all(
@@ -114,7 +121,7 @@ def create_contract(eng_id: str, site_id: str, data: ContractIn, db: Session = D
     data = _clean(data)
     c = SupportContract(id=str(uuid.uuid4()), site_id=site_id, kind=data.kind, title=(data.title or "").strip(),
                         vendor=(data.vendor or "").strip(), contract_no=(data.contract_no or "").strip(), sla=(data.sla or "").strip(),
-                        start_date=data.start_date, end_date=data.end_date, memo=data.memo or "",
+                        start_date=data.start_date, end_date=data.end_date, memo=data.memo or "", check_cycle=data.check_cycle,
                         created_at=datetime.now().strftime("%Y-%m-%d %H:%M"))
     db.add(c); db.flush()
     _set_devices(db, c, site_id, data.device_ids or [])
@@ -133,7 +140,7 @@ def update_contract(eng_id: str, site_id: str, contract_id: str, data: ContractI
     data = _clean(data)
     c.kind, c.title, c.vendor, c.contract_no, c.sla = data.kind, (data.title or "").strip(), (data.vendor or "").strip(), \
         (data.contract_no or "").strip(), (data.sla or "").strip()
-    c.start_date, c.end_date, c.memo = data.start_date, data.end_date, data.memo or ""
+    c.start_date, c.end_date, c.memo, c.check_cycle = data.start_date, data.end_date, data.memo or "", data.check_cycle
     if data.device_ids is not None:
         _set_devices(db, c, site_id, data.device_ids)
     db.flush(); db.refresh(c)

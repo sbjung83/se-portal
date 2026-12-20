@@ -92,16 +92,18 @@ def test_eos_status(eol, eoas, eoes, state):
     assert status_of(eol, eoas, eoes, "2026-12-05") == state
 
 
-# ── 점검 누락 · 체크리스트 주기 ──
-def site(cycle, *days, start="", end="", archived=False):
-    return NS(check_cycle=cycle, contract_start=start, contract_end=end, archived=archived,
-              schedules=[NS(sched_date=d) for d in days])
+# ── 점검 누락(지원 계약의 점검 주기, inspection.py — 자세한 판정은 test_inspection.py) · 체크리스트 주기 ──
+def site(cycle, *days, start="", end="", archived=False, sched_type=None):
+    con = [NS(id="c1", kind="자체 유지보수", title="", check_cycle=cycle, start_date=start, end_date=end, created_at="", links=[])]
+    return NS(archived=archived, support_contracts=con if cycle else [],
+              entries=[NS(id=f"e{i}", is_check=True, day=d, status="예정", sched_type=sched_type or cycle) for i, d in enumerate(days)])
 
 
 def test_check_missing_monthly():
     assert check_missing(site("월간"), "2026-12-05") == "12월"
     assert check_missing(site("월간", "2026-12-20"), "2026-12-05") == ""
     assert check_missing(site("월간", "2026-11-20"), "2026-12-05") == "12월"
+    assert check_missing(site("월간", "2026-12-20", sched_type="분기"), "2026-12-05") == "12월"   # 분기 점검은 월간을 대신하지 않음
 
 
 def test_check_missing_quarterly():

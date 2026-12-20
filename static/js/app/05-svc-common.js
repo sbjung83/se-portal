@@ -381,7 +381,8 @@ $('wp-search').addEventListener('input', () => { clearTimeout(window._wpT); wind
 
 
 // 퍼콜(건당 유상, 서버 Entry.percall) — 구분 칸 배지
-const _pcBadge = x => x && x.percall ? '<span class="badge b-amber" title="퍼콜 (건당 유상 지원)">퍼콜</span>' : '';
+const _pcBadge = x => (x && x.percall ? '<span class="badge b-amber" title="퍼콜 (건당 유상 지원)">퍼콜</span>' : '')
+  + (x && x.night ? '<span class="badge b-gray" title="야간·휴일 지원 — 결재 문서 \'야간·휴일 지원\' 보고서에 들어감">야간·휴일</span>' : '');   // 퍼콜·야간·휴일 표시
 // 동행·대신 점검(다른 엔지니어 사이트 점검, 서버 Entry.lead = 그 사이트 담당) — 구분 칸 배지
 // lead_kind: 담당자가 작업자에 있으면 '동행'(함께 감), 없으면 '대신'(못 가서 대신 감 — 담당자 쪽 점검 현황에도 잡힘)
 function _leadBadge(x){

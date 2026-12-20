@@ -349,6 +349,60 @@ def test_personal_event_windows(page):
     _check(page, "개인 일정 창")
 
 
+def test_night_work_tab(page):
+    """입력 창에서 '야간·휴일' 체크 + 지원 시간 → 저장 → 결재 문서 '야간·휴일 지원' 탭에 줄·총 시간 → 빼기."""
+    page.evaluate("id => openEntry(id)", page.info["entry"])
+    _settle(page)
+    assert not page.is_visible("#wp-night-row")
+    page.check("#wp-night")
+    assert page.is_visible("#wp-night-row")
+    page.fill("#wp-night-from", "18:00")
+    page.fill("#wp-night-to", "02:30")
+    assert "8.5" in page.inner_text("#wp-night-h")
+    page.evaluate("() => saveEntry()")
+    _settle(page)
+    page.evaluate("p => _navTo(p)", "docs")
+    _settle(page)
+    page.click("#doc-tabs [data-doc=night]")
+    _settle(page)
+    assert page.is_visible("#doc-pane-night")
+    rows = page.inner_text("#nw-list")
+    assert "가나병원" in rows and "8.5시간" in rows, rows
+    page.once("dialog", lambda d: d.accept())
+    page.click("#nw-list .icon-btn.del")
+    _settle(page)
+    assert "체크한 일정이 없습니다" in page.inner_text("#nw-list")
+    _check(page, "야간·휴일 지원 탭")
+
+
+def test_inspection_view(page):
+    """지원 계약 창에서 점검 주기 '월간' 저장 → 사이트 관리 '점검 이행' 보기에 그 사이트 줄 → 이번 달 칸을 누르면 점검 입력 창(사이트·유형 채움)."""
+    page.evaluate("s => openSiteDetail(s, 'contracts')", page.info["site"])
+    _settle(page)
+    page.evaluate("() => openContract()")
+    page.select_option("#ct-kind", "자체 유지보수")
+    page.fill("#ct-end", "2099-12-31")
+    page.select_option("#ct-cycle", "월간")
+    page.evaluate("() => saveContract()")
+    _settle(page)
+    assert "월간" in page.inner_text("#contract-table")
+    page.evaluate("() => closeModal('modal-site-detail')")
+    page.evaluate("p => _navTo(p)", "sites")
+    _settle(page)
+    page.click("#site-view-tabs [data-v=insp]")
+    _settle(page)
+    assert page.is_visible("#site-pane-insp") and not page.is_visible("#site-pane-list")
+    tbl = page.inner_text("#ins-table")
+    assert "가나병원" in tbl and "월간" in tbl, tbl
+    page.click("#ins-table td.ins-cur")
+    _settle(page)
+    assert page.is_visible("#modal-add-workplan")
+    assert page.input_value("#wp-sched-type") == "월간"
+    assert page.evaluate("() => $('wp-site').value") == page.info["site"]
+    page.evaluate("() => closeModal('modal-add-workplan')")
+    _check(page, "점검 이행 보기")
+
+
 def test_check_scan_windows(page):
     """사이트 점검표 탭(NAS 미설정 안내) + 올리기 창 + 점검표 수집 설정 창(공유 폴더 없이 저장만)."""
     page.evaluate("s => openSiteDetail(s, 'checks')", page.info["site"])

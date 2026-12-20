@@ -181,11 +181,17 @@ def build_digest(db: Session, eng_id: str, now: Optional[datetime] = None):
     if eos_soon:
         sections.append((f"OS 지원 종료 90일 이내 {len(eos_soon)}대", [x[1] for x in sorted(eos_soon)]))
 
-    from routers.sites import check_missing, contract_days
-    miss = [(s.name, check_missing(s, today)) for s in sites]
-    miss = [f"{n} — {lbl} 점검 일정 없음 ({'월간' if lbl.endswith('월') else '분기'} 점검 계약)" for n, lbl in sorted(miss) if lbl]
+    from routers.sites import contract_days
+    import inspection
+    ins = sorted((s.name, inspection.site_status(s, today)) for s in sites)
+    due = [f"{n} — {d['label']} {d['cycle']} 점검 아직 완료 안 함 (기간 끝 {_md(d['end'])}"
+           + (f", 예정 {', '.join(_md(p) for p in d['plan'])})" if d["plan"] else ", 일정 없음)") for n, x in ins for d in x["due"]]
+    if due:
+        sections.append((f"점검 기간 끝 {inspection.DUE_DAYS}일 이내 미완료 {len(due)}건", due))
+    keys = {(n, d["label"]) for n, x in ins for d in x["due"]}      # 위에 나온 것은 '일정 없음'에서 빼서 두 번 안 나오게
+    miss = [f"{n} — {lbl} 점검 일정 없음" for n, x in ins for lbl in x["missing"].split("·") if lbl and (n, lbl) not in keys]
     if miss:
-        sections.append((f"점검 일정 없는 계약 사이트 {len(miss)}곳", miss))
+        sections.append((f"점검 일정 없는 계약 사이트 {len({m.split(' — ')[0] for m in miss})}곳", miss))
     con = sorted(((contract_days(s), s) for s in sites if contract_days(s) is not None and contract_days(s) <= 30),
                  key=lambda x: x[0])
     if con:

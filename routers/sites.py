@@ -2,8 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
 from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy.orm import Session
 from database import get_db, Site, Device, Access, Report, Note, Schedule, Issue, SiteChecklist, WorkPlan, Incident, remove
-from database import Engineer, Entry, VulnIssue, covered_checks, lead_kind
-from sqlalchemy.orm import object_session
+from database import Engineer, Entry, VulnIssue
 import secure_store
 from routers.auth import get_current_user
 from routers.site_checklist import _is_done as _cl_is_done, _cl_dict
@@ -15,8 +14,8 @@ from urllib.parse import quote
 import uuid, os, shutil, io, re
 import eos_match
 import support
+import inspection
 
-CYCLES       = ("", "월간", "분기")                     # 점검 주기 (계약)
 REPORT_CATS  = ("점검표", "구성도", "기타")              # 사이트 파일 구분
 DEV_TYPES    = ("서버", "스토리지", "SAN Switch", "네트워크", "기타")   # app.js DEV_TYPES 와 같게
 DEV_STATUS   = ("운영중", "점검중", "교체예정", "철수")
@@ -35,6 +34,16 @@ def list_sites(eng_id: str, db: Session = Depends(get_db)):
     vids = vuln_issue_ids(db, eng_id)
     return [{**_site_dict(s, idx), **_site_status(s, today, ym, vids)} for s in sites]
 
+@router.get("/inspection")
+def inspection_year(eng_id: str, year: str = "", db: Session = Depends(get_db)):
+    """사이트 관리 '점검 이행' 보기: 점검 주기를 정한 계약이 있는 사이트 × 주기 한 줄, 칸 = 달(월간)·분기(분기) (inspection.py)."""
+    today = datetime.now().strftime("%Y-%m-%d")
+    year = year if re.fullmatch(r"\d{4}", year or "") else today[:4]
+    sites = db.query(Site).filter(Site.engineer_id == eng_id, Site.archived == False).order_by(Site.name).all()   # noqa: E712
+    rows = [{"site_id": s.id, "site": s.name, **r} for s in sites for r in inspection.site_year(s, year, today)]
+    return {"year": year, "today": today, "rows": rows,
+            "no_cycle": [{"id": s.id, "name": s.name} for s in sites if not inspection.contracts_by_cycle(s)]}
+
 def vuln_issue_ids(db, eng_id: str) -> set:
     """보안 권고가 자동으로 만든 이슈 id (routers/vulns.py 가 vuln_issues 에 남김) — 사이트 목록·개요에서 직접 등록한 이슈와 따로 센다."""
     return {r[0] for r in db.query(VulnIssue.issue_id).filter(VulnIssue.engineer_id == eng_id, VulnIssue.issue_id != "")}
@@ -44,33 +53,15 @@ def contract_active(s, today: str) -> bool:
     return not s.archived and (not s.contract_start or s.contract_start <= today) \
         and (not s.contract_end or s.contract_end >= today)
 
-def _covered(s) -> list:
+def _covered(s, checks=None) -> list:
     """다른 엔지니어가 이 사이트를 대신(담당자 없이) 간 점검 — [{day, status, by}]. 동행은 담당자 본인 점검이 따로 있으므로 뺀다."""
-    try:
-        db = object_session(s)
-    except Exception:                 # ORM 객체가 아님 (시험용 가짜 사이트 등)
-        return []
-    if db is None:
-        return []
-    owner = db.get(Engineer, s.engineer_id)
-    rows = [e for e in covered_checks(db, s, owner.name if owner else "") if lead_kind(e) == "대신"]
-    names = {e.id: e.name for e in db.query(Engineer).filter(Engineer.id.in_({r.engineer_id for r in rows}))} if rows else {}
-    return [{"day": e.day or "", "status": e.status, "by": names.get(e.engineer_id, "")} for e in rows]
+    checks = inspection.site_checks(s) if checks is None else checks
+    return [{"day": c["day"], "status": c["status"], "by": c["by"]} for c in checks if c["by"]]
 
 
 def check_missing(s, today: str) -> str:
-    """점검 주기(월간/분기)를 정한 계약 중인 사이트에 이번 달·이번 분기 점검 일정이 하나도 없으면 그 기간 이름("11월"/"4분기"), 아니면 ""."""
-    if s.check_cycle not in ("월간", "분기") or not contract_active(s, today):
-        return ""
-    y, m = int(today[:4]), int(today[5:7])
-    if s.check_cycle == "월간":
-        months, label = [today[:7]], f"{m}월"
-    else:
-        q = (m - 1) // 3
-        months, label = [f"{y}-{q * 3 + i:02d}" for i in (1, 2, 3)], f"{q + 1}분기"
-    if any((x.sched_date or "")[:7] in months for x in s.schedules):
-        return ""
-    return "" if any(c["day"][:7] in months for c in _covered(s)) else label     # 다른 엔지니어가 대신 간 점검도 점검함
+    """점검 주기(월간/분기)를 정한 지원 계약이 있는데 이번 달·이번 분기 점검 일정이 하나도 없으면 그 기간 이름("11월"/"4분기"/"12월·4분기"), 아니면 ""."""
+    return inspection.site_status(s, today)["missing"]
 
 def contract_days(s):
     """계약 종료일까지 남은 날 (없으면 None)."""
@@ -84,11 +75,14 @@ def _site_status(s, today, ym, vids=frozenset()):
     open_iss = [i for i in s.issues if i.status != "완료"]
     pending = [x for x in s.schedules if x.status != "완료"]
     month = [x for x in s.schedules if (x.sched_date or "").startswith(ym)]
-    others = [c for c in _covered(s) if c["day"].startswith(ym)]
-    miss = check_missing(s, today)
+    checks = inspection.site_checks(s)
+    others = [c for c in _covered(s, checks) if c["day"].startswith(ym)]
+    ins = inspection.site_status(s, today, checks)
+    miss = ins["missing"]
     cd = contract_days(s)
     return {
         "check_missing": 1 if miss else 0, "check_missing_label": miss,
+        "check_late": len(ins["late"]), "check_late_list": [f"{x['label']} {x['cycle']}" for x in ins["late"]],
         "contract_due": 1 if (cd is not None and cd <= CONTRACT_WARN and not s.archived) else 0,
         "open_issues": sum(1 for i in open_iss if i.id not in vids),
         "vuln_issues": sum(1 for i in open_iss if i.id in vids),
@@ -111,18 +105,17 @@ def _site_dict(s, idx=None):
         "os_missing": sum(1 for d in s.devices if d.status != "철수" and d.dev_type == "서버" and not (d.os or "").strip()),
         "os_unknown": sum(1 for d in s.devices if eos_match.os_unknown(d, idx)),   # OS 는 썼는데 버전을 몰라 EOS 확인 불가
         "contract_start": s.contract_start or "", "contract_end": s.contract_end or "",
-        "check_cycle": s.check_cycle or "", "archived": bool(s.archived), "contract_days": contract_days(s),
+        "check_cycles": list(inspection.contracts_by_cycle(s)),     # 점검 주기를 정한 지원 계약의 주기 (월간·분기)
+        "archived": bool(s.archived), "contract_days": contract_days(s),
     }
 
 def _clean_site(vals: dict) -> dict:
-    """계약 칸 검사 (날짜 형식, 주기 값, 시작 ≤ 종료)."""
+    """계약 칸 검사 (날짜 형식)."""
     for k in ("contract_start", "contract_end"):
         if k in vals:
             vals[k] = (vals[k] or "").strip()
             if vals[k] and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", vals[k]):
                 raise HTTPException(400, detail="계약 날짜는 YYYY-MM-DD 형식으로 입력해주세요")
-    if "check_cycle" in vals and vals["check_cycle"] not in CYCLES:
-        raise HTTPException(400, detail="점검 주기는 없음·월간·분기 중 하나입니다")
     return vals
 
 def _get_valid_site(eng_id: str, site_id: str, db: Session):
@@ -139,7 +132,6 @@ class SiteIn(BaseModel):
     memo:     Optional[str] = ""
     contract_start: Optional[str] = ""
     contract_end:   Optional[str] = ""
-    check_cycle:    Optional[str] = ""
 
 @router.post("")
 def create_site(eng_id: str, data: SiteIn, db: Session = Depends(get_db)):
@@ -160,7 +152,6 @@ class SiteUpdate(BaseModel):
     memo:     Optional[str] = None
     contract_start: Optional[str] = None
     contract_end:   Optional[str] = None
-    check_cycle:    Optional[str] = None
     archived:       Optional[bool] = None
 
 @router.patch("/{site_id}")
@@ -576,7 +567,7 @@ def export_sites(eng_id: str, archived: bool = False, db: Session = Depends(get_
     for r, s in enumerate(sites, start=2):
         d = _site_dict(s, idx); st = _site_status(s, today, today[:7])
         ms = st["month_sched"]
-        vals = [s.name, s.location, s.manager, s.contact, d["contract_start"], d["contract_end"], d["check_cycle"] or "-",
+        vals = [s.name, s.location, s.manager, s.contact, d["contract_start"], d["contract_end"], "·".join(d["check_cycles"]) or "-",
                 d["device_count"], d["expiring_count"] or None, d["eos_count"] or None, d["os_missing"] or None, d["os_unknown"] or None,
                 f"{ms['done']}/{ms['total']}" if ms["total"] else ("없음" if st["check_missing"] else "-"),
                 "보관" if s.archived else "", s.memo or ""]

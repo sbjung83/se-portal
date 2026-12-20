@@ -6,16 +6,17 @@ async function renderSites(){
   try { _sites = await api.get(`/api/engineers/${ENG_ID}/sites`); }
   catch(e){ $('site-list').innerHTML = '<div class="empty" style="color:#dc2626">사이트 목록을 불러오지 못했습니다</div>'; return; }
   drawSites();
+  if(_siteView === 'insp') renderInspection();       // 점검 이행 보기 (30-inspection.js) — 일정 저장 뒤 _refreshDash 가 부름
 }
 let _siteFilter = '';      // 요약 칸을 눌러 고른 묶음: '' | issue | check | support | osinfo (예전 칸 이름도 받음 — _SITE_FKEY)
 let _siteArchived = false; // 보관한 사이트 보기
 function siteFilter(k){ _siteFilter = _siteFilter === k ? '' : k; drawSites(); }
 // 사이트 '확인할 것' 묶음 4개 — 요약 칸과 줄 배지가 같은 묶음을 쓴다. 보안 권고가 만든 이슈(vuln_issues)는 '이슈'에 세지 않는다
-const _SITE_FKEY = {open_issues:'issue', late_sched:'check', check_missing:'check', checklist_todo:'check',
+const _SITE_FKEY = {open_issues:'issue', late_sched:'check', check_missing:'check', check_late:'check', checklist_todo:'check',
                     contract_due:'support', expiring_count:'support', eos_count:'support', os_missing:'osinfo', os_unknown:'osinfo'};
 const _SITE_GROUPS = [
   ['issue',   '미해결 이슈',     s => s.open_issues],
-  ['check',   '점검·체크리스트', s => s.late_sched + s.check_missing + s.checklist_todo],
+  ['check',   '점검·체크리스트', s => s.late_sched + s.check_missing + (s.check_late || 0) + s.checklist_todo],
   ['support', '계약·지원 만료',  s => s.contract_due + s.expiring_count + s.eos_count],
   ['osinfo',  '장비 OS 확인',    s => s.os_missing + s.os_unknown],
 ];
@@ -24,7 +25,8 @@ function _siteParts(s, g){
   if(g === 'issue') return [s.open_issues && [1, `이슈 ${s.open_issues}`, `미해결 이슈 ${s.open_issues}건`],
                            s.vuln_issues && [0, `권고 ${s.vuln_issues}`, `보안 권고가 등록한 이슈 ${s.vuln_issues}건 (상세 개요에서 보기)`]].filter(Boolean);
   if(g === 'check') return [s.late_sched && [1, `점검 지연 ${s.late_sched}`, `날짜가 지난 미완료 점검 ${s.late_sched}건`],
-                           s.check_missing && [1, `${s.check_missing_label} 점검 없음`, `${s.check_cycle} 점검 계약인데 ${s.check_missing_label} 점검 일정이 없습니다`],
+                           s.check_late && [1, `누락 ${s.check_late}`, `점검 계약 기간인데 완료한 점검이 없는 지난 기간 (최근 12개월): ${(s.check_late_list || []).join(', ')} — 사이트 관리 '점검 이행'에서 보기`],
+                           s.check_missing && [1, `${s.check_missing_label} 점검 없음`, `${(s.check_cycles || []).join('·')} 점검 계약인데 ${s.check_missing_label} 점검 일정이 없습니다`],
                            s.checklist_todo && [0, `체크 ${s.checklist_todo}`, `이번 주기에 남은 체크리스트 ${s.checklist_todo}개`]].filter(Boolean);
   if(g === 'support') return [s.contract_due && [s.contract_days < 0 ? 1 : 0, s.contract_days < 0 ? '계약 만료' : `계약 D-${s.contract_days}`, `유지보수 계약 종료 ${s.contract_end}`],
                              s.eos_count && [1, `OS ${s.eos_count}`, `OS 지원 종료(EOL)·1년 안에 종료되는 장비 ${s.eos_count}대`],
@@ -43,8 +45,9 @@ function siteShowArchived(on){ _siteArchived = on; _siteFilter = ''; drawSites()
 const _liveSites = (sites, keep = '') => sites.filter(s => !s.archived || s.id === keep);
 function exportSites(){ location.href = `/api/engineers/${ENG_ID}/sites/export/all${_siteArchived ? '?archived=true' : ''}`; }
 function _contractTxt(s){
-  if(!s.contract_start && !s.contract_end) return '';
-  return `계약 ${s.contract_start || '?'} ~ ${s.contract_end || ''}${s.check_cycle ? ` · ${s.check_cycle} 점검` : ''}`;
+  const cy = (s.check_cycles || []).length ? `${s.check_cycles.join('·')} 점검` : '';   // 점검 주기는 지원 계약에서 (inspection.py)
+  if(!s.contract_start && !s.contract_end) return cy;
+  return `계약 ${s.contract_start || '?'} ~ ${s.contract_end || ''}${cy ? ' · ' + cy : ''}`;
 }
 function drawSites(){
   const q = ($('site-search').value || '').trim().toLowerCase();
@@ -102,12 +105,12 @@ function _stMonth(ms){
     ? `<span class="st-ms ok" title="이번 달 점검 ${ms.total}건 모두 완료${esc(by)}">✓ 완료</span>`
     : `<span class="st-ms" title="이번 달 점검 ${ms.total}건 중 ${ms.done}건 완료${esc(by)}">${ms.done} / ${ms.total}</span>`) + sub;
 }
-$('site-search').addEventListener('input', () => { clearTimeout(window._siteT); window._siteT = setTimeout(drawSites, 150); });
+$('site-search').addEventListener('input', () => { clearTimeout(window._siteT); window._siteT = setTimeout(() => { drawSites(); if(_siteView === 'insp') drawInspection(); }, 150); });
 
 function openAddSite(){
   $('site-modal-title').textContent = '사이트 추가';
   $('s-id').value = '';
-  ['s-name','s-loc','s-mgr','s-contact','s-memo','s-cstart','s-cend','s-cycle'].forEach(id => $(id).value = '');
+  ['s-name','s-loc','s-mgr','s-contact','s-memo','s-cstart','s-cend'].forEach(id => $(id).value = '');
   $('s-name-note').style.display = 'none';
   $('s-archived').checked = false; $('s-archived-row').style.display = 'none';
   openModal('modal-add-site');
@@ -120,7 +123,7 @@ async function openEditSite(id){
   $('s-id').value = s.id;
   $('s-name').value = s.name; $('s-loc').value = s.location || ''; $('s-mgr').value = s.manager || '';
   $('s-contact').value = s.contact || ''; $('s-memo').value = s.memo || '';
-  $('s-cstart').value = s.contract_start || ''; $('s-cend').value = s.contract_end || ''; $('s-cycle').value = s.check_cycle || '';
+  $('s-cstart').value = s.contract_start || ''; $('s-cend').value = s.contract_end || '';
   $('s-archived').checked = !!s.archived; $('s-archived-row').style.display = '';
   $('s-name-note').style.display = '';
   openModal('modal-add-site');
@@ -140,7 +143,7 @@ async function saveSite(){
   if(!name){ toast('사이트명을 입력해주세요'); return; }
   const id = $('s-id').value;
   const body = {name, location:$('s-loc').value, manager:$('s-mgr').value, contact:$('s-contact').value, memo:$('s-memo').value,
-                contract_start:$('s-cstart').value, contract_end:$('s-cend').value, check_cycle:$('s-cycle').value};
+                contract_start:$('s-cstart').value, contract_end:$('s-cend').value};
   if(body.contract_start && body.contract_end && body.contract_start > body.contract_end){ toast('계약 종료일이 시작일보다 빠릅니다'); return; }
   if(id) body.archived = $('s-archived').checked;
   try {

@@ -5,7 +5,7 @@ from fastapi.requests import Request
 from fastapi.responses import HTMLResponse
 from contextlib import asynccontextmanager
 from database import init_db
-from routers import auth, sites, logs, dashboard, schedules, issues, site_checklist, projects, technotes, development, incidents, reports, gcal, entries, lab, remote, leaves, carlog, carrepair, expenses, eos, notify, licenses, vulns, sanconfig, team, racks, contracts, testvm, issuedocs, todos, personal, checkscan
+from routers import auth, sites, logs, dashboard, schedules, issues, site_checklist, projects, technotes, development, incidents, reports, gcal, entries, lab, remote, leaves, carlog, carrepair, expenses, eos, notify, licenses, vulns, sanconfig, team, racks, contracts, testvm, issuedocs, todos, personal, checkscan, nightwork
 from routers.auth import require_login, require_admin, require_lead
 import os, asyncio, logging
 import slackbot
@@ -145,6 +145,7 @@ app.include_router(licenses.router, dependencies=_LOGIN)   # 엔지니어 공용
 app.include_router(vulns.router, dependencies=_LOGIN)      # 보안 권고 (공용 목록 + 엔지니어별 확인 상태)
 app.include_router(issuedocs.router, dependencies=_LOGIN)  # 이슈 문서 (점검·기술지원·장애 입력에 붙인 작업 이슈 정리 파일)
 app.include_router(carrepair.router, dependencies=_LOGIN)
+app.include_router(nightwork.router, dependencies=_LOGIN)   # 야간·휴일 지원 보고서 (결재 문서 탭, entries.night)
 app.include_router(expenses.router, dependencies=_LOGIN)
 app.include_router(notify.router, dependencies=_LOGIN)
 app.include_router(team.router, dependencies=[Depends(require_lead)])   # 팀 주간보고서 (/api/team, 팀장만)
