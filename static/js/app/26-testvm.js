@@ -28,8 +28,18 @@ async function tvLoad(){
   clearTimeout(_tvTimer);
   const P = _labTab === 'aix' ? 'ax' : 'tv', el = $(P + '-content');
   const q = new URLSearchParams({all: $(P + '-all').checked ? 1 : 0, done: $(P + '-done').checked ? 1 : 0});
+  // 진행 중인 VM 을 4초마다 다시 읽는 중 한 번 실패하면(서버 재시작 직후 502 등) 표는 그대로 두고 10초 뒤 다시 —
+  // 전에는 오류 글로 바꾸고 멈춰서 탭을 다시 눌러야 진행이 보였음
+  const polling = _tvData && _tvData.vms.some(v => v.status === '만드는 중' || v.status === '삭제 중');
   try { _tvData = await _apiSend('GET', `/api/engineers/${ENG_ID}/testvms?${q}`); }
-  catch(e){ el.innerHTML = `<div class="empty" style="color:var(--red-600)">${esc(e.message)}</div>`; return; }
+  catch(e){
+    if(polling && (_labTab === 'vms' || _labTab === 'aix') && document.querySelector('#page-lab.active')){
+      toast(`목록을 다시 읽지 못했습니다 — 10초 뒤 다시 (${e.message})`);
+      _tvTimer = setTimeout(tvLoad, 10000);
+      return;
+    }
+    el.innerHTML = `<div class="empty" style="color:var(--red-600)">${esc(e.message)}</div>`; return;
+  }
   // 새로 다 만든 VM 의 접속 버튼(서버 목록 줄)이 아직 없으면 서버 목록을 다시 읽는다
   if(_tvData.vms.some(v => v.lab_server_id && !_labItems.some(s => s.id === v.lab_server_id))){
     try { _labItems = await _apiSend('GET', `/api/engineers/${ENG_ID}/lab`); } catch(e){}

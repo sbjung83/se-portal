@@ -30,7 +30,7 @@ function axSwDraw(){
   o.software.forEach(x => { let g = prods.find(p => p.product === x.product); if(!g) prods.push(g = {product: x.product, vers: []}); g.vers.push(x); });
   $('ax-sw').innerHTML = prods.map((g, i) => {
     const fit = g.vers.filter(v => !lvl || !(v.aix || []).length || v.aix.includes(lvl)), ok = fit.filter(v => v.ready);
-    const why = !fit.length ? `AIX ${lvl} 용 버전 없음` : !ok.length ? '매체 준비 안 됨' : '';
+    const why = !fit.length ? `AIX ${esc(lvl)} 용 버전 없음` : !ok.length ? '매체 준비 안 됨' : '';
     const w = was[g.product] || {}, pick = ok.some(v => v.key === w.v) ? w.v : ok[0]?.key;
     const ver = ok.length > 1
       ? `<select id="ax-sw-v${i}" class="ax-sw-ver" onclick="event.stopPropagation()">${ok.map(v => `<option value="${esc(v.key)}" ${v.key === pick ? 'selected' : ''}>${esc(v.version || v.name)}</option>`).join('')}</select>`

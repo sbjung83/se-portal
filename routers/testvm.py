@@ -10,6 +10,7 @@
 비밀번호는 VM 마다 새로 만들어 secure_store 로 암호화, 화면 '비밀번호 보기'(기록 남음)로만 돌려준다.
 """
 import copy
+import functools
 import ipaddress
 import json
 import re
@@ -374,6 +375,20 @@ def _check_capacity(db: Session, cfg: dict, specs: list):
         raise HTTPException(400, err)
 
 
+# VM 만들기 요청은 한 번에 하나씩 — 이름 중복·한도 검사 → 자원 확인 → IP 고르기(ping) → 저장까지 몇 초 걸리는데,
+# 그 사이 다른 요청(다른 사람·슬랙)이 같은 빈 IP·이름을 골라 두 VM 이 같은 IP 로 뜰 수 있었음. AIX(testvm_aix.request)도 이 잠금.
+# 한 프로세스(uvicorn 1개 + 같은 프로세스의 슬랙 봇) 기준 — 프로세스를 늘리면 DB 쪽 잠금이 필요하다.
+REQUEST_LOCK = threading.RLock()
+
+
+def _one_at_a_time(fn):
+    @functools.wraps(fn)
+    def run(*a, **kw):
+        with REQUEST_LOCK:
+            return fn(*a, **kw)
+    return run
+
+
 def _new_tv(eng_id, full, o, sz, ip, os_gb, data, memo, via, cfg, **kw) -> TestVM:
     return TestVM(id=str(uuid.uuid4()), engineer_id=eng_id, name=full, os_key=o["key"], os_name=o["name"], size=sz["key"],
                   platform="proxmox", ip=ip, username=o["user"], password=secure_store.encrypt(_password()),
@@ -383,6 +398,7 @@ def _new_tv(eng_id, full, o, sz, ip, os_gb, data, memo, via, cfg, **kw) -> TestV
                   expires_at=(date.today() + timedelta(days=int(cfg["days"]))).isoformat(), **kw)
 
 
+@_one_at_a_time
 def request_vm(db: Session, eng_id: str, name: str, os_key: str, size: str, memo: str = "", via: str = "포털",
                os_disk: int = 0, data_disks=None) -> TestVM:
     cfg = load_settings(db)
@@ -398,6 +414,7 @@ def request_vm(db: Session, eng_id: str, name: str, os_key: str, size: str, memo
     return tv
 
 
+@_one_at_a_time
 def request_set(db: Session, eng_id: str, name: str, os_key: str, size: str, count: int, shared_disks,
                 os_disk: int = 0, data_disks=None, vip: bool = False, memo: str = "", via: str = "포털") -> list:
     """클러스터 세트: VM count 대(t-이름-1 …) + 모두에 붙는 공유 디스크. 1번 VM 이 공유 디스크를 만들어 갖고, 나머지는 붙여 쓴다."""
@@ -432,6 +449,7 @@ def request_set(db: Session, eng_id: str, name: str, os_key: str, size: str, cou
     return rows
 
 
+@_one_at_a_time
 def add_to_set(db: Session, tv: TestVM, memo: str = "", via: str = "포털") -> TestVM:
     """쓰던 세트에 VM 한 대 더(t-이름-N). OS·크기·디스크·기한은 세트(1번 VM) 그대로, 공유 디스크는 1번 VM 의 볼륨을
     그대로 붙인다 → 지금까지 쓴 데이터가 그대로 보인다(새로 만들거나 지우지 않음). 실패하면 이 VM 만 정리(_fail)."""
@@ -977,8 +995,18 @@ def _fail(db: Session, tv: TestVM, msg: str, cascade: bool = True):
     if cascade and tv.group_id and not _added_later(db, tv):   # 나중에 더한 VM 은 그것만 정리(쓰던 세트·데이터는 그대로)
         for m in members(db, tv):
             if m.id != tv.id and m.status in ("만드는 중", "사용 중"):
-                m.ready_at = ""                 # 다 만든 VM 도 세트 실패로 정리 → 끝나면 '실패'
-                _fail(db, m, f"세트의 {tv.name} 이(가) 실패해 함께 정리: {msg}", cascade=False)
+                # 다 만든 VM 도 세트 실패로 정리 → 끝나면 '실패'(create_failed 가 SET_FAIL 글로 앎).
+                # ready_at 은 그대로 둔다 — 비우면 _safe_target 이 다 만든 VM 의 태그 확인을 건너뛰었음
+                _fail(db, m, f"세트의 {tv.name} {SET_FAIL}: {msg}", cascade=False)
+
+
+SET_FAIL = "이(가) 실패해 함께 정리"
+
+
+def create_failed(tv: TestVM) -> bool:
+    """만들다 실패해 정리하는 VM 인지 (끝나면 '실패' + 오류 글 유지) — 다 만들기 전에 실패했거나, 세트의 다른 VM 실패로 함께 정리.
+    Proxmox(_finish_delete)·AIX(step_delete) 공통."""
+    return not tv.ready_at or SET_FAIL in (tv.error or "")
 
 
 def _timed_out(tv: TestVM, cfg: dict) -> bool:
@@ -1201,7 +1229,7 @@ def _step_delete(db: Session, tv: TestVM, cfg: dict, pve):
 
 
 def _finish_delete(db: Session, tv: TestVM):
-    failed = bool(tv.error) and not tv.ready_at        # 만들다 실패해 정리한 것
+    failed = bool(tv.error) and create_failed(tv)      # 만들다 실패해 정리한 것
     tv.status = "실패" if failed else "삭제됨"
     tv.deleted_at = _now()
     if failed:

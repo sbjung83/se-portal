@@ -198,8 +198,15 @@ def _check_disks(p: dict, data, shared) -> tuple:
     return out[0], out[1]
 
 
-def request(db, eng_id: str, name: str, image: str, pool: str, size: str, count: int = 1, data_disks=None,
-            shared_disks=None, software=None, vip: bool = False, memo: str = "", via: str = "포털") -> list:
+def request(*a, **kw) -> list:
+    """AIX VM 만들기 요청 — 규칙은 _request. Proxmox 요청과 같은 잠금(routers/testvm.py REQUEST_LOCK)으로 한 번에 하나씩
+    (이름은 모든 플랫폼에서 겹치면 안 되고, 검사~저장 사이에 다른 요청이 같은 이름·한도를 쓰지 않게)."""
+    with _tvm().REQUEST_LOCK:
+        return _request(*a, **kw)
+
+
+def _request(db, eng_id: str, name: str, image: str, pool: str, size: str, count: int = 1, data_disks=None,
+             shared_disks=None, software=None, vip: bool = False, memo: str = "", via: str = "포털") -> list:
     """AIX VM 1~set_max(기본 5)대. 2대 이상이면 세트(t-이름-1 …) — 연장·삭제는 세트 전체, 공유 디스크는 1번 VM 이 만들어 모두에 붙음."""
     tvm = _tvm()
     cfg = tvm.load_settings(db)
@@ -645,7 +652,7 @@ def step_delete(db, tv: TestVM, cfg: dict, pvc):
             if any(m.status == "실패" and (m.error or "").startswith("삭제 실패") for m in peers):
                 raise powervc.PvcError("세트의 다른 VM 삭제가 실패해 공유 디스크를 지우지 않았습니다 — 관리자 확인 필요")
             if any(m.status in ("삭제 중", "만드는 중", "사용 중") for m in peers):
-                if tv.ready_at:                       # 만들다 실패한 VM 은 실패 이유를 남겨 둠
+                if not tvm.create_failed(tv):         # 만들다 실패한 VM 은 실패 이유를 남겨 둠
                     tv.error = "세트의 다른 VM 이 지워지기를 기다리는 중 (공유 디스크는 마지막에)"
                 return
             ids = ids + _jl(tv.shared_vols)
@@ -663,14 +670,14 @@ def step_delete(db, tv: TestVM, cfg: dict, pvc):
             elif v.get("status") == "in-use" and not v.get("attachments"):
                 pvc.delete_volume(vid)
         if left:
-            if tv.ready_at:
+            if not tvm.create_failed(tv):
                 tv.error = f"볼륨 {left}개 지우는 중"
             return
         if tv.group_idx == 1 and tv.group_name:
             for port in pvc.ports(f"{tv.group_name}-vip"):
                 if not port.get("device_owner") and port.get("name") == f"{tv.group_name}-vip":
                     pvc.delete_port(port["id"])
-        tv.error = "" if tv.ready_at else tv.error
+        tv.error = tv.error if tvm.create_failed(tv) else ""
         tvm._finish_delete(db, tv)
 
 

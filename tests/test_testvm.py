@@ -235,6 +235,49 @@ def test_ip_skips_used_and_alive(db, eng, cfg, monkeypatch):
     assert "IP" in e.value.detail
 
 
+def _parallel(fn, args):
+    """args 마다 스레드 하나(각자 DB 세션)로 fn(session, arg) 를 동시에 → ({arg: 결과}, [오류])."""
+    import threading
+    from database import SessionLocal
+    out, errs = {}, []
+
+    def go(a):
+        s = SessionLocal()
+        try:
+            out[a] = fn(s, a)
+        except Exception as e:  # noqa: BLE001
+            errs.append(e)
+        finally:
+            s.close()
+    ts = [threading.Thread(target=go, args=(a,)) for a in args]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join(30)
+    return out, errs
+
+
+def test_concurrent_requests_get_different_ips_and_names(db, eng, cfg, monkeypatch):
+    """두 요청이 동시에 들어와도(다른 사람·슬랙) 같은 IP·같은 이름을 받지 않는다 — IP 고르기의 ping 이 느려도.
+    (잠금 전에는 둘 다 첫 빈 IP 를 골라 같은 IP 의 VM 두 대가 생겼음)"""
+    import time
+    monkeypatch.setattr(testvm, "ip_alive", lambda ip: time.sleep(0.2) or False)
+    out, errs = _parallel(lambda s, n: testvm.request_vm(s, eng.id, n, "rocky9", "small").ip, ["a", "b"])
+    assert not errs and len(set(out.values())) == 2, (out, errs)
+    out, errs = _parallel(lambda s, n: testvm.request_vm(s, eng.id, "same", "rocky9", "small").ip, [1, 2])
+    assert len(out) == 1 and len(errs) == 1 and "이미 있는 이름" in errs[0].detail
+    assert db.query(TestVM).filter(TestVM.name == "t-same").count() == 1
+
+
+def test_aix_request_uses_same_lock(monkeypatch):
+    """AIX 요청도 Proxmox 요청과 같은 잠금 안에서 검사·저장한다 (이름은 모든 플랫폼에서 겹치면 안 됨)."""
+    import testvm_aix as aix
+    seen = []
+    monkeypatch.setattr(aix, "_request", lambda *a, **kw: seen.append(testvm.REQUEST_LOCK._is_owned()) or [])
+    aix.request(None, "e", "n", "i", "p", "s")
+    assert seen == [True]
+
+
 def test_password_is_complex_and_encrypted(db, eng, cfg):
     tv = _req(db, eng)
     pw = secure_store.decrypt(tv.password)
@@ -682,6 +725,28 @@ def test_cluster_set_failure_cleans_whole_set(db, eng, cfg):
     assert not [v for v in pve.vms_ if not v.get("template")]                 # 둘 다 지워짐
     order = [c[1] for c in pve.calls if c[0] == "destroy"]
     assert order[-1] == int(rows[0].ext_id)
+
+
+def test_cluster_set_failure_keeps_tag_check_on_finished_vm(db, eng, cfg):
+    """세트의 한 대가 실패해 다 만든 VM 도 함께 정리할 때: 끝나면 '실패'(오류 글 유지)이고,
+    다 만든 VM 은 태그 확인을 그대로 한다 — 전에는 ready_at 을 비워 태그 확인을 건너뛰었음."""
+    pve = FakePve()
+    rows = _ready_set(db, eng, pve)
+    rows[1].status, rows[1].step, rows[1].ready_at = "만드는 중", "booting", ""   # 2번이 아직 만드는 중에 실패한 상황
+    testvm._fail(db, rows[1], "boom"); db.commit()
+    assert rows[0].status == "삭제 중" and rows[0].ready_at and "함께 정리" in rows[0].error
+    pve.vm(int(rows[0].ext_id))["tags"] = ""                       # 다 만든 1번의 태그가 없어짐 → 지우면 안 됨
+    _run(db, pve, 8)
+    assert rows[0].status == "실패" and "태그" in rows[0].error
+    assert int(rows[0].ext_id) not in [c[1] for c in pve.calls if c[0] == "destroy"]
+    # 태그가 맞으면 정리되고, 끝난 상태는 '삭제됨'이 아니라 '실패'(세트 실패 이유 유지)
+    pve2 = FakePve()
+    rows = testvm.request_set(db, eng.id, "pcs2", "rocky9", "small", 2, [10])
+    _run(db, pve2, 14)
+    rows[1].status, rows[1].step, rows[1].ready_at = "만드는 중", "booting", ""
+    testvm._fail(db, rows[1], "boom"); db.commit()
+    _run(db, pve2, 10)
+    assert [t.status for t in rows] == ["실패", "실패"] and "함께 정리" in rows[0].error
 
 
 def test_cluster_owner_keeps_shared_disk_if_peer_delete_failed(db, eng, cfg):
