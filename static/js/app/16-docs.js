@@ -545,8 +545,12 @@ function drawNightWork(){
         <td class="c"><span class="cl-act"><button class="icon-btn edit" title="입력 창 열기" onclick="openEntry('${esc(r.id)}')">${ICO_EDIT}</button><button class="icon-btn del" title="보고서에서 빼기 (일정은 그대로, '야간·휴일' 체크만 풂)" onclick="nwMark('${esc(r.id)}', false)">${ICO_DEL}</button></span></td>
       </tr>`).join('')}</tbody></table>`;
 }
+// 진행 중인 저장(칸·작성일·비고) — [제출]이 이것들이 끝난 뒤에 보내도록 모아 둔다
+// (칸을 고치고 바로 [제출]을 누르면 칸을 벗어나며 나간 저장과 제출이 겹쳐, 제출이 먼저 처리되면 사본에서 빠졌음)
+const _nwSaving = new Set();
+function _nwTrack(p){ _nwSaving.add(p); p.then(() => _nwSaving.delete(p), () => _nwSaving.delete(p)); return p; }
 async function nwEdit(id, body){
-  try { await _apiSend('PATCH', `${_nwBase()}/rows/${id}`, body); }
+  try { await _nwTrack(_apiSend('PATCH', `${_nwBase()}/rows/${id}`, body)); }
   catch(e) { toast('저장 실패: ' + e.message); }
   renderNightWork();
 }
@@ -556,11 +560,16 @@ async function nwMark(id, on){
   if(on) toast('보고서에 넣었습니다 — 지원 시간을 채워 주세요');
 }
 async function nwSaveReport(extra = {}){
-  try { await _apiSend('PUT', `${_nwBase()}/report`, {month: _nwYM, written: $('nw-written').value, ...extra}); }
+  try { await _nwTrack(_apiSend('PUT', `${_nwBase()}/report`, {month: _nwYM, written: $('nw-written').value, ...extra})); }
   catch(e) { toast('저장 실패: ' + e.message); }
 }
+// 비고: 입력을 멈추고 0.6초 뒤 저장. _nwRemarkFlush = 기다리는 중이면 지금 바로 저장(제출 전)
+let _nwRemarkSend = null;
 function nwRemarkInput(){ clearTimeout(_nwRemarkT); const ym = _nwYM, v = $('nw-remark').value;
-  _nwRemarkT = setTimeout(() => _apiSend('PUT', `${_nwBase()}/report`, {month: ym, remark: v}).catch(e => toast('비고 저장 실패: ' + e.message)), 600); }
+  _nwRemarkSend = () => { _nwRemarkT = _nwRemarkSend = null;
+    return _nwTrack(_apiSend('PUT', `${_nwBase()}/report`, {month: ym, remark: v})).catch(e => toast('비고 저장 실패: ' + e.message)); };
+  _nwRemarkT = setTimeout(_nwRemarkSend, 600); }
+function _nwRemarkFlush(){ if(!_nwRemarkSend) return; clearTimeout(_nwRemarkT); _nwRemarkSend(); }
 // 팀장에게 제출: 상태 배지(미제출·제출함·자동 제출·마감 후 제출·제출 후 바뀜) + 마감 안내 (routers/nightwork.py submit)
 function _nwSubShow(d){
   const s = d.submission, dl = d.deadline, md = x => `${Number(x.slice(5, 7))}/${Number(x.slice(8, 10))}`;
@@ -576,10 +585,17 @@ function _nwSubShow(d){
 }
 async function nwSubmit(){
   if(!_nwData) return;
+  const btn = $('nw-submit'); btn.disabled = true;
+  // 기다리는 저장을 먼저 끝낸다 — 저장이 하나라도 실패하면 그 내용이 빠진 채 제출되므로 멈춘다
+  _nwRemarkFlush();
+  const res = await Promise.allSettled([..._nwSaving]);
+  btn.disabled = false;
+  if(res.some(r => r.status === 'rejected')){ toast('저장하지 못한 칸이 있어 제출하지 않았습니다 — 다시 고친 뒤 제출해 주세요'); return; }
+  if(res.length) await renderNightWork();     // 방금 저장한 내용으로 아래 확인(건수·시간 미입력)을 한다
   const d = _nwData, mm = Number(d.month.slice(5));
   if(!d.rows.length && !confirm(`${mm}월에 야간·휴일 지원 내역이 없습니다. '없음'으로 제출할까요?`)) return;
   if(d.no_time && !confirm(`지원 시간을 넣지 않은 줄이 ${d.no_time}건 있습니다. 그대로 제출할까요?`)) return;
-  const btn = $('nw-submit'); btn.disabled = true;
+  btn.disabled = true;
   try { await _apiSend('POST', `${_nwBase()}/submit`, {month: d.month}); toast(`${mm}월 야간·휴일 지원 보고서를 제출했습니다`); }
   catch(e) { toast('제출 실패: ' + e.message); }
   finally { btn.disabled = false; }

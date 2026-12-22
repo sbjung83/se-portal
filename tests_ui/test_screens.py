@@ -373,9 +373,15 @@ def test_night_work_tab(page):
     page.click("#nw-submit")
     _settle(page)
     assert "제출함" in page.inner_text("#nw-sub-st") and page.inner_text("#nw-submit") == "다시 제출"
+    # 비고를 쓰고 0.6초(비고 저장 지연)가 지나기 전에 바로 [다시 제출] → 그 비고까지 사본에 들어가야 함
+    page.fill("#nw-remark", "제출 직전 비고")
+    page.click("#nw-submit")
+    _settle(page)
+    assert "제출함" in page.inner_text("#nw-sub-st"), page.inner_text("#nw-sub-st")      # '제출 후 바뀜' 아님
     page.evaluate("p => _navTo(p)", "team-night")
     _settle(page)
     assert "1 / " in page.inner_text("#tnw-summary") and "8.5시간" in page.inner_text("#tnw-rows")
+    assert "제출 직전 비고" in page.inner_text("#tnw-engs")
     _check(page, "팀 야간·휴일 지원")
     page.evaluate("p => _navTo(p)", "docs")
     _settle(page)
@@ -593,8 +599,13 @@ def test_remote_terminal_theme(page):
     page.wait_for_selector(".xterm-screen")
     bg = lambda: page.evaluate("() => getComputedStyle($('term-box')).backgroundColor")
     assert page.input_value("#b-theme") == "soft" and bg() == "rgb(40, 40, 40)"
+    page.focus("#b-theme")                  # 마우스로 고를 때처럼 포커스가 고르기 칸에 (select_option 만으로는 안 옮겨짐)
     page.select_option("#b-theme", "light")
     assert bg() == "rgb(251, 241, 199)" and page.evaluate("() => term.options.theme.background") == "#fbf1c7"
+    # 고른 뒤 키보드는 터미널로 (고르기 칸에 남으면 친 글자가 안 가고 방향키가 색을 바꿨음)
+    assert page.evaluate("() => document.activeElement.classList.contains('xterm-helper-textarea')")
+    page.keyboard.press("ArrowDown")
+    assert page.input_value("#b-theme") == "light"
     page.reload()
     page.wait_for_selector(".xterm-screen")
     assert page.input_value("#b-theme") == "light"

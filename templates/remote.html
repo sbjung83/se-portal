@@ -67,7 +67,7 @@ html,body{margin:0;height:100%;background:#0b1220;color:#e2e8f0;font-family:'Not
   <span class="target" id="target"></span>
   <span id="state">연결 중</span>
   <span class="sp"></span>
-  <select id="b-theme" style="display:none" onchange="setTermTheme(this.value)" title="터미널 색 — 고른 것은 이 브라우저에 기억합니다">
+  <select id="b-theme" style="display:none" onchange="pickTermTheme(this.value)" title="터미널 색 — 고른 것은 이 브라우저에 기억합니다">
     <option value="soft">부드러운 어두운 색</option><option value="light">밝은 색</option><option value="classic">예전 색</option></select>
   <button id="b-cad" style="display:none" onclick="sendCAD()" title="원격 서버에 Ctrl+Alt+Del 보내기">Ctrl+Alt+Del</button>
   <button id="b-paste" style="display:none" onclick="pushClipboard(true)" title="내 PC 클립보드 내용을 원격 서버로 보내기">클립보드 보내기</button>
@@ -144,6 +144,9 @@ function setTermTheme(k){
   $('b-theme').value = k;
   if(term) term.options.theme = t;
 }
+// 위 막대에서 고를 때: 색을 바꾸고 키보드를 터미널로 돌려준다
+// (포커스가 고르기 칸에 남으면 친 글자가 터미널로 안 가고, 방향키를 누르면 색이 바뀌었음)
+function pickTermTheme(k){ setTermTheme(k); $('b-theme').blur(); if(term) term.focus(); }
 
 // ── SSH (xterm.js) ───────────────────────────────────────────
 var term, fit, sock, bsKey = '\x7f';
