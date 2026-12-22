@@ -8,60 +8,23 @@ from routers.sites import contract_days, CONTRACT_WARN
 import inspection
 from routers.projects import _docs
 from routers import gcal, licenses, vulns, issuedocs, testvm
-import eos_match
-import support
 
 router = APIRouter(prefix="/api/engineers/{eng_id}/dashboard", tags=["dashboard"])
 
 @router.get("")
 def get_dashboard(eng_id: str, db: Session = Depends(get_db)):
-    today_ym = datetime.now().strftime("%Y-%m")
+    """대시보드 화면(renderDashboard)이 쓰는 것만: 머리(사이트·장비 수) · 이번 주/다음 주 시간표 · 이슈 팝업용 이슈 · 프로젝트 현황.
+    화면이 1분마다 다시 부르므로 쓰지 않는 값은 계산하지 않는다 — 예전 카드 대시보드의 지원 만료·OS EOS·이번 달 실적 등은 뺐고
+    (대시보드 시간의 절반이 지원 만료 계산이었음), '확인할 것'(_todo)은 To Do API(routers/todos.py)가 계산한다."""
     sites       = db.query(Site).filter(Site.engineer_id == eng_id).all()
-    site_ids    = [s.id for s in sites if not s.archived]     # 보관한 사이트 장비는 워런티·EOS 에서 뺀다
-    all_devices = db.query(Device).filter(Device.site_id.in_(site_ids)).all() if site_ids else []
-    # 이번 달 서비스 지원 실적 (기술지원 = 작업계획, 장애처리 = Incident)
-    monthly_support = support_only(WorkPlan.query(db).filter(
-        WorkPlan.engineer_id == eng_id,
-        WorkPlan.work_date.startswith(today_ym)
-    )).count()
-    monthly_incidents = Incident.query(db).filter(
-        Incident.engineer_id == eng_id,
-        Incident.occurred_at.startswith(today_ym)
-    ).count()
-    schedules_this_month = Schedule.query(db).filter(
-        Schedule.engineer_id == eng_id,
-        Schedule.sched_date.startswith(today_ym)
-    ).order_by(Schedule.sched_date).all()
-    # 전체 반환 - 페이지네이션은 프론트에서 처리
+    site_ids    = [s.id for s in sites if not s.archived]     # 보관한 사이트 장비는 세지 않는다
+    device_count = db.query(Device).filter(Device.site_id.in_(site_ids)).count() if site_ids else 0
+    # 이슈 팝업(showIssuePopup)이 찾는 미해결 이슈 — 보안 권고가 자동으로 등록한 것은 auto 표시
     open_issues = db.query(Issue).filter(
         Issue.engineer_id == eng_id,
         Issue.status != "완료"
     ).order_by(Issue.created_at.desc()).all()
-    # 보안 권고가 자동으로 등록한 이슈 (대시보드는 직접 등록한 이슈만 목록으로, 자동 이슈는 건수만)
     auto_ids = {r.issue_id for r in db.query(VulnIssue.issue_id).filter(VulnIssue.engineer_id == eng_id) if r.issue_id}
-
-    site_by_id = {s.id: s for s in sites}
-    expiring = []
-    for d in all_devices:   # 지원(워런티·백계약·자체 유지보수) 만료·90일 안 — support.py
-        sp = support.due(d)
-        if sp:
-            site = site_by_id.get(d.site_id)
-            expiring.append({
-                "id": d.id, "name": d.name, "kind": sp["kind"], "vendor": sp["vendor"],
-                "warranty": sp["end"], "warranty_days": sp["days"],
-                "site_id": d.site_id, "site_name": site.name if site else ""
-            })
-    expiring.sort(key=lambda x: x["warranty_days"])
-    # OS 지원 종료·임박 장비 (OS별 EOS 현황과 장비 OS 칸을 맞춘 결과)
-    idx = eos_match.load_index(db)
-    eos_devices = []
-    for d in all_devices:
-        m = eos_match.device_alert(d, idx)
-        if m:
-            site = site_by_id.get(d.site_id)
-            eos_devices.append({"id": d.id, "name": d.name, "os": d.os, "site_id": d.site_id,
-                                "site_name": site.name if site else "", **m})
-    eos_devices.sort(key=lambda x: (x["eol"] if x["eol"][:1].isdigit() else "0", x["site_name"], x["name"]))
 
     # ── 이번 주 / 다음 주 할 일 (주는 월~일, 지난 미완료 포함) ──
     now      = datetime.now()
@@ -90,26 +53,12 @@ def get_dashboard(eng_id: str, db: Session = Depends(get_db)):
             and_(Incident.status == "완료", or_(in_week(Incident.occurred_at), in_week(Incident.recovered_at))))
     ).order_by(Incident.occurred_at).all()
 
-    open_inc = [i for i in open_incidents if i.status != "완료"]
-    sched_done  = sum(1 for s in schedules_this_month if s.status == "완료")
-    sched_total = len(schedules_this_month)
-
     return {
-        "site_count":        len(sites),
-        "device_count":      len(all_devices),
-        "monthly_support_count":  monthly_support,
-        "monthly_incident_count": monthly_incidents,
-        "open_incidents": {"total": len(open_inc), "hot": sum(1 for i in open_inc if i.severity in ("긴급", "높음")),
-                           "received": sum(1 for i in open_inc if i.status == "접수")},
-        "todo": _todo(db, eng_id, sites, today),
+        "site_count":   len(sites),
+        "device_count": device_count,
         "project_todo": _project_todo(db, eng_id, today),
-        "schedule_summary":  {"total": sched_total, "done": sched_done},
-        "schedules":  [_sch(s, sites) for s in schedules_this_month],
-        "issues":     [_iss(i, sites, auto_ids) for i in open_issues],   # 전체
-        "issues_all": [_iss(i, sites, auto_ids) for i in open_issues],   # 명시적 전체 키
-        "expiring_warranties": expiring,
-        "eos_devices": eos_devices,
-        "projects": _projects(db, eng_id),
+        "issues_all":   [_iss(i, sites, auto_ids) for i in open_issues],
+        "projects":     _projects(db, eng_id),
         "week": {
             "today": today, "this_start": this_start, "this_end": this_end, "end": week_end,
             "schedules": [_sch(s, sites) for s in week_scheds],
@@ -245,12 +194,3 @@ def _iss(i, sites, auto_ids=()):
             "severity": i.severity, "status": i.status,
             "created_at": i.created_at, "site_id": i.site_id,
             "site_name": site.name if site else ""}
-
-def _warranty_days(date_str):
-    if not date_str:
-        return None
-    try:
-        d = datetime.strptime(date_str, "%Y-%m-%d")
-        return (d - datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)).days
-    except:
-        return None
