@@ -164,20 +164,15 @@ def test_part_lines():
     assert _part_lines(raw) == ["PN : 01AB123", "[ SAS 디스크 ]", "PN : X1", "[ 팬 ]"]
 
 
-def test_notes_fold_vuln_issues(db, eng, make_site):
-    """특이사항 기본값: 직접 등록한 이슈는 한 줄씩, 보안 권고 자동 이슈는 한 줄로 줄인다."""
+def test_notes_are_manual(db, eng, make_site):
+    """특이사항은 자동으로 채우지 않는다 — 미해결 이슈·진행 중 장애가 있어도 빈칸 (엔지니어가 직접 씀)."""
     from database import Issue, VulnIssue
-    a, b = make_site("가나병원"), make_site("다라은행")
+    a = make_site("가나병원")
     db.add(Issue(id="m1", site_id=a.id, engineer_id=eng.id, title="디스크 교체 대기", status="오픈"))
-    for n, s in enumerate((a, b, b)):
-        iid = f"v{n}"
-        db.add(Issue(id=iid, site_id=s.id, engineer_id=eng.id, title="[보안 권고] 같은 권고", status="오픈"))
-        db.add(VulnIssue(engineer_id=eng.id, advisory_id=f"adv{n}", site_id=s.id, issue_id=iid))
+    db.add(Issue(id="v0", site_id=a.id, engineer_id=eng.id, title="[보안 권고] 같은 권고", status="오픈"))
+    db.add(VulnIssue(engineer_id=eng.id, advisory_id="adv0", site_id=a.id, issue_id="v0"))
     db.commit()
-    notes = build_weekly(eng.id, MON, db)["notes"].splitlines()
-    assert "- 가나병원 : 디스크 교체 대기 (오픈)" in notes
-    assert "- 보안 권고 미조치 이슈 3건 (사이트 2곳)" in notes
-    assert not any("[보안 권고]" in x for x in notes)
+    assert build_weekly(eng.id, MON, db)["notes"] == ""
 
 
 def test_digest_counts_manual_issues_only(db, eng, make_site):

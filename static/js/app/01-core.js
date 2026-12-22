@@ -342,6 +342,7 @@ document.querySelectorAll('.nav-item').forEach(el=>{
     if(page==='work-issues') renderWorkIssues();
     if(page==='weekly-report')  renderWeeklyReport();
     if(page==='team-report')    renderTeamReport();
+    if(page==='team-night')     renderTeamNight();
     if(page==='dev-checklist')  loadDevChecklist();
     if(page==='portal-plan')    renderPortalPlan();
     if(page==='users')          renderUsers();

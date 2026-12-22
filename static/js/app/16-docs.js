@@ -14,12 +14,32 @@ function renderDocs(){ docTab((document.querySelector('#doc-tabs .svh-tab.active
 let _lvYear = String(new Date().getFullYear()), _lvData = null;
 const _lvBase = () => `/api/engineers/${ENG_ID}/leaves`;
 const _lvNum = v => String(Math.round(Number(v || 0) * 100) / 100);
-function _lvWeekdays(a, b){          // 시작~종료 사이 평일 수 (공휴일은 모르므로 필요하면 일수를 직접 고친다)
-  if(!a) return 0;
-  const s = new Date(a + 'T00:00:00'), e = new Date((b || a) + 'T00:00:00');
-  let n = 0;
-  for(const d = new Date(s); d <= e && n < 400; d.setDate(d.getDate() + 1)) if(d.getDay() % 6) n++;
-  return n;
+// 시작~종료 사이 휴가일·뺀 날 — 주말·공휴일(서버 holidays_kr 목록, leaves.work_days 와 같은 규칙)
+function _lvSpan(a, b){
+  const hol = (_lvData && _lvData.holidays) || {}, days = [], off = [];
+  if(!a) return {days, off};
+  const e = new Date((b || a) + 'T00:00:00');
+  for(const d = new Date(a + 'T00:00:00'); d <= e && days.length + off.length < 400; d.setDate(d.getDate() + 1)){
+    const k = _ymd(d), why = hol[k] || (d.getDay() === 6 ? '토' : d.getDay() === 0 ? '일' : '');
+    (why ? off : days).push(why ? {d: k, why} : k);
+  }
+  return {days, off};
+}
+// 끊긴 휴가일 묶음 '12월 21~24일, 29~30일' (한 묶음이면 '') — leaves.split_text 와 같은 형식
+function _lvSplit(days){
+  const runs = [];
+  for(const k of days){
+    const d = new Date(k + 'T00:00:00'), last = runs[runs.length - 1];
+    if(last && (d - last[1]) === 864e5) last[1] = d; else runs.push([d, d]);
+  }
+  if(runs.length < 2) return '';
+  let lastM = '';
+  return runs.map(([a, b]) => {
+    const m = `${a.getFullYear()}-${a.getMonth()}`, head = m === lastM ? '' : `${a.getMonth() + 1}월 `;
+    lastM = `${b.getFullYear()}-${b.getMonth()}`;
+    if(+a === +b) return `${head}${a.getDate()}일`;
+    return a.getMonth() === b.getMonth() ? `${head}${a.getDate()}~${b.getDate()}일` : `${head}${a.getDate()}일~${b.getMonth() + 1}월 ${b.getDate()}일`;
+  }).join(', ');
 }
 // 제목의 '2026년' / '2026년 11월'을 누르면 여는 작은 고르기 창 (브라우저와 상관없이 동작)
 // cur 가 'YYYY' 면 년도만, 'YYYY-MM' 이면 년도·월을 고른다. 고르면 cb(같은 형식의 값)
@@ -81,7 +101,7 @@ async function renderLeaves(){
       <thead><tr><th>신청일</th><th>기간</th><th>종류</th><th>일수</th><th>사유</th><th>관리</th></tr></thead><tbody>${d.records.map(r => `
       <tr onclick="openEditLeave('${r.id}')" title="눌러서 수정">
         <td class="wr-date">${esc(r.apply_date)}</td>
-        <td class="wr-date">${esc(r.start_date)}${r.end_date && r.end_date !== r.start_date ? ` ~ ${esc(r.end_date)}` : ''}</td>
+        <td class="wr-date">${esc(r.start_date)}${r.end_date && r.end_date !== r.start_date ? ` ~ ${esc(r.end_date)}` : ''}${r.split ? `<div class="lv-split">${esc(r.split)}</div>` : ''}</td>
         <td><span class="badge ${r.deduct ? 'b-blue' : 'b-gray'}">${esc(r.leave_type)}</span></td>
         <td><b>${_lvNum(r.days)}</b>일</td>
         <td class="lv-reason">${esc(r.reason || '-')}</td>
@@ -100,7 +120,17 @@ async function lvSetQuota(){
 }
 function lvAutoDays(){
   if($('lv-end').value && $('lv-end').value < $('lv-start').value) $('lv-end').value = $('lv-start').value;
-  $('lv-days').value = _lvWeekdays($('lv-start').value, $('lv-end').value) || '';
+  $('lv-days').value = _lvSpan($('lv-start').value, $('lv-end').value).days.length || '';
+  lvSpanHint();
+}
+// 일수 칸 아래 안내: 뺀 날과 문서에 들어갈 끊긴 기간
+function lvSpanHint(){
+  const {days, off} = _lvSpan($('lv-start').value, $('lv-end').value), split = _lvSplit(days);
+  const md = k => `${Number(k.slice(5, 7))}/${Number(k.slice(8))}`;
+  $('lv-span-hint').innerHTML = !off.length ? ''
+    : `주말·공휴일 ${off.length}일 제외: ${off.map(o => `${md(o.d)}(${esc(o.why)})`).join(', ')}`
+      + (split ? `<br>문서에는 '( ${days.length} )일간  (${esc(split)})' 로 들어갑니다` : '')
+      + (!days.length ? '<br><b>휴가일이 없습니다 — 기간을 확인하세요</b>' : '');
 }
 function _lvOpen(r){
   const today = _ymd(new Date());
@@ -112,7 +142,7 @@ function _lvOpen(r){
   $('lv-start').value = r ? r.start_date : today;
   $('lv-end').value = r ? r.end_date : today;
   $('lv-reason').value = r ? r.reason : '';
-  if(r) $('lv-days').value = r.days; else lvAutoDays();
+  if(r){ $('lv-days').value = r.days; lvSpanHint(); } else lvAutoDays();
   const p = (_lvData && _lvData.profile) || {};
   $('lv-modal-hint').textContent = `저장하면 연차 사용 내역에 기록되고, 목록의 '휴가원 받기'로 문서를 내려받습니다. (신청인: ${p.name || '-'})`;
   openModal('modal-leave');
@@ -495,6 +525,7 @@ function drawNightWork(){
       <td class="k">${esc(x.kind)}</td><td class="d">${fmt(x.day)} (${x.weekday})</td><td class="s">${esc(x.customer || '-')}</td>
       <td>${esc(x.title)} <span class="badge b-gray">${esc(x.why)}</span></td>
       <td class="b"><button class="btn btn-sm" onclick="nwMark('${x.id}', true)">넣기</button></td></tr>`).join('')}</tbody></table></div>`;
+  _nwSubShow(d);
   $('nw-title').textContent = `${mm}월 지원 내역`;
   $('nw-sub').innerHTML = (d.rows.length ? '칸을 고치면 바로 저장됩니다 · 지원 내용이 비면 제목이 들어갑니다' : '')
     + (d.rows.length > d.max_rows ? ` <span class="doc-warn">양식에는 ${d.max_rows}줄까지만 들어갑니다</span>` : '')
@@ -530,6 +561,30 @@ async function nwSaveReport(extra = {}){
 }
 function nwRemarkInput(){ clearTimeout(_nwRemarkT); const ym = _nwYM, v = $('nw-remark').value;
   _nwRemarkT = setTimeout(() => _apiSend('PUT', `${_nwBase()}/report`, {month: ym, remark: v}).catch(e => toast('비고 저장 실패: ' + e.message)), 600); }
+// 팀장에게 제출: 상태 배지(미제출·제출함·자동 제출·마감 후 제출·제출 후 바뀜) + 마감 안내 (routers/nightwork.py submit)
+function _nwSubShow(d){
+  const s = d.submission, dl = d.deadline, md = x => `${Number(x.slice(5, 7))}/${Number(x.slice(8, 10))}`;
+  const wd = '일월화수목금토'[new Date(dl + 'T00:00').getDay()], next = new Date(dl + 'T00:00'); next.setDate(next.getDate() + 1);
+  const until = `${md(dl)}(${wd})까지 제출` + (d.auto_on ? ` · 안 하면 ${next.getMonth() + 1}/1 00시 자동 제출` : '');
+  const t = s.submitted_at ? s.submitted_at.slice(5).replace('-', '/') : '';
+  $('nw-sub-st').innerHTML = !s.submitted ? `<span class="badge b-gray" title="${until}">미제출</span> <span class="wr-dates">${until}</span>`
+    : (s.changed ? `<span class="badge b-amber" title="제출한 뒤 내용이 바뀌었습니다. 다시 제출하면 팀장 화면에 반영됩니다">제출 후 바뀜</span>`
+       : s.auto ? '<span class="badge b-amber" title="말일까지 제출하지 않아 다음 달 1일 00시에 그때 내용으로 제출했습니다">자동 제출</span>'
+       : s.late ? '<span class="badge b-amber" title="마감(말일) 뒤에 제출했습니다">마감 후 제출</span>'
+       : '<span class="badge b-green">제출함</span>') + ` <span class="wr-dates">${t}</span>`;
+  $('nw-submit').textContent = s.submitted ? '다시 제출' : '제출';
+}
+async function nwSubmit(){
+  if(!_nwData) return;
+  const d = _nwData, mm = Number(d.month.slice(5));
+  if(!d.rows.length && !confirm(`${mm}월에 야간·휴일 지원 내역이 없습니다. '없음'으로 제출할까요?`)) return;
+  if(d.no_time && !confirm(`지원 시간을 넣지 않은 줄이 ${d.no_time}건 있습니다. 그대로 제출할까요?`)) return;
+  const btn = $('nw-submit'); btn.disabled = true;
+  try { await _apiSend('POST', `${_nwBase()}/submit`, {month: d.month}); toast(`${mm}월 야간·휴일 지원 보고서를 제출했습니다`); }
+  catch(e) { toast('제출 실패: ' + e.message); }
+  finally { btn.disabled = false; }
+  renderNightWork();
+}
 function nwDownload(){
   if(!_nwData || !_nwData.rows.length){ toast('이 달 야간·휴일 지원 내역이 없습니다'); return; }
   if(_nwData.no_time && !confirm(`지원 시간을 넣지 않은 줄이 ${_nwData.no_time}건 있습니다. 그 줄은 시간이 빈 채로 내려받습니다. 계속할까요?`)) return;

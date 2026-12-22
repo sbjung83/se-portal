@@ -49,3 +49,7 @@ data/report_templates/
 
 # 작업 이슈 정리 (내부 IP·호스트 이름 포함)
 data/issue-notes/
+
+# 주 1회 받아 오는 공휴일 목록 (holidays_kr.refresh)
+data/holidays_fetched.json
+data/holidays_fetched.json.tmp

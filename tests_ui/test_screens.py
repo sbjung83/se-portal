@@ -212,10 +212,10 @@ def test_mobile_nav_toggle(page):
         page.evaluate("p => _navTo(p)", "dashboard")
         _settle(page)
         assert page.is_visible(".nav-toggle")
-        assert page.evaluate("document.querySelector('.sidebar').getBoundingClientRect().right") <= 0
+        # 폭을 줄이면 사이드바가 0.2초 동안 접힘(transition) — 끝날 때까지 기다려서 잰다 (바로 재면 0.9px 남아 가끔 실패)
+        page.wait_for_function("document.querySelector('.sidebar').getBoundingClientRect().right <= 0", timeout=3000)
         page.click(".nav-toggle")
-        page.wait_for_timeout(300)
-        assert page.evaluate("document.querySelector('.sidebar').getBoundingClientRect().left") == 0
+        page.wait_for_function("document.querySelector('.sidebar').getBoundingClientRect().left === 0", timeout=3000)
         page.click(".nav-item[data-page=sites]")
         _settle(page)
         assert page.is_visible("#page-sites.active")
@@ -368,6 +368,19 @@ def test_night_work_tab(page):
     assert page.is_visible("#doc-pane-night")
     rows = page.inner_text("#nw-list")
     assert "가나병원" in rows and "8.5시간" in rows, rows
+    # 팀장에게 제출 → 배지 '제출함' → 팀장 화면 '팀 야간·휴일 지원'에 그 줄 (샘플 계정은 팀장)
+    assert "미제출" in page.inner_text("#nw-sub-st")
+    page.click("#nw-submit")
+    _settle(page)
+    assert "제출함" in page.inner_text("#nw-sub-st") and page.inner_text("#nw-submit") == "다시 제출"
+    page.evaluate("p => _navTo(p)", "team-night")
+    _settle(page)
+    assert "1 / " in page.inner_text("#tnw-summary") and "8.5시간" in page.inner_text("#tnw-rows")
+    _check(page, "팀 야간·휴일 지원")
+    page.evaluate("p => _navTo(p)", "docs")
+    _settle(page)
+    page.click("#doc-tabs [data-doc=night]")
+    _settle(page)
     page.once("dialog", lambda d: d.accept())
     page.click("#nw-list .icon-btn.del")
     _settle(page)
@@ -563,3 +576,27 @@ def test_plan_doc_mode(page):
     _settle(page)
     assert "작업계획서" not in page.inner_text("#wi-list")
     _check(page, "세부 작업계획 문서 첨부")
+
+
+def test_remote_terminal_theme(page):
+    """원격 접속 SSH 화면: 터미널 색 고르기(기본 부드러운 어두운 색 → 밝은 색, 새로 고쳐도 기억). SSH 는 WebSocket 을 가로채 가짜 응답."""
+    import re
+    base = page.url.split("/#")[0].rstrip("/")
+
+    def ws(route):
+        route.send('{"t":"ready","os":"Linux"}')
+        route.send(b"[root@test ~]# ls --color\r\n\x1b[01;34mdir\x1b[0m\r\n")
+        route.on_message(lambda m: None)
+    page.route_web_socket(re.compile(r".*/ssh.*"), ws)
+    page.evaluate("() => localStorage.removeItem('termTheme')")
+    page.goto(base + "/remote?c=x&k=ssh&n=test&t=root@test")
+    page.wait_for_selector(".xterm-screen")
+    bg = lambda: page.evaluate("() => getComputedStyle($('term-box')).backgroundColor")
+    assert page.input_value("#b-theme") == "soft" and bg() == "rgb(40, 40, 40)"
+    page.select_option("#b-theme", "light")
+    assert bg() == "rgb(251, 241, 199)" and page.evaluate("() => term.options.theme.background") == "#fbf1c7"
+    page.reload()
+    page.wait_for_selector(".xterm-screen")
+    assert page.input_value("#b-theme") == "light"
+    page.evaluate("() => localStorage.removeItem('termTheme')")
+    _check(page, "원격 접속 터미널 색")

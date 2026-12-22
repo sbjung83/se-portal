@@ -17,9 +17,11 @@ html,body{margin:0;height:100%;background:#0b1220;color:#e2e8f0;font-family:'Not
 #bar .sp{flex:1}
 #bar button{background:#2c4f7c;color:#fff;border:1px solid #47698f;border-radius:5px;padding:4px 10px;font-size:12px;font-family:inherit;cursor:pointer;white-space:nowrap}
 #bar button:hover{background:#3a618f}
-.xterm .xterm-viewport{scrollbar-width:thin;scrollbar-color:#334155 #0b1220}
+.xterm .xterm-viewport{scrollbar-width:thin;scrollbar-color:var(--t-thumb,#334155) var(--t-bg,#0b1220)}
 #view{position:absolute;top:40px;left:0;right:0;bottom:0}
-#term-box{position:absolute;inset:0;box-sizing:content-box;padding:6px 4px 22px 8px;background:#0b1220}
+#term-box{position:absolute;inset:0;box-sizing:content-box;padding:6px 4px 22px 8px;background:var(--t-bg,#0b1220)}
+/* 터미널 테마 고르기 (TERM_THEMES, localStorage termTheme) */
+#b-theme{background:#2c4f7c;color:#fff;border:1px solid #47698f;border-radius:5px;padding:3px 6px;font-size:12px;font-family:inherit;cursor:pointer}
 #rdp-box{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;overflow:hidden;background:#000;cursor:none}
 #msg{position:absolute;inset:0;display:none;align-items:center;justify-content:center;flex-direction:column;gap:14px;background:rgba(11,18,32,.88);z-index:10;text-align:center;padding:20px}
 #msg.on{display:flex}
@@ -65,6 +67,8 @@ html,body{margin:0;height:100%;background:#0b1220;color:#e2e8f0;font-family:'Not
   <span class="target" id="target"></span>
   <span id="state">연결 중</span>
   <span class="sp"></span>
+  <select id="b-theme" style="display:none" onchange="setTermTheme(this.value)" title="터미널 색 — 고른 것은 이 브라우저에 기억합니다">
+    <option value="soft">부드러운 어두운 색</option><option value="light">밝은 색</option><option value="classic">예전 색</option></select>
   <button id="b-cad" style="display:none" onclick="sendCAD()" title="원격 서버에 Ctrl+Alt+Del 보내기">Ctrl+Alt+Del</button>
   <button id="b-paste" style="display:none" onclick="pushClipboard(true)" title="내 PC 클립보드 내용을 원격 서버로 보내기">클립보드 보내기</button>
   <button id="b-ft" style="display:none" onclick="ftToggle()" title="이 서버와 파일 주고받기 (SFTP — 지금 로그인한 계정 권한)">파일</button>
@@ -115,13 +119,41 @@ function hideMsg(){ $('msg').classList.remove('on'); }
 function toggleFull(){ if(document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => {}); }
 function reconnect(){ location.reload(); }
 
+// ── 터미널 테마 ─────────────────────────────────────────────
+// 기본 soft = Gruvbox Dark: 순검정·순백 대신 따뜻한 회갈색 바탕·미색 글자(대비 약 11:1), 푸른빛·채도를 낮춘 16색.
+// 16색을 정해 두면 접속한 서버 설정(LS_COLORS·vi 색)을 건드리지 않아도 ls 폴더·오류 글자가 부드럽게 보인다.
+// light = Gruvbox Light(밝은 사무실), classic = 예전 색(남색 바탕 + xterm 기본 16색).
+const TERM_THEMES = {
+  soft: {background: '#282828', foreground: '#ebdbb2', cursor: '#d5c4a1', cursorAccent: '#282828', selectionBackground: '#504945',
+         black: '#282828', red: '#cc241d', green: '#98971a', yellow: '#d79921', blue: '#458588', magenta: '#b16286', cyan: '#689d6a', white: '#a89984',
+         brightBlack: '#928374', brightRed: '#fb4934', brightGreen: '#b8bb26', brightYellow: '#fabd2f', brightBlue: '#83a598',
+         brightMagenta: '#d3869b', brightCyan: '#8ec07c', brightWhite: '#ebdbb2', _thumb: '#504945'},
+  light: {background: '#fbf1c7', foreground: '#3c3836', cursor: '#3c3836', cursorAccent: '#fbf1c7', selectionBackground: '#d5c4a1',
+          black: '#3c3836', red: '#cc241d', green: '#98971a', yellow: '#b57614', blue: '#458588', magenta: '#b16286', cyan: '#689d6a', white: '#7c6f64',
+          brightBlack: '#928374', brightRed: '#9d0006', brightGreen: '#79740e', brightYellow: '#b57614', brightBlue: '#076678',
+          brightMagenta: '#8f3f71', brightCyan: '#427b58', brightWhite: '#3c3836', _thumb: '#bdae93'},
+  classic: {background: '#0b1220', foreground: '#e2e8f0', cursor: '#93c5fd', selectionBackground: '#334e7a', _thumb: '#334155'},
+};
+function _termTheme(){ const k = localStorage.getItem('termTheme'); return TERM_THEMES[k] ? k : 'soft'; }
+function setTermTheme(k){
+  if(!TERM_THEMES[k]) k = 'soft';
+  localStorage.setItem('termTheme', k);
+  const {_thumb, ...t} = TERM_THEMES[k];
+  document.documentElement.style.setProperty('--t-bg', t.background);
+  document.documentElement.style.setProperty('--t-thumb', _thumb);
+  $('b-theme').value = k;
+  if(term) term.options.theme = t;
+}
+
 // ── SSH (xterm.js) ───────────────────────────────────────────
 var term, fit, sock, bsKey = '\x7f';
 function startSSH(){
   $('term-box').style.display = '';
+  $('b-theme').style.display = '';
+  const {_thumb, ...theme} = TERM_THEMES[_termTheme()];
   term = new Terminal({cursorBlink: true, fontSize: 14, scrollback: 10000,
-    fontFamily: "'D2Coding','Cascadia Mono',Consolas,'SF Mono','Fira Code','Noto Sans Mono CJK KR',monospace",
-    theme: {background: '#0b1220', foreground: '#e2e8f0', cursor: '#93c5fd', selectionBackground: '#334e7a'}});
+    fontFamily: "'D2Coding','Cascadia Mono',Consolas,'SF Mono','Fira Code','Noto Sans Mono CJK KR',monospace", theme});
+  setTermTheme(_termTheme());
   fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
   term.open($('term-box'));

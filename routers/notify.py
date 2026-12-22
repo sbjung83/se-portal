@@ -227,6 +227,16 @@ def build_digest(db: Session, eng_id: str, now: Optional[datetime] = None):
     except Exception:
         pass
 
+    # 야간·휴일 지원 보고서: 말일 3일 전부터 아직 제출하지 않았으면 (팀장이 있을 때만 — 받을 사람이 없으면 알리지 않음)
+    from routers import nightwork as _nw
+    from database import User
+    ym = now.strftime("%Y-%m")
+    dl = _nw.deadline(ym)
+    if (dl - now.date()).days <= 2 and db.query(User).filter(User.is_lead == True).first() \
+            and not _nw._sub(db, eng_id, ym):
+        sections.append(("야간·휴일 지원 보고서 제출 마감", [f"{_md(dl.isoformat())} 까지 (결재 문서 > 야간·휴일 지원) — 안 하면 "
+                                                      f"{(dl + timedelta(days=1)).month}월 1일 00시에 그때 내용으로 자동 제출"]))
+
     extra = []
     if n_iss:
         extra.append(f"미해결 이슈 {n_iss}건")

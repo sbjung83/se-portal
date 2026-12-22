@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
 <title>SE Portal</title>
-<link rel="stylesheet" href="/static/css/style.css?v=165">
+<link rel="stylesheet" href="/static/css/style.css?v=173">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/9.1.2/marked.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/highlight.min.js"></script>
@@ -12,11 +12,11 @@
   #view-tn-body h1, #view-tn-body h2, #view-tn-body h3 { margin-top: 1em; margin-bottom: 0.5em; font-weight: 700; color: #0f172a; }
   #view-tn-body p { margin-bottom: 1em; }
   #view-tn-body pre { background: var(--slate-50); padding: 12px 14px; border-radius: 6px; overflow-x: auto; margin-bottom: 1em; border: 1px solid var(--slate-300); line-height: 1.6; }
-  #view-tn-body code { font-family: "JetBrains Mono", "Malgun Gothic", monospace; background: #f1f5f9; padding: 2px 4px; border-radius: 4px; font-size: 13px; color: #db2777; }
+  #view-tn-body code { font-family: "JetBrains Mono", "Malgun Gothic", monospace; background: var(--slate-100); padding: 2px 4px; border-radius: 4px; font-size: 13px; color: #db2777; }
   #view-tn-body pre code { background: transparent; padding: 0; color: var(--slate-900); font-size: 13.5px; }
   #view-tn-body .hljs-comment { color: var(--slate-600); font-style: normal; }
   #view-tn-body ul, #view-tn-body ol { margin-left: 24px; margin-bottom: 1em; }
-  #view-tn-body blockquote { border-left: 4px solid #cbd5e1; padding-left: 12px; color: #64748b; margin-bottom: 1em; }
+  #view-tn-body blockquote { border-left: 4px solid var(--slate-300); padding-left: 12px; color: var(--slate-500); margin-bottom: 1em; }
 </style>
 </head>
 <body>
@@ -130,6 +130,13 @@
       <div class="nav-item" data-page="team-report" data-lead>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87"/><path d="M16 3.13a4 4 0 010 7.75"/></svg>팀 주간보고서
       </div>
+      <div class="nav-item" data-page="team-night" data-lead>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/></svg>팀 야간·휴일 지원
+      </div>
+      <!-- 결재 문서: 업무 묶음 끝, 팀 보고서들 아래 (사용자 결정 2026-12-22) -->
+      <div class="nav-item" data-page="docs">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="8" y1="13" x2="16" y2="13"></line><line x1="8" y1="17" x2="13" y2="17"></line></svg>결재 문서
+      </div>
     </div>
     <!-- 기술 자료: 일할 때 찾아보는 참고 자료 (기술 노트 + 제조사·기관 공식 자료를 매일 자동으로 확인하는 공용 화면) -->
     <div class="nav-group">
@@ -155,12 +162,6 @@
       </div>
       <div class="nav-item" data-page="gcal">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><polyline points="8 16 11 19 16 13"/></svg>캘린더 가져오기
-      </div>
-    </div>
-    <!-- 결재 문서: 묶음 이름 없이 한 줄 (메뉴 하나짜리 묶음을 만들지 않음) -->
-    <div class="nav-group">
-      <div class="nav-item" data-page="docs">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="8" y1="13" x2="16" y2="13"></line><line x1="8" y1="17" x2="13" y2="17"></line></svg>결재 문서
       </div>
     </div>
     <!-- 관리자 그룹: 관리자 계정에만 보임 (그룹째 data-admin, initApp 이 숨김) -->
@@ -476,10 +477,8 @@
       </div>
       <div class="grid2 wr-texts">
         <div class="wr-box">
-          <div class="wr-box-head"><span>특이사항</span><span class="wr-box-sub">자동 내용: 미해결 이슈 + 진행 중 장애</span>
-            <span class="wr-edited" id="wr-notes-ed">수정됨</span>
-            <button class="btn btn-sm" onclick="wrReset('notes')" title="직접 고친 내용을 버리고 자동으로 만든 내용으로 되돌립니다">자동 내용으로</button></div>
-          <textarea id="wr-notes" class="wr-text" placeholder="엑셀의 특이사항 칸에 들어갑니다" oninput="wrSaveText('notes')"></textarea>
+          <div class="wr-box-head"><span>특이사항</span><span class="wr-box-sub">직접 입력</span></div>
+          <textarea id="wr-notes" class="wr-text" placeholder="이번 주 특이사항을 직접 적습니다 — 엑셀의 특이사항 칸에 들어갑니다" oninput="wrSaveText('notes')"></textarea>
         </div>
         <div class="wr-box">
           <div class="wr-box-head"><span>확정사항</span><span class="wr-box-sub">자동 내용: 다음 주에 등록된 점검 · 기술지원 · 장애처리</span>
@@ -525,6 +524,27 @@
         <div class="wr-box"><div class="wr-box-head"><span>특이사항</span><span class="wr-box-sub" id="tr-notes-st"></span></div>
           <textarea id="tr-notes" class="wr-text" placeholder="팀 특이사항을 직접 적습니다 (자동 저장, 엑셀의 특이사항 칸에 들어갑니다)" oninput="trSaveNotes()"></textarea></div>
         <div class="wr-box"><div class="wr-box-head"><span>확정사항</span><span class="wr-box-sub">같은 일정은 하나로 합침 · 끝에 엔지니어</span></div><div class="wr-pre tr-text" id="tr-confirmed"></div></div>
+      </div>
+    </div>
+
+    <!-- 팀 야간·휴일 지원 (팀장): 엔지니어가 결재 문서 > 야간·휴일 지원에서 제출한 달 보고서 -->
+    <div class="page" id="page-team-night" data-lead>
+      <div class="wr-top">
+        <div class="page-title">팀 야간·휴일 지원</div>
+        <div class="wr-nav">
+          <button class="btn btn-sm" onclick="tnwMove(-1)" title="이전 달">◀</button>
+          <span id="tnw-month" class="lv-year sv-month" style="min-width:110px" title="눌러서 년도·월 고르기" onclick="ymPick(this, _tnwYM, v => { _tnwYM = v; _tnwEng = ''; renderTeamNight(); })"></span>
+          <button class="btn btn-sm" onclick="tnwMove(1)" title="다음 달">▶</button>
+        </div>
+      </div>
+      <div class="wr-sum" id="tnw-summary"></div>
+      <div class="wr-box">
+        <div class="wr-box-head"><span>엔지니어별 제출 현황</span><span class="wr-box-sub" id="tnw-eng-sub"></span></div>
+        <div id="tnw-engs"></div>
+      </div>
+      <div class="wr-box">
+        <div class="wr-box-head"><span>지원 내역</span><span class="wr-box-sub" id="tnw-rows-sub"></span></div>
+        <div id="tnw-rows"></div>
       </div>
     </div>
 
@@ -908,7 +928,9 @@
             <button class="btn btn-sm" onclick="nwMove(1)" title="다음 달">▶</button>
           </div>
           <span style="flex:1"></span>
-          <button class="btn btn-primary" onclick="nwDownload()">엑셀 내려받기</button>
+          <span class="wr-sub-st" id="nw-sub-st"></span>
+          <button class="btn" onclick="nwDownload()">엑셀 내려받기</button>
+          <button class="btn btn-primary" id="nw-submit" onclick="nwSubmit()" title="이 달 내용을 팀장에게 제출합니다. 고친 뒤 다시 제출하면 덮어씁니다">제출</button>
         </div>
         <div class="ex-head">
           <label>작성일 <input type="date" id="nw-written" onchange="nwSaveReport()"></label>
@@ -1319,7 +1341,8 @@
       <div class="form-row"><label>기간 — 시작일 *</label><input type="date" id="lv-start" onchange="lvAutoDays()"></div>
       <div class="form-row"><label>기간 — 종료일</label><input type="date" id="lv-end" onchange="lvAutoDays()"></div>
     </div>
-    <div class="form-row"><label>일수 (평일 수로 자동 계산 · 반일은 0.5 · 공휴일이 끼면 직접 고치세요)</label><input type="number" id="lv-days" step="0.5" min="0.5"></div>
+    <div class="form-row"><label>일수 (주말·공휴일을 뺀 날 수로 자동 계산 · 반일은 0.5)</label><input type="number" id="lv-days" step="0.5" min="0.5">
+      <div class="lv-span-hint" id="lv-span-hint"></div></div>
     <div class="form-row"><label>사유</label><textarea id="lv-reason" style="min-height:60px" placeholder="개인 사정"></textarea></div>
     <div class="doc-hint" id="lv-modal-hint"></div>
     <div class="form-actions">
@@ -1362,7 +1385,7 @@
     <div class="doc-hint" id="cr-modal-hint"></div>
     <div class="form-actions">
       <button class="btn" onclick="closeModal('modal-car-repair')">취소</button>
-      <button class="btn" id="cr-save-dl" style="color:#16a34a;border-color:#16a34a" onclick="saveCarRepair(true)">저장하고 품의서 받기</button>
+      <button class="btn" id="cr-save-dl" style="color:var(--green-600);border-color:var(--green-600)" onclick="saveCarRepair(true)">저장하고 품의서 받기</button>
       <button class="btn btn-primary" onclick="saveCarRepair(false)">저장</button>
     </div>
   </div>
@@ -1677,7 +1700,7 @@
 <div class="overlay" id="modal-add-workplan">
   <div class="modal modal-lg">
     <div class="modal-head"><div class="modal-title" id="wp-modal-title">일정 등록</div>
-      <div style="display:flex;gap:6px"><button class="btn btn-sm" id="wp-excel" style="display:none;color:#16a34a;border-color:#16a34a" onclick="downloadEntryExcel()">작업계획서 Excel</button><button class="btn btn-sm" id="wp-inc-excel" style="display:none;color:#b91c1c;border-color:#b91c1c" onclick="downloadEntryIncReport()">장애처리 보고서 Excel</button><button class="btn btn-sm" onclick="noteFromEntry()" title="이 작업의 메모·장애 보고서·작업 절차로 기술 노트 초안을 만듭니다 (창 내용을 먼저 저장)">기술 노트로 남기기</button><button class="btn btn-sm" onclick="closeModal('modal-add-workplan')">✕</button></div></div>
+      <div style="display:flex;gap:6px"><button class="btn btn-sm" id="wp-excel" style="display:none;color:var(--green-600);border-color:var(--green-600)" onclick="downloadEntryExcel()">작업계획서 Excel</button><button class="btn btn-sm" id="wp-inc-excel" style="display:none;color:#b91c1c;border-color:#b91c1c" onclick="downloadEntryIncReport()">장애처리 보고서 Excel</button><button class="btn btn-sm" onclick="noteFromEntry()" title="이 작업의 메모·장애 보고서·작업 절차로 기술 노트 초안을 만듭니다 (창 내용을 먼저 저장)">기술 노트로 남기기</button><button class="btn btn-sm" onclick="closeModal('modal-add-workplan')">✕</button></div></div>
     <input type="hidden" id="wp-id">
     <div class="en-review" id="wp-review-note" style="display:none"><b>내용 확인</b> 구글 캘린더에서 가져온 일정입니다. 제목(주간보고서 지원요약에 들어감)과 내용을 확인·수정하고 <b>저장</b>하면 확인된 것으로 바뀌고, 그 뒤로는 캘린더가 내용을 덮어쓰지 않습니다.</div>
 
@@ -1832,8 +1855,8 @@
   <div class="modal" style="width:420px">
     <div class="modal-head"><div class="modal-title">내 정보 수정</div><button class="btn btn-sm" onclick="closeModal('modal-profile')">✕</button></div>
     <div class="grid2">
-      <div class="form-row"><label>아이디</label><input type="text" id="pf-user" disabled style="background:#f1f5f9;color:#64748b"></div>
-      <div class="form-row"><label>이름</label><input type="text" id="pf-name" disabled style="background:#f1f5f9;color:#64748b"></div>
+      <div class="form-row"><label>아이디</label><input type="text" id="pf-user" disabled style="background:var(--slate-100);color:var(--slate-500)"></div>
+      <div class="form-row"><label>이름</label><input type="text" id="pf-name" disabled style="background:var(--slate-100);color:var(--slate-500)"></div>
     </div>
     <div class="grid2">
       <div class="form-row"><label>부서 *</label><input type="text" id="pf-dept" placeholder="예: 기술지원팀"></div>
@@ -2453,36 +2476,37 @@
 <div class="toast" id="toast"></div>
 
 <!-- 화면 스크립트: static/js/app/ 를 번호 순서대로 (일반 script — 전역 함수 공유, 99-boot 가 마지막). 바꾸면 v 를 함께 올린다 -->
-<script src="/static/js/app/01-core.js?v=262"></script>
-<script src="/static/js/app/02-dashboard.js?v=262"></script>
-<script src="/static/js/app/03-checklist.js?v=262"></script>
-<script src="/static/js/app/04-sites.js?v=262"></script>
-<script src="/static/js/app/05-svc-common.js?v=262"></script>
-<script src="/static/js/app/06-entry.js?v=262"></script>
-<script src="/static/js/app/07-incidents.js?v=262"></script>
-<script src="/static/js/app/08-svc-history.js?v=262"></script>
-<script src="/static/js/app/09-weekly.js?v=262"></script>
-<script src="/static/js/app/10-schedules.js?v=262"></script>
-<script src="/static/js/app/11-projects.js?v=262"></script>
-<script src="/static/js/app/12-technotes.js?v=262"></script>
-<script src="/static/js/app/13-gcal.js?v=262"></script>
-<script src="/static/js/app/14-admin.js?v=262"></script>
-<script src="/static/js/app/15-lab.js?v=262"></script>
-<script src="/static/js/app/16-docs.js?v=262"></script>
-<script src="/static/js/app/17-eos.js?v=262"></script>
-<script src="/static/js/app/18-licenses.js?v=262"></script>
-<script src="/static/js/app/19-project-detail.js?v=262"></script>
-<script src="/static/js/app/20-san.js?v=262"></script>
-<script src="/static/js/app/21-team-report.js?v=262"></script>
-<script src="/static/js/app/22-racks.js?v=262"></script>
-<script src="/static/js/app/23-contracts.js?v=262"></script>
-<script src="/static/js/app/24-rack-print.js?v=262"></script>
-<script src="/static/js/app/25-vulns.js?v=262"></script>
-<script src="/static/js/app/26-testvm.js?v=262"></script>
-<script src="/static/js/app/27-issuedocs.js?v=262"></script>
-<script src="/static/js/app/28-aixvm.js?v=262"></script>
-<script src="/static/js/app/29-checkscan.js?v=262"></script>
-<script src="/static/js/app/30-inspection.js?v=262"></script>
-<script src="/static/js/app/99-boot.js?v=262"></script>
+<script src="/static/js/app/01-core.js?v=266"></script>
+<script src="/static/js/app/02-dashboard.js?v=266"></script>
+<script src="/static/js/app/03-checklist.js?v=266"></script>
+<script src="/static/js/app/04-sites.js?v=266"></script>
+<script src="/static/js/app/05-svc-common.js?v=266"></script>
+<script src="/static/js/app/06-entry.js?v=266"></script>
+<script src="/static/js/app/07-incidents.js?v=266"></script>
+<script src="/static/js/app/08-svc-history.js?v=266"></script>
+<script src="/static/js/app/09-weekly.js?v=266"></script>
+<script src="/static/js/app/10-schedules.js?v=266"></script>
+<script src="/static/js/app/11-projects.js?v=266"></script>
+<script src="/static/js/app/12-technotes.js?v=266"></script>
+<script src="/static/js/app/13-gcal.js?v=266"></script>
+<script src="/static/js/app/14-admin.js?v=266"></script>
+<script src="/static/js/app/15-lab.js?v=266"></script>
+<script src="/static/js/app/16-docs.js?v=266"></script>
+<script src="/static/js/app/17-eos.js?v=266"></script>
+<script src="/static/js/app/18-licenses.js?v=266"></script>
+<script src="/static/js/app/19-project-detail.js?v=266"></script>
+<script src="/static/js/app/20-san.js?v=266"></script>
+<script src="/static/js/app/21-team-report.js?v=266"></script>
+<script src="/static/js/app/22-racks.js?v=266"></script>
+<script src="/static/js/app/23-contracts.js?v=266"></script>
+<script src="/static/js/app/24-rack-print.js?v=266"></script>
+<script src="/static/js/app/25-vulns.js?v=266"></script>
+<script src="/static/js/app/26-testvm.js?v=266"></script>
+<script src="/static/js/app/27-issuedocs.js?v=266"></script>
+<script src="/static/js/app/28-aixvm.js?v=266"></script>
+<script src="/static/js/app/29-checkscan.js?v=266"></script>
+<script src="/static/js/app/30-inspection.js?v=266"></script>
+<script src="/static/js/app/31-team-night.js?v=266"></script>
+<script src="/static/js/app/99-boot.js?v=266"></script>
 </body>
 </html>

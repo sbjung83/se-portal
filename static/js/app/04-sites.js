@@ -174,7 +174,7 @@ function _drawSiteHead(){
   const s = _sites.find(x => x.id === currentSiteId);
   $('detail-site-name').textContent = s ? s.name : '';
   $('detail-site-info').innerHTML = s
-    ? ([s.location, s.manager ? `담당 ${s.manager}` : '', s.contact, _contractTxt(s)].filter(Boolean).map(esc).join(' · ') || '<span style="color:#cbd5e1">위치·담당자 미입력</span>')
+    ? ([s.location, s.manager ? `담당 ${s.manager}` : '', s.contact, _contractTxt(s)].filter(Boolean).map(esc).join(' · ') || '<span style="color:var(--slate-300)">위치·담당자 미입력</span>')
       + (s.archived ? ' <span class="badge b-gray">보관</span>' : '')
     : '';
 }
@@ -269,7 +269,7 @@ async function loadOverview(){
   ].sort((a,b) => (b.d||'').localeCompare(a.d||'')).slice(0, 6).map(x => x.html).join('') || empty('기술지원·장애처리 기록 없음');
 
   const warr = d.warranty.map(w => `<div class="ov-row">
-      <span class="ov-text">${esc(w.name)}</span><span class="badge ${SUP_CLS[w.kind] || 'b-gray'}">${esc(_supShort(w.kind))}</span><span style="font-size:11px;color:#94a3b8">${esc(w.warranty)}</span>
+      <span class="ov-text">${esc(w.name)}</span><span class="badge ${SUP_CLS[w.kind] || 'b-gray'}">${esc(_supShort(w.kind))}</span><span style="font-size:11px;color:var(--slate-400)">${esc(w.warranty)}</span>
       <span class="badge ${w.warranty_days<=30?'b-red':'b-amber'}">${w.warranty_days<=0?`만료 ${-w.warranty_days}일`:'D-'+w.warranty_days}</span></div>`).join('');
 
   const eos = (d.eos || []).map(x => `<div class="ov-row" style="cursor:pointer" onclick="_siteTab('devices')" title="${esc(_eosTip(x))}">

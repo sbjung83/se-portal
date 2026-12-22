@@ -70,7 +70,9 @@ async function _wrRemarkMigrate(d){
   try { Object.keys(all).length ? localStorage.setItem('wrRemarks', JSON.stringify(all)) : localStorage.removeItem('wrRemarks'); } catch(e){}
   return todo.length;
 }
-// 특이사항·확정사항도 고쳐 쓰면 주별로 기억 (자동 내용과 같아지면 지움)
+// 특이사항(직접 입력, 자동 내용 = 빈칸)·확정사항을 고쳐 쓰면 주별로 기억 (자동 내용과 같아지면 지움)
+// '수정됨' 배지(wr-*-ed)는 자동 내용이 있는 확정사항에만 있다
+function _wrEdMark(which, on){ const b = $(`wr-${which}-ed`); if(b) b.classList.toggle('on', on); }
 function _wrTextStore(){ try { return JSON.parse(localStorage.getItem('wrTexts') || '{}'); } catch(e){ return {}; } }
 function _wrText(which){ const m = _wrTextStore()[_wrStart] || {}; return which in m ? m[which] : null; }
 function wrSaveText(which){
@@ -79,7 +81,7 @@ function wrSaveText(which){
   if(!Object.keys(cur).length) delete all[_wrStart];
   const out = {}; Object.keys(all).sort().slice(-12).forEach(k => out[k] = all[k]);
   try { localStorage.setItem('wrTexts', JSON.stringify(out)); } catch(e){}
-  $(`wr-${which}-ed`).classList.toggle('on', which in cur);
+  _wrEdMark(which, which in cur);
 }
 // 주차: 월요일 기준 — 그 주 월요일이 든 달의 n번째 월요일 = n주차
 function _wrWeekNo(start){ const [y, m, d] = start.split('-').map(Number); return {y, m, no: Math.ceil(d / 7)}; }
@@ -111,7 +113,7 @@ async function wrPickDraw(){
   $('wr-pick-w').innerHTML = weeks.map(w => `
     <button class="${w.start === _wrStart ? 'on' : ''}${w.total ? '' : ' zero'}" onclick="wrPickGo('${w.start}')">
       <span class="n">${_wrPickM}월 ${w.no}주차</span><span class="d">${fmt(w.start)} ~ ${fmt(w.end)}</span>
-      ${w.start === thisMon ? '<span class="wr-now">이번 주</span>' : ''}${texts[w.start] ? '<span class="ed" title="특이사항·확정사항을 직접 고친 주">✎</span>' : ''}
+      ${w.start === thisMon ? '<span class="wr-now">이번 주</span>' : ''}${texts[w.start] ? '<span class="ed" title="특이사항을 쓰거나 확정사항을 직접 고친 주">✎</span>' : ''}
       <span class="c">${w.total ? w.total + '건' : '-'}</span></button>`).join('');
 }
 document.addEventListener('click', e => {
@@ -134,7 +136,7 @@ async function renderWeeklyReport(){
   ['notes', 'confirmed'].forEach(w => {
     const saved = _wrText(w);
     $('wr-' + w).value = saved === null ? d[w] : saved;
-    $(`wr-${w}-ed`).classList.toggle('on', saved !== null);
+    _wrEdMark(w, saved !== null);
   });
   _wrSubLoad();
   $('wr-download').disabled = !d.template_ok;

@@ -314,6 +314,39 @@ def save_team_notes(body: TeamNoteIn, user: dict = Depends(require_lead), db: Se
     return {"ok": True}
 
 
+@router.get("/nightwork")
+def team_nightwork(month: Optional[str] = None, db: Session = Depends(get_db)):
+    """팀 야간·휴일 지원: 엔지니어마다 그 달 제출 상태와 제출한 줄 (routers/nightwork.py 의 제출 사본)."""
+    from routers import nightwork as nw
+    ym = nw._ym(month)
+    engs, rows = [], []
+    members = _members(db)
+    subs = {s.engineer_id: s for s in db.query(nw.NightSubmission).filter(nw.NightSubmission.month == ym)}
+    known = {m["id"] for m in members}
+    for m in members + [{"id": eid, "name": "(사용 중지된 계정)", "dept": "", "position": ""} for eid in subs if eid not in known]:
+        sub = subs.get(m["id"])
+        snap = json.loads(sub.data or "{}") if sub else {}
+        info = nw.sub_info(sub, nw._state(m["id"], ym, db) if sub else None)
+        engs.append({**m, **info, "count": len(snap.get("rows", [])), "total_hours": snap.get("total_hours", 0),
+                     "no_time": snap.get("no_time", 0), "remark": snap.get("remark", "")})
+        rows += [{**r, "engineer_id": m["id"], "engineer": m["name"]} for r in snap.get("rows", [])]
+    rows.sort(key=lambda r: (r["day"], r["from"] or "", r["engineer"]))
+    return {"month": ym, "deadline": nw.deadline(ym).isoformat(), "auto_on": ym >= nw.AUTO_FROM,
+            "engineers": engs, "rows": rows, "submitted": sum(1 for e in engs if e["submitted"]),
+            "total_hours": round(sum(e["total_hours"] for e in engs), 2), "has_template": os.path.isfile(nw.TEMPLATE_PATH)}
+
+
+@router.get("/nightwork/xlsx")
+def team_nightwork_xlsx(month: str, eng: str, db: Session = Depends(get_db)):
+    """엔지니어가 제출한 사본을 그 사람 이름의 양식으로 내려준다."""
+    from routers import nightwork as nw
+    ym = nw._ym(month)
+    sub = nw._sub(db, eng, ym)
+    if not sub:
+        raise HTTPException(404, detail="이 달에 제출한 보고서가 없습니다")
+    return nw.xlsx_response(json.loads(sub.data or "{}"))
+
+
 @router.get("/weekly/xlsx")
 def team_weekly_xlsx(start: Optional[str] = None, db: Session = Depends(get_db)):
     data = build_team(start, db)

@@ -1,4 +1,4 @@
-from sqlalchemy import create_engine, Column, String, Integer, Float, Boolean, Text, DateTime, ForeignKey
+from sqlalchemy import create_engine, Column, String, Integer, Float, Boolean, Text, DateTime, ForeignKey, Index
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker, relationship, Session as _OrmSession
 from sqlalchemy import event, delete as _sa_delete
@@ -937,6 +937,19 @@ class NightReport(Base):
     month       = Column(String, nullable=False, index=True)   # "YYYY-MM"
     written     = Column(String, default="")                   # 작성일 "YYYY-MM-DD" (비면 내려받는 날)
     remark      = Column(Text, default="")
+
+class NightSubmission(Base):
+    """팀장에게 [제출]한 그 달 야간·휴일 지원 보고서의 사본 (엔지니어·달마다 1건, 다시 제출하면 덮어씀).
+    말일까지 제출하지 않으면 다음 달 1일 00시에 자동 제출(auto=True)."""
+    __tablename__ = "night_submissions"
+    # 엔지니어·달마다 1건 — 직접 제출과 자동 제출이 동시에 들어와도 2건이 되지 않게 (마이그레이션 0026)
+    __table_args__ = (Index("uq_night_submissions_eng_month", "engineer_id", "month", unique=True),)
+    id           = Column(String, primary_key=True)
+    engineer_id  = Column(String, ForeignKey("engineers.id"), nullable=False, index=True)
+    month        = Column(String, nullable=False, index=True)   # "YYYY-MM"
+    data         = Column(Text, default="")                     # JSON: rows·total_hours·no_time·written·remark·name
+    submitted_at = Column(String, default="")                   # "YYYY-MM-DD HH:MM" (한국 시간)
+    auto         = Column(Boolean, default=False)               # 자동 제출
 
 class WeeklyRowEdit(Base):
     """주간보고서 지원 내역을 직접 고친 칸 — 엔지니어·주·줄(날짜|고객사)·칸(summary/parts/workers)마다 1건.

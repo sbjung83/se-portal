@@ -9,8 +9,13 @@
   A48      비고 (A48:L54 병합)
 줄 = entries.night 인 입력(날짜 = entries.day, 장애처리만 한 건은 발생일). 지원 내용·담당영업은 보고서 화면에서 고치면 그 입력에 저장.
 체크하지 않았지만 주말·공휴일(holidays_kr)·야간(시작 시각 18시 이후 또는 6시 전)인 입력은 'suggest' 로 알려 주고 [넣기]로 체크한다.
+
+제출(사용자 결정 2026-12-22): 주간보고서처럼 [제출]하면 그 달 내용의 사본(night_submissions)이 팀장 화면(routers/team.py)으로 간다.
+달마다 보고하므로 마감은 그 달 말일 — 말일까지 제출하지 않은 엔지니어는 다음 달 1일 00시에 자동 제출(app.py _night_loop
+→ auto_submit_due, AUTO_FROM 달부터). 마감 뒤에도 다시 제출할 수 있고(덮어씀) 팀장 화면에 '마감 후 제출'로 보인다.
 """
 import io
+import json
 import os
 import uuid
 import zipfile
@@ -22,11 +27,12 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 import doc_fill
 import holidays_kr
-from database import Engineer, Entry, NightReport, get_db, site_label
+from database import Engineer, Entry, NightReport, NightSubmission, get_db, site_label
 
 router = APIRouter(prefix="/api/engineers/{eng_id}/nightwork", tags=["nightwork"])
 
@@ -35,6 +41,7 @@ FIRST_ROW, LAST_ROW = 9, 46
 WD = "월화수목금토일"
 NIGHT_FROM, NIGHT_UNTIL = "18:00", "06:00"          # 시작 시각이 이 범위면 '야간' 후보
 XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+AUTO_FROM = "2026-12"        # 자동 제출을 하는 첫 달 (기능을 넣기 전 달을 한꺼번에 자동 제출하지 않게)
 
 
 def _ym(month: Optional[str]) -> str:
@@ -141,9 +148,109 @@ def _state(eng_id: str, ym: str, db: Session) -> dict:
             "has_template": os.path.isfile(TEMPLATE_PATH)}
 
 
+def deadline(ym: str) -> date:
+    """제출 마감 = 그 달 말일."""
+    y, m = int(ym[:4]), int(ym[5:7])
+    return date(y, m, monthrange(y, m)[1])
+
+
+def _core(rows: list, remark: str) -> list:
+    """제출 뒤 바뀌었는지 비교할 내용 (보고서에 들어가는 칸만)."""
+    return [[r["day"], r["customer"], r["content"] or r["title"], r["from"], r["to"], r["workers"], r["sales"]]
+            for r in rows] + [[(remark or "").rstrip()]]
+
+
+def _sub(db, eng_id: str, ym: str):
+    return db.query(NightSubmission).filter(NightSubmission.engineer_id == eng_id, NightSubmission.month == ym).first()
+
+
+def sub_info(sub, st: Optional[dict] = None) -> dict:
+    """제출 상태: submitted·submitted_at·auto·late(마감 뒤 직접 제출)·changed(제출 뒤 포털 내용이 바뀜)."""
+    if not sub:
+        return {"submitted": False, "submitted_at": "", "auto": False, "late": False, "changed": False}
+    snap = json.loads(sub.data or "{}")
+    late = not sub.auto and sub.submitted_at[:10] > deadline(sub.month).isoformat()
+    changed = st is not None and _core(st["rows"], st["remark"]) != _core(snap.get("rows", []), snap.get("remark", ""))
+    return {"submitted": True, "submitted_at": sub.submitted_at, "auto": bool(sub.auto), "late": late, "changed": changed}
+
+
+def submit(db, eng_id: str, ym: str, auto: bool = False, now: Optional[datetime] = None) -> dict:
+    """지금 내용으로 제출(다시 제출하면 덮어씀). 작성일이 비면 자동 제출은 말일, 직접 제출은 제출한 날."""
+    now = now or datetime.now()
+    st = _state(eng_id, ym, db)
+    written = st["written"] or (deadline(ym) if auto else now.date()).isoformat()
+    snap = {k: st[k] for k in ("month", "name", "rows", "total_hours", "no_time", "remark")}
+    snap["written"] = written
+    vals = {"data": json.dumps(snap, ensure_ascii=False), "submitted_at": now.strftime("%Y-%m-%d %H:%M"), "auto": auto}
+    sub = _sub(db, eng_id, ym)
+    if not sub:
+        sub = NightSubmission(id=str(uuid.uuid4()), engineer_id=eng_id, month=ym, **vals)
+        db.add(sub)
+        try:
+            db.commit()
+            return sub_info(sub, st)
+        except IntegrityError:
+            # 같은 순간 다른 제출(직접/자동)이 먼저 넣음 — 유일 인덱스(0026)에 막힘 → 그 줄을 덮어씀
+            db.rollback()
+            sub = _sub(db, eng_id, ym)
+            if auto:                    # 자동 제출이 진 경우: 사람이 방금 낸 것을 자동 사본으로 덮지 않는다
+                return sub_info(sub, st)
+    for k, v in vals.items():
+        setattr(sub, k, v)
+    db.commit()
+    return sub_info(sub, st)
+
+
+def auto_submit_due(now: Optional[datetime] = None) -> list:
+    """다음 달 1일 00시부터: 지난달을 제출하지 않은 엔지니어(사용 중인 계정)를 자동 제출. 제출한 이름 목록을 돌려준다.
+    서버가 꺼져 있었으면 켜진 뒤 처음 돌 때 한다(지난달 한 달만 — 더 옛날 달은 건드리지 않음)."""
+    from database import SessionLocal
+    from routers.team import _members
+    now = now or datetime.now()
+    first = now.date().replace(day=1)
+    ym = (first - timedelta(days=1)).strftime("%Y-%m")
+    if ym < AUTO_FROM:
+        return []
+    db = SessionLocal()
+    try:
+        done, failed, first_err = [], [], None
+        for m in _members(db):
+            if _sub(db, m["id"], ym):
+                continue
+            try:
+                submit(db, m["id"], ym, auto=True, now=now)
+                done.append(f"{m['name']} {ym}")
+            except Exception as e:      # 한 사람이 실패해도 뒷사람은 제출 — 실패는 아래에서 모아 올림
+                db.rollback()
+                failed.append(f"{m['name']}: {type(e).__name__}: {e}")
+                first_err = first_err or e
+        if failed:
+            # 주기 작업 로그(_bg)에 남김 — 같은 실패가 이어지면 처음 한 번만 (성공한 사람은 다음 분부터 빠지므로 글이 같아짐)
+            raise RuntimeError(f"야간·휴일 자동 제출 {ym} 실패 {len(failed)}명 — " + " / ".join(failed)
+                               + (f" (이번에 제출: {', '.join(done)})" if done else "")) from first_err
+        return done
+    finally:
+        db.close()
+
+
 @router.get("")
 def get_month(eng_id: str, month: Optional[str] = None, db: Session = Depends(get_db)):
-    return _state(eng_id, _ym(month), db)
+    ym = _ym(month)
+    st = _state(eng_id, ym, db)
+    st["submission"] = sub_info(_sub(db, eng_id, ym), st)
+    st["deadline"] = deadline(ym).isoformat()
+    st["auto_on"] = ym >= AUTO_FROM
+    return st
+
+
+class SubmitIn(BaseModel):
+    month: str
+
+
+@router.post("/submit")
+def post_submit(eng_id: str, data: SubmitIn, db: Session = Depends(get_db)):
+    """팀장에게 제출 (다시 누르면 지금 내용으로 덮어씀)."""
+    return submit(db, eng_id, _ym(data.month))
 
 
 @router.get("/holidays")
@@ -243,12 +350,16 @@ def build_edits(st: dict, sheet: str, today: Optional[date] = None) -> dict:
 
 @router.get("/download")
 def download(eng_id: str, month: Optional[str] = None, db: Session = Depends(get_db)):
-    ym = _ym(month)
+    return xlsx_response(_state(eng_id, _ym(month), db))
+
+
+def xlsx_response(st: dict) -> StreamingResponse:
+    """st(_state 결과 또는 제출 사본: month·name·rows·written·remark)를 양식에 채워 내려준다 — 팀장 화면도 쓴다."""
     if not os.path.isfile(TEMPLATE_PATH):
         raise HTTPException(404, detail="야간·휴일 지원 보고서 양식이 서버에 없습니다 (data/doc_templates/night_work.xlsx)")
-    st = _state(eng_id, ym, db)
-    if len(st["rows"]) > st["max_rows"]:
-        raise HTTPException(400, detail=f"양식에는 {st['max_rows']}줄까지만 들어갑니다 (지금 {len(st['rows'])}줄)")
+    max_rows = LAST_ROW - FIRST_ROW + 1
+    if len(st["rows"]) > max_rows:
+        raise HTTPException(400, detail=f"양식에는 {max_rows}줄까지만 들어갑니다 (지금 {len(st['rows'])}줄)")
     with open(TEMPLATE_PATH, "rb") as f:
         template = f.read()
     try:
@@ -256,6 +367,7 @@ def download(eng_id: str, month: Optional[str] = None, db: Session = Depends(get
         out = doc_fill.xlsx_view_top(doc_fill.apply(template, "xlsx", build_edits(st, sheet)))   # 엑셀이 9행부터 보이게
     except (doc_fill.TemplateError, StopIteration, zipfile.BadZipFile) as e:
         raise HTTPException(400, detail=f"양식을 읽지 못했습니다 ({e})")
+    ym = st["month"]
     filename = f"{ym[:4]}년{int(ym[5:7])}월_야간 및 휴일 업무 지원보고서_{st['name']}.xlsx"
     return StreamingResponse(io.BytesIO(out), media_type=XLSX_MIME,
                              headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"})

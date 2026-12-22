@@ -66,3 +66,13 @@ def _no_libreoffice(monkeypatch):
     """워드 → PDF 변환(docpdf, LibreOffice)은 테스트에서 돌리지 않는다 — 기본은 '변환 실패'. 필요한 테스트가 바꿔 끼움."""
     import docpdf
     monkeypatch.setattr(docpdf, "to_pdf", lambda src, dst: False)
+
+
+@pytest.fixture(autouse=True)
+def _holidays_builtin(monkeypatch, tmp_path):
+    """공휴일은 직접 적은 표(BUILTIN)만 — 서버에 받아 둔 data/holidays_fetched.json(git 제외)에 따라 결과가 달라지지 않게."""
+    import holidays_kr
+    monkeypatch.setattr(holidays_kr, "FETCHED_PATH", str(tmp_path / "holidays_fetched.json"))
+    holidays_kr._merge({})
+    yield
+    holidays_kr._merge({})

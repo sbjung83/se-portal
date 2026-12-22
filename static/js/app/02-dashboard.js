@@ -451,11 +451,11 @@ function showIssuePopup(i){
     <div class="issue-popup-meta">
       <span class="badge ${ISS_SEV_CLS[i.severity]||'b-gray'}">${esc(i.severity)}</span>
       <span class="badge ${ISS_ST_CLS[i.status]||'b-gray'}">${esc(i.status)}</span>
-      <span style="font-size:12px;color:#64748b">${esc(i.site_name)}</span>
-      <span style="font-size:11px;color:#94a3b8;margin-left:auto">${esc(i.created_at||'')}${age!==null?` (D+${age})`:''}</span>
+      <span style="font-size:12px;color:var(--slate-500)">${esc(i.site_name)}</span>
+      <span style="font-size:11px;color:var(--slate-400);margin-left:auto">${esc(i.created_at||'')}${age!==null?` (D+${age})`:''}</span>
     </div>
     <div class="issue-popup-body">${i.body ? esc(i.body) : '(내용 없음)'}</div>
-    <div style="display:flex;justify-content:flex-end;gap:6px;margin-top:14px;padding-top:12px;border-top:1px solid #f1f5f9">
+    <div style="display:flex;justify-content:flex-end;gap:6px;margin-top:14px;padding-top:12px;border-top:1px solid var(--slate-100)">
       <button class="icon-btn edit" title="수정" style="width:32px;height:32px" onclick="closeModal('modal-issue-popup');openEditIssue('${i.id}')">${ICO_EDIT}</button>
       <button class="btn" onclick="closeModal('modal-issue-popup')">닫기</button>
     </div>`;

@@ -8,6 +8,7 @@ from database import init_db
 from routers import auth, sites, logs, dashboard, schedules, issues, site_checklist, projects, technotes, development, incidents, reports, gcal, entries, lab, remote, leaves, carlog, carrepair, expenses, eos, notify, licenses, vulns, sanconfig, team, racks, contracts, testvm, issuedocs, todos, personal, checkscan, nightwork
 from routers.auth import require_login, require_admin, require_lead
 import os, asyncio, logging
+import holidays_kr
 import slackbot
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -21,7 +22,7 @@ async def lifespan(app: FastAPI):
     remote.close_stale_logs()
     # SE_PORTAL_NO_BG=1: 캘린더·EOS·알림·라이선스·보안 권고·테스트 VM 주기 작업을 켜지 않는다 (화면 자동 점검 tests_ui/ 가 씀 — 바깥으로 나가지 않게)
     loops = [] if os.environ.get("SE_PORTAL_NO_BG") == "1" else [
-        _calendar_loop(), _eos_loop(), _notify_loop(), _license_loop(), _vuln_loop(), _testvm_loop()]
+        _calendar_loop(), _eos_loop(), _notify_loop(), _license_loop(), _vuln_loop(), _testvm_loop(), _holiday_loop(), _night_loop()]
     tasks = [asyncio.create_task(c) for c in loops]
     yield
     for t in tasks:
@@ -59,6 +60,26 @@ async def _eos_loop():
         if await _bg("EOS 확인", eos.refresh_due):
             await _bg("EOS 갱신", eos.refresh_all)
         await asyncio.sleep(3600)
+
+async def _holiday_loop():
+    """공휴일 목록(holidays_kr)을 주 1회 구글 '대한민국의 휴일' 캘린더에서 받아 합친다. 1시간마다 때가 됐는지 확인."""
+    await asyncio.sleep(150)
+    while True:
+        if await _bg("공휴일 확인", holidays_kr.refresh_due):
+            res = await _bg("공휴일 갱신", holidays_kr.refresh)
+            if res and (res["added"] or res["removed"]):
+                _bg_log.info("공휴일 목록 바뀜 — 추가 %s / 빠짐 %s", ", ".join(res["added"]) or "-", ", ".join(res["removed"]) or "-")
+        await asyncio.sleep(3600)
+
+async def _night_loop():
+    """야간·휴일 지원 보고서 자동 제출: 말일까지 제출하지 않은 엔지니어를 다음 달 1일 00시에 제출 (routers/nightwork.py).
+    1분마다 지난달 미제출이 있는지 본다 — 서버가 꺼져 있던 동안의 것은 켜진 뒤 처음에 처리."""
+    await asyncio.sleep(30)
+    while True:
+        done = await _bg("야간·휴일 자동 제출", nightwork.auto_submit_due)
+        if done:
+            _bg_log.info("야간·휴일 지원 보고서 자동 제출 — %s", ", ".join(done))
+        await asyncio.sleep(60)
 
 async def _license_loop():
     """라이선스 정책 근거 페이지를 하루 한 번 읽어 바뀐 것을 표시한다 (routers/licenses.py). 1시간마다 때가 됐는지 확인."""
