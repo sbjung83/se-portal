@@ -176,6 +176,38 @@ def list_projects(eng_id: str, db: Session = Depends(get_db)):
     names = {s.id: s.name for s in db.query(Site).filter(Site.engineer_id == eng_id).all()}
     return [_proj_dict(p, names) for p in projects]
 
+# 템플릿 태스크: 시작일부터 한 주에 하나씩
+TEMPLATES = {
+    "storage": ["스토리지 납품", "스토리지 설치 및 구성", "데이터 복제 구성 (GAD 등)", "호스트 연결 및 절체 테스트", "안정화 및 산출물 제출"],
+    "server": ["서버 납품", "OS 설치 및 기본 구성", "네트워크 및 스토리지 연동", "애플리케이션 설치 지원", "안정화 및 산출물 제출"],
+    "virt": ["서버·스토리지 납품 및 랙 설치", "하이퍼바이저 설치 및 클러스터 구성", "스토리지·네트워크 연동, HA 테스트",
+             "VM 생성·이관 지원", "안정화 및 산출물 제출"],
+    "migration": ["현황 조사 및 이전 계획 수립", "대상 장비 준비 및 사전 구성", "데이터·서비스 이전 작업", "검증 및 산출물 제출"],
+}
+
+def _month_week(dt):
+    """'12월 3주차' — 그 달 첫 월요일이 1주차, 그 앞 날짜는 지난달 마지막 주."""
+    from datetime import timedelta
+    first_day = dt.replace(day=1)
+    first_mon_day = 1 + (7 - first_day.weekday()) % 7
+    if dt.day < first_mon_day:
+        return _month_week(first_day - timedelta(days=1))
+    return f"{dt.month}월 {(dt.day - first_mon_day) // 7 + 1}주차"
+
+def _add_template_tasks(db: Session, p: Project, template: str, start_date: str):
+    """예전에는 날짜 오류를 except: pass 로 삼켜 템플릿이 조용히 빠졌다 → 400. 처음부터 '완료'로 등록하면 태스크도 완료(진척 0% 방지)."""
+    from datetime import timedelta
+    try:
+        start_dt = datetime.strptime(start_date, "%Y-%m-%d")
+    except ValueError:
+        raise HTTPException(400, detail="시작일은 YYYY-MM-DD 형식으로 입력해주세요 (템플릿 태스크 날짜 계산)")
+    status = "완료" if p.status == "완료" else "대기"
+    for i, task_name in enumerate(TEMPLATES.get(template, [])):
+        cur = start_dt + timedelta(days=7 * i)
+        db.add(ProjectTask(id=str(uuid.uuid4()), project_id=p.id, name=f"{_month_week(cur)}: {task_name}", status=status,
+                           start_date=cur.strftime("%Y-%m-%d"),
+                           end_date=(start_dt + timedelta(days=7 * (i + 1) - 1)).strftime("%Y-%m-%d"), order_idx=i))
+
 @router.post("")
 def create_project(eng_id: str, payload: ProjectCreate, db: Session = Depends(get_db)):
     if not payload.name.strip():
@@ -190,64 +222,7 @@ def create_project(eng_id: str, payload: ProjectCreate, db: Session = Depends(ge
     db.add(p)
     
     if payload.template and payload.start_date:
-        from datetime import timedelta
-        try:
-            start_dt = datetime.strptime(payload.start_date, "%Y-%m-%d")
-            templates = {
-                "storage": [
-                    "스토리지 납품",
-                    "스토리지 설치 및 구성",
-                    "데이터 복제 구성 (GAD 등)",
-                    "호스트 연결 및 절체 테스트",
-                    "안정화 및 산출물 제출"
-                ],
-                "server": [
-                    "서버 납품",
-                    "OS 설치 및 기본 구성",
-                    "네트워크 및 스토리지 연동",
-                    "애플리케이션 설치 지원",
-                    "안정화 및 산출물 제출"
-                ],
-                "virt": [
-                    "서버·스토리지 납품 및 랙 설치",
-                    "하이퍼바이저 설치 및 클러스터 구성",
-                    "스토리지·네트워크 연동, HA 테스트",
-                    "VM 생성·이관 지원",
-                    "안정화 및 산출물 제출"
-                ],
-                "migration": [
-                    "현황 조사 및 이전 계획 수립",
-                    "대상 장비 준비 및 사전 구성",
-                    "데이터·서비스 이전 작업",
-                    "검증 및 산출물 제출"
-                ]
-            }
-            def get_month_week(dt):
-                first_day = dt.replace(day=1)
-                first_mon_day = 1 + (7 - first_day.weekday()) % 7
-                if dt.day < first_mon_day:
-                    prev_month_last_day = first_day - timedelta(days=1)
-                    return get_month_week(prev_month_last_day)
-                week_num = (dt.day - first_mon_day) // 7 + 1
-                return f"{dt.month}월 {week_num}주차"
-                
-            tasks = templates.get(payload.template, [])
-            for i, task_name in enumerate(tasks):
-                cur_dt = start_dt + timedelta(days=7*i)
-                task_start = cur_dt.strftime("%Y-%m-%d")
-                task_end = (start_dt + timedelta(days=7*(i+1) - 1)).strftime("%Y-%m-%d")
-                t = ProjectTask(
-                    id=str(uuid.uuid4()),
-                    project_id=pid,
-                    name=f"{get_month_week(cur_dt)}: {task_name}",
-                    status="대기",
-                    start_date=task_start,
-                    end_date=task_end,
-                    order_idx=i
-                )
-                db.add(t)
-        except Exception as e:
-            pass # ignore date parsing errors
+        _add_template_tasks(db, p, payload.template, payload.start_date)
 
     db.commit()
     return {"message": "Project created", "id": pid}
@@ -255,11 +230,22 @@ def create_project(eng_id: str, payload: ProjectCreate, db: Session = Depends(ge
 @router.patch("/{proj_id}")
 def update_project(eng_id: str, proj_id: str, payload: ProjectUpdate, db: Session = Depends(get_db)):
     p = _get_valid_project(eng_id, proj_id, db)
-    was = p.status
+    was, was_site = p.status, p.site_id or ""
     _apply(p, payload.dict(exclude_none=True), eng_id, db)
     finish_tasks(p, was)
+    if (p.site_id or "") != was_site:
+        _unlink_other_site(p, db)
     db.commit()
     return {"message": "Project updated"}
+
+def _unlink_other_site(p: Project, db: Session):
+    """프로젝트 사이트를 바꾸면 다른 사이트 장비와의 연결을 끊는다 — 남기면 '등록됨 · 이력'이 새 사이트에서 장비를 못 찾고(404),
+    미등록으로도 안 세져 새 사이트에 등록할 수 없었다. 같은 사이트 장비 연결은 그대로."""
+    linked = _linked(db, p.devices)
+    for d in p.devices:
+        dev = linked.get(d.device_id or "")
+        if d.device_id and (dev is None or dev.site_id != p.site_id):
+            d.device_id = ""
 
 def finish_tasks(p: Project, was: str):
     """프로젝트를 '완료'로 바꾸면 남은 태스크도 완료로 — 진행률이 중간에 멈춰 있지 않게."""
@@ -515,13 +501,21 @@ def register_pdevs(eng_id: str, proj_id: str, db: Session = Depends(get_db)):
         raise HTTPException(400, detail="프로젝트에 사이트를 먼저 연결해주세요 (프로젝트 수정 → 사이트)")
     site_devs = db.query(Device).filter(Device.site_id == p.site_id).all()
     by_sn = {_norm(x.serial_no): x for x in site_devs if (x.serial_no or "").strip()}
-    by_name = {_norm(x.name): x for x in site_devs}
+    by_name = {}
+    for x in site_devs:
+        by_name.setdefault(_norm(x.name), []).append(x)
     created = linked = 0
     for d in p.devices:
         if d.device_id:
             continue
-        hit = by_sn.get(_norm(d.serial_no)) if (d.serial_no or "").strip() else None
-        hit = hit or by_name.get(_norm(d.name))
+        sn = _norm(d.serial_no)
+        hit = by_sn.get(sn) if sn else None
+        if not hit:
+            # 이름으로는 하나만 맞을 때, 그리고 S/N 이 서로 다르지 않을 때만 — 교체 프로젝트에서 새 서버를 같은 이름의
+            # 옛 서버(다른 S/N)에 붙이던 것을 막는다 (사이트 엑셀 올리기 _import_devices 와 같은 규칙)
+            cands = by_name.get(_norm(d.name), [])
+            if len(cands) == 1 and not (sn and _norm(cands[0].serial_no)):
+                hit = cands[0]
         if hit:
             d.device_id = hit.id
             linked += 1
@@ -533,8 +527,9 @@ def register_pdevs(eng_id: str, proj_id: str, db: Session = Depends(get_db)):
                      memo=(memo + "\n" if memo else "") + f"[프로젝트] {p.name}")
         db.add(dev)
         d.device_id = dev.id
-        by_sn[_norm(dev.serial_no)] = dev
-        by_name[_norm(dev.name)] = dev
+        if sn:
+            by_sn[sn] = dev
+        by_name.setdefault(_norm(dev.name), []).append(dev)
         created += 1
     db.commit()
     return {"ok": True, "created": created, "linked": linked}

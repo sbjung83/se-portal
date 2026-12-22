@@ -15,7 +15,7 @@ function drawPjDevs(){
   $('pj-dev-hint').innerHTML = `장비 <b>${_pjDevs.length}</b>대${_pjDevs.length ? ` · 사이트 장비 미등록 <b>${unreg}</b>대` : ''}${p.site_id ? '' : ' · <span class="pjo-none">사이트가 연결되지 않음</span>'}`;
   $('pj-dev-reg').disabled = !p.site_id || !unreg;
   $('pj-dev-reg').title = !p.site_id ? '사이트가 연결되지 않아 등록할 수 없습니다 (프로젝트 수정 → 사이트)'
-    : '미등록 장비를 사이트 장비 리스트에 넣습니다 — 같은 S/N(없으면 같은 이름) 장비는 연결하고, 없으면 새로 등록. 장비 이력에 이 프로젝트가 남습니다';
+    : '미등록 장비를 사이트 장비 리스트에 넣습니다 — 같은 S/N(없으면 같은 이름) 장비는 연결하고(S/N 이 서로 다르면 이름이 같아도 다른 장비), 없으면 새로 등록. 장비 이력에 이 프로젝트가 남습니다';
   if(!_pjDevs.length){ $('pj-dev-list').innerHTML = _pjEmpty('등록된 장비가 없습니다. 오른쪽 위 \'+ 장비 추가\'를 누르세요.'); return; }
   $('pj-dev-list').innerHTML = `<div class="cl-panel pj-panel"><table class="cl-table pj-dev-tbl">
     <thead><tr><th>장비명</th><th style="width:80px">유형</th><th style="width:16%">모델</th><th style="width:13%">S/N</th><th style="width:13%">OS</th><th style="width:100px">워런티</th><th style="width:150px">사이트 장비</th><th class="c" style="width:90px">관리</th></tr></thead>
@@ -67,7 +67,7 @@ async function deletePjDev(id){
 }
 async function registerPjDevs(){
   const p = _curProj(); const n = _pjDevs.filter(d => !d.device_id).length;
-  if(!p || !n || !confirm(`미등록 장비 ${n}대를 "${p.site_name}" 장비 리스트에 등록할까요?\n같은 S/N(S/N 이 없으면 같은 이름) 장비가 이미 있으면 새로 만들지 않고 연결합니다.`)) return;
+  if(!p || !n || !confirm(`미등록 장비 ${n}대를 "${p.site_name}" 장비 리스트에 등록할까요?\n같은 S/N(S/N 이 없으면 같은 이름) 장비가 이미 있으면 새로 만들지 않고 연결합니다.\n이름이 같아도 S/N 이 서로 다르면(교체 등) 다른 장비로 보고 새로 등록합니다.`)) return;
   try {
     const r = await _apiSend('POST', `${_projBase()}/${_currentProjectId}/devices/register`);
     toast(`새로 등록 ${r.created}대 · 기존 장비와 연결 ${r.linked}대`);

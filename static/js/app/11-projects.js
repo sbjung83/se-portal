@@ -236,8 +236,9 @@ async function openProjectDetail(id, tab = 'overview') {
     try { _projs = await _apiSend('GET', _projBase()); } catch(e){ toast('조회 실패: ' + e.message); return; }
   }
   if(!_projs.some(x => x.id === id)) return;
-  _projFiles = []; _pjDevs = []; _pjLogs = [];
-  $('pj-dev-list').innerHTML = $('pj-log-list').innerHTML = '<div class="empty">불러오는 중…</div>';
+  _projFiles = null; _pjDevs = []; _pjLogs = [];   // null = 아직 안 받음 → drawProjectDetail 이 '0건·미제출'을 먼저 그리지 않음
+  $('pj-dev-list').innerHTML = $('pj-log-list').innerHTML = $('pj-file-list').innerHTML = '<div class="empty">불러오는 중…</div>';
+  $('pj-docbar').textContent = '';
   drawProjectDetail();
   pjSwitchTab(tab);
   openModal('modal-project-detail');
@@ -291,7 +292,7 @@ function _pfDrawPicked(){
   $('pf-picked').textContent = _pjPicked.length ? `고른 파일 ${_pjPicked.length}개: ${_pjPicked.map(f => f.name).join(', ')}` : '';
 }
 function openPjFile(id, dropped){
-  const f = id ? _projFiles.find(x => x.id === id) : null;
+  const f = id ? (_projFiles || []).find(x => x.id === id) : null;
   $('pf-title').textContent = f ? '제출자료 수정' : '파일 첨부';
   $('pf-id').value = f ? f.id : '';
   $('pf-file-row').style.display = f ? 'none' : '';
@@ -342,7 +343,7 @@ async function uploadProjFiles(files, category, note, progress){
   return ok > 0 && !fails.length;
 }
 async function deleteProjFile(fid){
-  const f = _projFiles.find(x => x.id === fid);
+  const f = (_projFiles || []).find(x => x.id === fid);
   if(!confirm(`"${f ? f.filename : '파일'}"을(를) 삭제하시겠습니까?\n삭제하면 되돌릴 수 없습니다.`)) return;
   try { await _apiSend('DELETE', `${_projBase()}/${_currentProjectId}/files/${fid}`); }
   catch(e){ toast('삭제 실패: ' + e.message); return; }

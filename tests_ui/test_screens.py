@@ -243,6 +243,22 @@ def test_project_detail_tabs(page, tab):
     _check(page, f"프로젝트 상세 '{tab}' 탭")
 
 
+def test_project_files_not_shown_before_loaded(page):
+    """제출자료 목록을 받기 전에는 '0건 · 미제출'을 그리지 않는다 (예전에는 빈 배열로 먼저 그려 잠깐 미제출로 보였음)."""
+    page.route("**/files", lambda r: (page.wait_for_timeout(1500), r.continue_())[1] if r.request.method == "GET" else r.continue_())
+    try:
+        page.evaluate("p => openProjectDetail(p, 'files')", page.info["project"])
+        page.wait_for_timeout(300)                                          # 목록 응답은 아직 안 옴
+        assert page.text_content("#pj-docbar") == ""
+        assert "불러오는 중" in page.text_content("#pj-file-list")
+        page.wait_for_function("() => $('pj-docbar').textContent.startsWith('제출자료')", timeout=10000)
+    finally:
+        page.unroute("**/files")
+    page.evaluate("() => document.querySelectorAll('.overlay.open').forEach(o => closeModal(o.id))")
+    _settle(page)
+    _check(page, "제출자료 불러오기 전")
+
+
 def test_entry_window(page):
     page.evaluate("() => openEntry()")                                    # 새로 입력
     _settle(page)
