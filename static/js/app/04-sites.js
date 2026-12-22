@@ -128,16 +128,8 @@ async function openEditSite(id){
   $('s-name-note').style.display = '';
   openModal('modal-add-site');
 }
-async function _apiSend(method, url, body){
-  const r = await fetch(url, {method, headers:{'Content-Type':'application/json'}, body: body === undefined ? undefined : JSON.stringify(body)});
-  let data = null; try { data = await r.json(); } catch(e) {}
-  if(!r.ok){
-    const msg = (data && typeof data.detail === 'string') ? data.detail
-      : r.status === 401 ? '로그인이 필요합니다. 다시 로그인해주세요.' : `서버 오류 (HTTP ${r.status})`;
-    throw new Error(msg);
-  }
-  return data;
-}
+// 실패면 서버 detail 로 오류를 던진다 (01-core _apiWrite — api.post/patch/del 과 같음)
+const _apiSend = (method, url, body) => _apiWrite(url, body === undefined ? {method} : _jsonOpt(method, body));
 async function saveSite(){
   const name = $('s-name').value.trim();
   if(!name){ toast('사이트명을 입력해주세요'); return; }
@@ -440,11 +432,14 @@ $('dev-search').addEventListener('input', () => { clearTimeout(window._devT); wi
 async function saveDevice(){
   const name=$('d-name').value.trim();
   if(!name){toast('장비명을 입력해주세요');return}
-  const r=await api.post(`/api/engineers/${ENG_ID}/sites/${currentSiteId}/devices`,{
-    name,model:$('d-model').value,serial_no:$('d-sn').value,dev_type:$('d-type').value,
-    os:$('d-os').value,firmware:$('d-fw').value.trim(),purchase:$('d-purchase').value,warranty:$('d-warranty').value,
-    status:$('d-status').value,memo:$('d-memo').value
-  });
+  let r;   // _apiSend: 서버가 거절하면(404·500 등) 창을 닫지 않고 오류를 보여 준다 (api.* 는 응답 코드를 보지 않음)
+  try {
+    r = await _apiSend('POST', `/api/engineers/${ENG_ID}/sites/${currentSiteId}/devices`, {
+      name,model:$('d-model').value,serial_no:$('d-sn').value,dev_type:$('d-type').value,
+      os:$('d-os').value,firmware:$('d-fw').value.trim(),purchase:$('d-purchase').value,warranty:$('d-warranty').value,
+      status:$('d-status').value,memo:$('d-memo').value
+    });
+  } catch(e){ toast(e.message); return; }
   if(r && r.id && $('d-type').value === 'SAN Switch' && _sanPicked('d')){
     try { await _sanSend(r.id, 'd'); } catch(e){ toast('장비는 저장했지만 SAN 설정을 올리지 못했습니다: ' + e.message); }
   }
@@ -471,11 +466,13 @@ function openEditDevice(d){
 async function updateDevice(){
   const id=$('ed-id').value, name=$('ed-name').value.trim();
   if(!name){toast('장비명을 입력해주세요');return}
-  await api.patch(`/api/engineers/${ENG_ID}/sites/${currentSiteId}/devices/${id}`,{
-    name,model:$('ed-model').value,serial_no:$('ed-sn').value,dev_type:$('ed-type').value,
-    os:$('ed-os').value,firmware:$('ed-fw').value.trim(),purchase:$('ed-purchase').value,warranty:$('ed-warranty').value,
-    status:$('ed-status').value,memo:$('ed-memo').value
-  });
+  try {
+    await _apiSend('PATCH', `/api/engineers/${ENG_ID}/sites/${currentSiteId}/devices/${id}`, {
+      name,model:$('ed-model').value,serial_no:$('ed-sn').value,dev_type:$('ed-type').value,
+      os:$('ed-os').value,firmware:$('ed-fw').value.trim(),purchase:$('ed-purchase').value,warranty:$('ed-warranty').value,
+      status:$('ed-status').value,memo:$('ed-memo').value
+    });
+  } catch(e){ toast(e.message); return; }
   let msg = '장비 수정됨';
   if($('ed-type').value === 'SAN Switch' && _sanPicked('ed')){
     try { const c = await _sanSend(id, 'ed'); msg = c.same_as_prev ? '장비 수정됨 · SAN 설정 저장(이전 버전과 내용이 같음)' : '장비 수정됨 · SAN 설정 저장'; }
@@ -485,7 +482,9 @@ async function updateDevice(){
 }
 async function deleteDevice(id){
   if(!confirm('장비를 삭제하시겠습니까?'))return;
-  const r=await api.del(`/api/engineers/${ENG_ID}/sites/${currentSiteId}/devices/${id}`);
+  let r;
+  try { r = await _apiSend('DELETE', `/api/engineers/${ENG_ID}/sites/${currentSiteId}/devices/${id}`); }
+  catch(e){ toast(e.message); loadDevices(); return; }
   const cntEl=$(`dev-count-${currentSiteId}`);
   if(cntEl&&r.site_device_count!==undefined) cntEl.textContent=r.site_device_count;
   loadDevices(); loadOverview(); toast('삭제됨');
@@ -659,7 +658,8 @@ async function uploadReport(event){
 }
 async function deleteReport(id){
   if(!confirm('파일을 삭제하시겠습니까?'))return;
-  await api.del(`/api/engineers/${ENG_ID}/sites/${currentSiteId}/reports/${id}`);
+  try { await _apiSend('DELETE', `/api/engineers/${ENG_ID}/sites/${currentSiteId}/reports/${id}`); }
+  catch(e){ toast(e.message); loadReports(); return; }
   loadReports(); loadOverview(); toast('삭제됨');
 }
 
@@ -719,7 +719,8 @@ async function saveNote(){
 }
 async function deleteNote(id){
   if(!confirm('특이사항을 삭제하시겠습니까?'))return;
-  await api.del(`/api/engineers/${ENG_ID}/sites/${currentSiteId}/notes/${id}`);
+  try { await _apiSend('DELETE', `/api/engineers/${ENG_ID}/sites/${currentSiteId}/notes/${id}`); }
+  catch(e){ toast(e.message); loadNotes(); return; }
   loadNotes(); loadOverview(); toast('삭제됨');
 }
 

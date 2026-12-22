@@ -598,15 +598,17 @@ async function saveIssue(){
   if(!site_id||!title){toast('사이트와 제목을 입력해주세요');return}
   const payload={site_id,title,body:$('issue-body').value,severity:$('issue-severity').value,status:$('issue-status').value};
   const id=$('issue-id').value;
-  if(id) await api.patch(`/api/engineers/${ENG_ID}/issues/${id}`,payload);
-  else   await api.post(`/api/engineers/${ENG_ID}/issues`,payload);
+  try {   // 서버가 거절하면 창을 닫지 않고 안내 (api.* 가 오류를 던짐)
+    if(id) await api.patch(`/api/engineers/${ENG_ID}/issues/${id}`,payload);
+    else   await api.post(`/api/engineers/${ENG_ID}/issues`,payload);
+  } catch(e){ toast(e.message); return; }
   closeModal('modal-add-issue');
   _refreshDash(); toast(id?'이슈 수정됨':'이슈 등록됨');
 }
 
 async function deleteIssue(id){
   if(!confirm('이슈를 삭제하시겠습니까?'))return;
-  await api.del(`/api/engineers/${ENG_ID}/issues/${id}`);
+  try { await api.del(`/api/engineers/${ENG_ID}/issues/${id}`); } catch(e){ toast(e.message); _refreshDash(); return; }
   _refreshDash(); toast('삭제됨');
 }
 

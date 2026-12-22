@@ -36,11 +36,23 @@ function _sessionExpired(){
   $('login-err').textContent='로그인이 만료되었습니다. 다시 로그인해주세요';
 }
 
+// 쓰기(post/patch/del)는 서버가 거절하면(4xx·5xx) 오류를 던진다 → 부르는 곳은 try/catch 로 e.message(서버 detail)를 보여 준다.
+// get 은 예전처럼 응답 JSON 을 그대로 돌려준다(실패 응답을 받아 빈 목록으로 그리는 화면이 많음).
+async function _apiWrite(url, opt){
+  const r = await fetch(url, opt);
+  let data = null; try { data = await r.json(); } catch(e) {}
+  if(!r.ok){
+    throw new Error((data && typeof data.detail === 'string') ? data.detail
+      : r.status === 401 ? '로그인이 필요합니다. 다시 로그인해주세요.' : `서버 오류 (HTTP ${r.status})`);
+  }
+  return data;
+}
+const _jsonOpt = (method, d) => ({method, headers:{'Content-Type':'application/json'}, body:JSON.stringify(d)});
 const api = {
   get:   url     => fetch(url).then(r=>r.json()),
-  post:  (url,d) => fetch(url,{method:'POST',  headers:{'Content-Type':'application/json'},body:JSON.stringify(d)}).then(r=>r.json()),
-  patch: (url,d) => fetch(url,{method:'PATCH', headers:{'Content-Type':'application/json'},body:JSON.stringify(d)}).then(r=>r.json()),
-  del:   url     => fetch(url,{method:'DELETE'}).then(r=>r.json()),
+  post:  (url,d) => _apiWrite(url, _jsonOpt('POST', d)),
+  patch: (url,d) => _apiWrite(url, _jsonOpt('PATCH', d)),
+  del:   url     => _apiWrite(url, {method:'DELETE'}),
 };
 
 function toast(msg){const e=$('toast');e.textContent=msg;e.classList.add('show');setTimeout(()=>e.classList.remove('show'),2200)}

@@ -390,7 +390,7 @@ async function saveCarRepair(download){
 }
 async function deleteCarRepair(id){
   if(!confirm('이 정비 이력(품의서)을 삭제할까요?')) return;
-  try { await api.del(`${_crBase()}/${id}`); } catch(e) { toast('삭제 실패'); }
+  try { await api.del(`${_crBase()}/${id}`); } catch(e) { toast('삭제 실패: ' + e.message); renderCarRepairs(); return; }
   renderCarRepairs(); toast('삭제됨');
 }
 

@@ -162,7 +162,7 @@ async function toggleCL(id,checked){
 }
 async function deleteCL(id){
   if(!confirm('항목을 삭제하시겠습니까?'))return;
-  await api.del(`/api/engineers/${ENG_ID}/site-checklist/${id}`);
+  try { await api.del(`/api/engineers/${ENG_ID}/site-checklist/${id}`); } catch(e){ toast(e.message); _refreshCL(); return; }
   _refreshCL(); toast('삭제됨');
 }
 

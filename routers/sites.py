@@ -189,13 +189,29 @@ def delete_site(eng_id: str, site_id: str, db: Session = Depends(get_db)):
             remove(db, Schedule(e))
         if e not in db.deleted:
             e.site_id, e.customer = None, name
+    # 프로젝트는 남긴다: 사이트 연결만 끊고(고객사 이름은 이미 사이트 이름) 지워질 장비와의 연결도 끊는다
+    # (projects.site_id·project_devices.device_id 는 외래 키가 아니라 그대로 두면 프로젝트 저장이 '사이트를 찾을 수 없습니다'로 막힘)
+    from database import Project
+    for p in db.query(Project).filter(Project.engineer_id == eng_id, Project.site_id == site_id):
+        p.site_id, p.customer = "", p.customer or name
+    _unlink_project_devices(db, [d.id for d in site.devices])
+    bgs = [r.bg_image for r in site.rack_rooms if r.bg_image]
     db.flush()
     db.delete(site); db.commit()
     # 업로드된 점검표 파일 정리
     site_dir = os.path.realpath(os.path.join(UPLOAD_DIR, eng_id, site_id))
     if site_dir.startswith(os.path.realpath(UPLOAD_DIR) + os.sep) and os.path.isdir(site_dir):
         shutil.rmtree(site_dir, ignore_errors=True)
+    from routers.racks import ROOM_DIR, _rm_file   # 전산실 배경 그림 (uploads/rack_rooms/)
+    for b in bgs:
+        _rm_file(ROOM_DIR, b)
     return {"ok": True}
+
+def _unlink_project_devices(db, dev_ids: list):
+    """지울 사이트 장비를 가리키는 프로젝트 장비 연결을 끊는다 → 프로젝트에서 다시 '미등록'으로 보이고 다시 등록할 수 있다."""
+    from database import ProjectDevice
+    if dev_ids:
+        db.query(ProjectDevice).filter(ProjectDevice.device_id.in_(dev_ids)).update({"device_id": ""}, synchronize_session=False)
 
 # ── 사이트 개요 (상세 모달 '개요' 탭) ───────────────────
 @router.get("/{site_id}/overview")
@@ -308,6 +324,7 @@ def delete_device(eng_id: str, site_id: str, dev_id: str, db: Session = Depends(
     if not dev: raise HTTPException(404)
     from database import RackItem
     db.query(RackItem).filter(RackItem.parent_device_id == dev.id).delete(synchronize_session=False)   # 딸린 확장 장치(I/O 드로어 등)
+    _unlink_project_devices(db, [dev.id])
     db.delete(dev); db.commit()
     site = db.query(Site).filter(Site.id == site_id).first()
     return {"ok": True, "site_device_count": len(site.devices) if site else 0}
@@ -317,7 +334,6 @@ def _dev_dict(d, idx=None):
         "id": d.id, "name": d.name, "model": d.model, "serial_no": d.serial_no,
         "dev_type": d.dev_type, "os": d.os, "firmware": d.firmware or "", "purchase": d.purchase,
         "warranty": d.warranty, "status": d.status, "memo": d.memo,
-        "warranty_days": _warranty_days(d.warranty),
         "support": support.device_support(d),     # 지금 지원 (계약 또는 워런티 날짜) — support.py
         "eos": eos_match.match_os(d.os, idx) if idx else None,
         "os_unknown": eos_match.os_unknown(d, idx),
@@ -576,14 +592,16 @@ def export_sites(eng_id: str, archived: bool = False, db: Session = Depends(get_
     ws2 = wb.create_sheet("장비")
     _xl_head(ws2, [("사이트", 24), ("장비명", 26), ("유형", 11), ("모델", 24), ("S/N", 18), ("OS", 24),
                    ("OS 지원 종료", 13), ("OS 상태", 12), ("펌웨어", 16), ("도입일", 12), ("워런티 만료일", 13),
-                   ("워런티 남은 날", 13), ("상태", 9), ("메모", 30)])
+                   ("지원 남은 날", 13), ("상태", 9), ("메모", 30)])
     EOS_STATE = {"end": "지원 종료", "ext": "연장 지원 중", "soon": "1년 안에 종료", "maint": "유지 지원", "ok": "지원 중"}
     red = Font(color="DC2626", bold=True)
     r = 2
     for s in sites:
         for d in sorted(s.devices, key=lambda x: (DEV_TYPES.index(x.dev_type) if x.dev_type in DEV_TYPES else 9, x.name or "")):
             m = eos_match.match_os(d.os, idx)
-            wd = _warranty_days(d.warranty)
+            # 지원 남은 날 = 화면·사이트 시트와 같은 기준(support.py: 지원 계약 → 없으면 워런티 만료일), 빨강 = support.due
+            sup = support.device_support(d)
+            wd = sup["days"] if sup else None
             vals = [s.name, d.name, d.dev_type, d.model, d.serial_no, d.os, (m or {}).get("eol") or None,
                     EOS_STATE.get((m or {}).get("state"), "") if m else ("OS 미입력" if not (d.os or "").strip() else "버전 모름"),
                     d.firmware, d.purchase, d.warranty, wd, d.status, d.memo]
@@ -591,7 +609,7 @@ def export_sites(eng_id: str, archived: bool = False, db: Session = Depends(get_
                 ws2.cell(row=r, column=i, value=v if v != "" else None)
             if m and m.get("state") in ("end", "ext"):
                 ws2.cell(row=r, column=8).font = red
-            if wd is not None and wd <= 90:
+            if support.due(d, sup):
                 ws2.cell(row=r, column=12).font = red
             r += 1
     ws.auto_filter.ref = ws.dimensions; ws2.auto_filter.ref = ws2.dimensions
@@ -789,10 +807,3 @@ def delete_note(eng_id: str, site_id: str, note_id: str, db: Session = Depends(g
     if not note: raise HTTPException(404)
     db.delete(note); db.commit()
     return {"ok": True}
-
-def _warranty_days(date_str):
-    if not date_str: return None
-    try:
-        d = datetime.strptime(date_str, "%Y-%m-%d")
-        return (d - datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)).days
-    except: return None

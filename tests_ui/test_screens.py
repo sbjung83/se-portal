@@ -292,6 +292,47 @@ def test_device_history(page):
     _check(page, "장비 이력 창")
 
 
+def test_device_save_failure_keeps_window(page):
+    """장비 수정이 서버에서 거절되면(예: 다른 탭에서 지운 장비) 창을 닫지 않고 서버 안내를 띄운다 — '장비 수정됨'이 뜨면 안 됨."""
+    page.evaluate("s => openSiteDetail(s, 'devices')", page.info["site"])
+    _settle(page)
+    dev = page.evaluate("() => _siteDevs[0].id")
+    page.evaluate("d => openEditDevice(d)", dev)
+    page.fill("#ed-memo", "바꾼 메모")
+    page.route("**/devices/" + dev, lambda r: r.fulfill(status=404, content_type="application/json",
+                                                        body='{"detail":"장비를 찾을 수 없습니다"}')
+               if r.request.method == "PATCH" else r.continue_())
+    try:
+        page.click("#modal-edit-device .btn-primary")
+        page.wait_for_function("() => $('toast').classList.contains('show')")
+        assert page.evaluate("() => $('modal-edit-device').classList.contains('open')")   # 창이 남고 입력한 내용도 그대로
+        assert page.input_value("#ed-memo") == "바꾼 메모"
+        assert page.text_content("#toast") == "장비를 찾을 수 없습니다"
+    finally:
+        page.unroute("**/devices/" + dev)
+    page.problems = [p for p in page.problems if not ((p.startswith("API 404: PATCH") and p.endswith(dev))   # 일부러 만든 404
+                                                      or p.endswith("status of 404 (Not Found)"))]
+    page.evaluate("() => { closeModal('modal-edit-device'); closeModal('modal-site-detail'); }")
+    _settle(page)
+    _check(page, "장비 수정 실패")
+
+
+def test_api_write_throws_on_error(page):
+    """api.post/patch/del 은 서버가 거절하면 detail 로 오류를 던진다 (01-core _apiWrite) — 이슈 저장 등 모든 쓰기의 바탕."""
+    got = page.evaluate("""async () => {
+      const out = [];
+      for(const f of [() => api.post(`/api/engineers/${ENG_ID}/issues`, {}),          // 필수 칸 없음 → 422
+                      () => api.patch(`/api/engineers/${ENG_ID}/issues/없는-이슈`, {status: '완료'}),
+                      () => api.del(`/api/engineers/${ENG_ID}/issues/없는-이슈`)]){
+        try { await f(); out.push('통과'); } catch(e){ out.push('오류: ' + e.message); }
+      }
+      return out; }""")
+    # 일부러 낸 4xx 기록은 결과와 관계없이 먼저 치운다 (다음 시험으로 넘어가지 않게)
+    page.problems = [p for p in page.problems if "/issues" not in p and "status of 4" not in p]
+    assert got[0] == "오류: 서버 오류 (HTTP 422)" and got[1:] == ["오류: Not Found"] * 2, got
+    _check(page, "api 쓰기 오류")
+
+
 def test_service_history_year_tab(page):
     """서비스 지원 이력: 연간 탭 = 그 해 전체 목록·검색, 투입 횟수 표 달 이름 = 월간 탭으로."""
     page.evaluate("p => _navTo(p)", "service-history")
