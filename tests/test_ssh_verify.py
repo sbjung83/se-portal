@@ -1,0 +1,177 @@
+"""테스트 VM SSH 작업 분석 4단계 — 개선안을 새 테스트 VM 에서 확인 (sshverify.py · lab API · root 판정 mode judge).
+VM 만들기는 testvm 의 시험 설정(Proxmox 안 붙음), 명령 실행은 가짜 runner 또는 흉내 asyncssh 서버."""
+import asyncio
+import json
+import os
+import sys
+from datetime import date
+
+import asyncssh
+import pytest
+from cryptography.fernet import Fernet
+from fastapi import HTTPException
+
+import secure_store
+import sshrec
+import sshverify
+from database import LabAccessLog, LabAccount, LabServer, SshRecord, TestVM
+from routers import lab, testvm
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools"))
+import ssh_analyze as sa  # noqa: E402
+
+LID = "11111111-2222-4333-8444-666666666666"
+PLAN = {"note": "확인", "steps": [
+    {"title": "저장소 확인", "item": 1, "cmd": "dnf info httpd", "expect": "Available", "timeout": 60},
+    {"title": "설치", "item": 0, "cmd": "dnf -y install httpd", "expect": "Complete", "timeout": 600}]}
+JUDGE = {"summary": "맞음", "items": [{"item": 1, "status": "확인됨", "evidence": "S1 Available", "fix": ""}],
+         "flow": [{"title": "확인", "commands": "dnf info httpd", "check": "Available"}], "notes": []}
+
+
+@pytest.fixture(autouse=True)
+def _env(tmp_path, monkeypatch, db, eng):
+    monkeypatch.setattr(sshrec, "REC_DIR", str(tmp_path / "rec"))
+    monkeypatch.setattr(sa, "ANA_DIR", str(tmp_path / "rec" / "analysis"))
+    monkeypatch.setattr(sa, "STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setattr(sa, "LOG_FILE", str(tmp_path / "sshana.jsonl"))
+    monkeypatch.setattr(secure_store, "_fernet", Fernet(Fernet.generate_key()))
+    for k, v in {"ip_alive": lambda ip: False, "port_open": lambda ip, port: True, "login_ok": lambda ip, u, p: True,
+                 "_capacity_pve": lambda db, cfg: None}.items():
+        monkeypatch.setattr(testvm, k, v)
+    db.add_all([LabServer(id="srv1", engineer_id=eng.id, group_name="Proxmox", name="PVE01"),
+                LabAccount(id="tok1", server_id="srv1", username="t@pve!x", password=secure_store.encrypt("s"))])
+    db.commit()
+    c = testvm.load_settings(db)
+    c["proxmox"].update(account_id="tok1", cert="PEM")
+    testvm.save_settings(db, c)
+
+
+def _setup(db, eng, plan=PLAN):
+    """원래 테스트 VM + 끝난 접속 기록 + 2·3·4단계(계획)까지 끝난 분석 결과."""
+    rel = sshrec.rel_path(LID, "2026-12-23 10:00:00")
+    r = sshrec.Recorder(sshrec.abs_path(rel), 80, 24)
+    r.out(b"# "); r.inp(b"dnf -y install httpd"); r.out(b"dnf -y install httpd"); r.inp(b"\r"); r.out(b"\r\nComplete!\r\n# ")
+    r.close()
+    db.add(TestVM(id="vm0", engineer_id=eng.id, name="t-orig", os_key="rocky9", os_name="Rocky Linux 9", size="small",
+                  platform="proxmox", conn="SSH", status="사용 중", ip="10.0.0.5", username="rocky"))
+    db.add(LabAccessLog(id=LID, engineer_id=eng.id, server_name="t-orig", kind="SSH", username="rocky",
+                        started_at="2026-12-23 10:00:00", ended_at="2026-12-23 10:10:00", result="정상 종료"))
+    db.add(SshRecord(log_id=LID, engineer_id=eng.id, vm_id="vm0", path=rel, started_at="2026-12-23 10:00:00", ask="요청"))
+    db.commit()
+    os.makedirs(sshrec.ana_dir(), exist_ok=True)
+    sshrec._atomic_write(os.path.join(sshrec.ana_dir(), LID + ".json"), {
+        "ok": True, "at": "2026-12-23 10:12:00", "data": {"title": "httpd 설치"},
+        "improve": {"verdict": "개선할 점 있음", "items": [{"title": "저장소 확인"}], "flow": []}, "plan": plan, "plan_at": "2026-12-23 10:13:00"})
+
+
+def _fake_runner(results):
+    async def run(ip, user, pw, steps, on_step):
+        for i, (st, out) in enumerate(results):
+            on_step(i, {"status": "실행 중"})
+            on_step(i, {"status": st, "exit": 0 if st == "성공" else 1, "out": out, "secs": 1.0})
+    return run
+
+
+def test_verify_flow_vm_run_judge(db, eng):
+    """[테스트 VM 으로 확인] → 같은 OS·크기 VM(기한 오늘, 한도에 넣음) → 사용 중이 되면 실행 → 판정 요청 → root 판정 → 완료."""
+    _setup(db, eng)
+    d = lab.verify_record(eng.id, LID, db=db)["verify"]
+    tv = db.get(TestVM, d["vm_id"])
+    assert d["state"] == "VM 만드는 중" and tv.os_key == "rocky9" and tv.size == "small" and tv.via == "작업 확인"
+    assert tv.expires_at == date.today().isoformat() and tv.name.startswith("t-chk-") and [s["n"] for s in d["steps"]] == [1, 2]
+    with pytest.raises(HTTPException) as e:                       # 진행 중엔 다시 확인·다시 분석 안 됨
+        lab.verify_record(eng.id, LID, db=db)
+    assert e.value.status_code == 400
+    with pytest.raises(HTTPException) as e:
+        lab.analyze_record(eng.id, LID, part="improve", db=db)
+    assert e.value.status_code == 409
+
+    run = _fake_runner([("성공", "httpd.x86_64 Available"), ("실패", "Error: no match")])
+    assert sshverify.tick(db, runner=run) == 0                    # 아직 만드는 중
+    tv.status = "사용 중"; db.commit()
+    assert sshverify.tick(db, runner=run) == 1
+    v = lab.get_record_analysis(eng.id, LID, db=db)["verify"]
+    assert v["state"] == "판정 대기" and [s["status"] for s in v["steps"]] == ["성공", "실패"]
+    q = json.load(open(os.path.join(sshrec.ana_dir(), "queue", LID + ".json"), encoding="utf-8"))
+    assert q["mode"] == "judge" and "[S2] 설치" in q["run_text"] and "Error: no match" in q["run_text"] and q["prev"]["plan"] == PLAN
+    log = db.query(LabAccessLog).filter(LabAccessLog.kind == "작업 확인 실행").one()
+    assert log.result == "2단계 중 1단계 성공" and log.server_name == tv.name
+
+    seen = []
+    sa.run_once(runner=lambda p, sc, c: seen.append(sc) or {"ok": True, "data": JUDGE, "limited": False, "cost": 0.1})
+    assert seen == [sa.JUDGE_SCHEMA]
+    a = lab.get_record_analysis(eng.id, LID, db=db)
+    assert a["verify"]["state"] == "완료" and a["result"]["judge"]["items"][0]["status"] == "확인됨"
+    assert a["result"]["plan"] == PLAN and a["result"]["improve"]["verdict"] == "개선할 점 있음"   # 앞 결과는 그대로
+    lab.analyze_record(eng.id, LID, part="plan", db=db)            # 계획을 다시 만들면 지난 확인은 지움
+    assert sshverify.state(LID) == {}
+
+
+def test_verify_refusals(db, eng):
+    _setup(db, eng, plan={"note": "", "steps": []})
+    with pytest.raises(HTTPException) as e:
+        lab.verify_record(eng.id, LID, db=db)
+    assert "확인 계획이 없습니다" in e.value.detail
+    _setup_aix = db.get(TestVM, "vm0"); _setup_aix.platform = "powervc"; db.commit()
+    sshrec._atomic_write(os.path.join(sshrec.ana_dir(), LID + ".json"), {"ok": True, "data": {}, "improve": {}, "plan": PLAN})
+    with pytest.raises(HTTPException) as e:
+        lab.verify_record(eng.id, LID, db=db)
+    assert "Linux" in e.value.detail
+    _setup_aix.platform = "proxmox"; db.commit()
+    c = testvm.load_settings(db); c["per_user"] = 1; testvm.save_settings(db, c)     # 원래 VM 1대로 한도 참
+    with pytest.raises(HTTPException) as e:
+        lab.verify_record(eng.id, LID, db=db)
+    assert "까지입니다" in e.value.detail and sshverify.state(LID) == {}
+    with pytest.raises(HTTPException):
+        lab.verify_record("someone", LID, db=db)
+
+
+def test_restart_mid_run_and_failed_vm(db, eng):
+    _setup(db, eng)
+    d = lab.verify_record(eng.id, LID, db=db)["verify"]
+    d["state"] = "실행 중"; sshverify.save(LID, d)
+    sshverify.tick(db, runner=_fake_runner([]))
+    assert sshverify.state(LID)["state"] == "실패" and "재시작" in sshverify.state(LID)["error"]
+    d["state"] = "VM 만드는 중"; sshverify.save(LID, d)
+    tv = db.get(TestVM, d["vm_id"]); tv.status, tv.error = "실패", "부팅 시간 초과"; db.commit()
+    sshverify.tick(db, runner=_fake_runner([]))
+    assert "부팅 시간 초과" in sshverify.state(LID)["error"]
+
+
+class _Srv(asyncssh.SSHServer):
+    def begin_auth(self, u):
+        return True
+
+    def password_auth_supported(self):
+        return True
+
+    def validate_password(self, u, p):
+        return p == "pw"
+
+
+async def _proc(proc):
+    c = proc.command
+    if "sleep" in c:
+        await asyncio.sleep(5)
+    proc.stdout.write("ran: " + c.split("bash -c ", 1)[1][:40] + "\n")
+    proc.exit(3 if "false" in c else 0)
+
+
+def test_run_steps_over_real_ssh():
+    """실제 SSH: sudo -n 으로 감싼 명령, 종료 코드, 시간 초과는 멈추고 다음 단계로."""
+    steps = [{"cmd": "echo hi", "timeout": 10}, {"cmd": "false", "timeout": 10}, {"cmd": "sleep 30", "timeout": 1},
+             {"cmd": "echo after", "timeout": 10}]
+    got = {}
+
+    async def main():
+        key = asyncssh.generate_private_key("ssh-ed25519")
+        srv = await asyncssh.listen("127.0.0.1", 0, server_factory=_Srv, server_host_keys=[key], process_factory=_proc)
+        port = srv.sockets[0].getsockname()[1]
+        try:
+            await sshverify._run_steps("127.0.0.1", "u", "pw", steps, lambda i, u: got.setdefault(i, {}).update(u), port=port)
+        finally:
+            srv.close()
+    asyncio.run(main())
+    assert [got[i]["status"] for i in range(4)] == ["성공", "실패", "시간 초과", "성공"]
+    assert got[1]["exit"] == 3 and "ran: 'echo hi'" in got[0]["out"] and "1초 안에" in got[2]["out"]
+    assert sshverify.remote_cmd("a 'b'").startswith("sudo -n env ") and "</dev/null 2>&1" in sshverify.remote_cmd("x")

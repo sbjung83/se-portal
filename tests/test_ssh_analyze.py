@@ -21,6 +21,9 @@ IMP = {"verdict": "개선할 점 있음", "overview": "설치 전 확인을 넣�
        "items": [{"title": "설치 전 저장소 확인", "category": "확인·검증", "now": "바로 설치", "cmds": [1], "better": "dnf info 로 먼저",
                   "commands": "dnf info httpd", "why": "실패를 줄임", "risk": "", "verify": "dnf info httpd → Available", "confidence": "높음"}],
        "flow": [{"title": "확인", "commands": "dnf info httpd", "check": "Available"}]}
+PLAN = {"note": "새 VM 에서 저장소 확인", "steps": [{"title": "확인", "item": 1, "cmd": "dnf info httpd", "expect": "Available", "timeout": 60}]}
+OUT = lambda sc: {"ok": True, "data": GOOD if sc is sa.SCHEMA else IMP if sc is sa.IMPROVE_SCHEMA else PLAN,
+                  "limited": False, "cost": 0.03}
 GOOD = {"title": "httpd 설치", "summary": "웹서버를 설치하고 켰다.", "result": "성공", "result_reason": "#2 active",
         "steps": [{"title": "설치", "detail": "dnf", "cmds": [1], "status": "성공"}],
         "changes": [{"kind": "패키지", "target": "httpd", "detail": "설치", "cmds": [1]}], "problems": [], "unclear": []}
@@ -69,15 +72,16 @@ def test_request_then_root_analyzes(db, eng):
 
     def runner(prompt, schema, cwd):                              # 2단계 → 3단계 순서로 불림
         seen.append((prompt, schema))
-        return {"ok": True, "data": GOOD if schema is sa.SCHEMA else IMP, "limited": False, "cost": 0.03}
+        return OUT(schema)
     r = sa.run_once(runner=runner)
-    assert r["done"] == 1 and [x[1] for x in seen] == [sa.SCHEMA, sa.IMPROVE_SCHEMA]
+    assert r["done"] == 1 and [x[1] for x in seen] == [sa.SCHEMA, sa.IMPROVE_SCHEMA, sa.PLAN_SCHEMA]
     assert seen[0][0].startswith(sa.PROMPT) and "dnf -y install httpd" in seen[0][0]
     assert "httpd 설치" in seen[1][0] and "dnf -y install httpd" in seen[1][0]        # 개선안에는 분석 결과와 기록을 함께
     assert not os.path.exists(os.path.join(sshrec.ana_dir(), "queue", LID + ".json"))
     st = lab.get_record(eng.id, LID, db=db)["ana"]
     assert st["state"] == "완료" and st["result"]["data"]["title"] == "httpd 설치" and st["result"]["improve"]["items"][0]["commands"] == "dnf info httpd"
-    assert st["result"]["api_usd_est"] == 0.06
+    assert st["result"]["api_usd_est"] == 0.09 and st["result"]["plan"]["steps"][0]["cmd"] == "dnf info httpd"
+    assert "OS: Rocky Linux 9.9" in seen[2][0] and "설치 전 저장소 확인" in seen[2][0]          # 계획에는 OS·개선안
 
     # 개선안만 다시: 분석은 그대로 보이고(대기 중에도) 3단계만 불림
     assert lab.analyze_record(eng.id, LID, part="improve", db=db)["state"] == "대기"
@@ -85,7 +89,12 @@ def test_request_then_root_analyzes(db, eng):
     assert st["state"] == "대기" and st["result"]["data"]["title"] == "httpd 설치"
     seen.clear()
     sa.run_once(runner=runner)
-    assert [x[1] for x in seen] == [sa.IMPROVE_SCHEMA] and sshrec.ana_state(LID)["result"]["improve"]["verdict"] == "개선할 점 있음"
+    assert [x[1] for x in seen] == [sa.IMPROVE_SCHEMA, sa.PLAN_SCHEMA] and sshrec.ana_state(LID)["result"]["improve"]["verdict"] == "개선할 점 있음"
+    # 확인 계획만 다시
+    lab.analyze_record(eng.id, LID, part="plan", db=db)
+    seen.clear()
+    sa.run_once(runner=runner)
+    assert [x[1] for x in seen] == [sa.PLAN_SCHEMA] and sshrec.ana_state(LID)["result"]["improve"]["items"]
     assert next(x for x in lab.list_logs(eng.id, db=db) if x["id"] == LID)["rec"]["ana"] == "완료"
     lab.analyze_record(eng.id, LID, db=db)                       # 다시 분석
     assert sshrec.ana_state(LID) == {"state": "대기", "step": "", "result": None, "limited_until": ""}
@@ -129,15 +138,15 @@ def test_improve_limit_keeps_analysis(db, eng):
                     else {"ok": False, "error": "hit your limit", "limited": True, "cost": 0})
     st = sshrec.ana_state(LID)
     assert r["limited"] and r["done"] == 1 and st["state"] == "완료" and st["limited_until"]
-    assert "improve" not in st["result"] and "다시 만들기" in st["result"]["improve_error"]
+    assert "improve" not in st["result"] and "plan" not in st["result"] and "한도" in st["result"]["improve_error"]
 
 
 def test_running_step_shown(db, eng):
     _record(db, eng)
     lab.analyze_record(eng.id, LID, db=db)
     steps = []
-    sa.run_once(runner=lambda p, sc, c: steps.append(sshrec.ana_state(LID)["step"]) or {"ok": True, "data": GOOD if sc is sa.SCHEMA else IMP, "limited": False, "cost": 0})
-    assert steps == ["분석", "개선안"] and sshrec.ana_state(LID)["step"] == ""
+    sa.run_once(runner=lambda p, sc, c: steps.append(sshrec.ana_state(LID)["step"]) or OUT(sc))
+    assert steps == ["분석", "개선안", "확인 계획"] and sshrec.ana_state(LID)["step"] == ""
 
 
 def test_root_side_refuses_links(tmp_path):

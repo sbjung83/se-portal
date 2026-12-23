@@ -304,9 +304,16 @@ def _atomic_write(path: str, data: dict):
     os.replace(tmp, path)
 
 
-def queue_analysis(log_id: str, rec_path: str, meta: dict, only_improve: bool = False) -> str:
+# mode → 그 모드에 필요한 앞 결과 키와 없을 때 안내 (tools/ssh_analyze.py MODES 와 같게)
+_NEED = {"improve": ("data", "먼저 작업 분석이 끝나야 개선안을 만들 수 있습니다"),
+         "plan": ("improve", "먼저 개선안이 있어야 확인 계획을 만들 수 있습니다"),
+         "judge": ("plan", "확인 계획이 없습니다")}
+
+
+def queue_analysis(log_id: str, rec_path: str, meta: dict, mode: str = "all", extra: dict = None) -> str:
     """분석 요청 파일을 놓는다 → '' 또는 이유. 명령이 하나도 없으면 Claude 를 부르지 않고 바로 결과(빈 기록)를 씀.
-    only_improve = 3단계(개선안)만 다시 — 지금 분석 결과를 지우지 않고 요청에 같이 넣는다."""
+    mode all = 처음부터(예전 결과·확인 진행을 지움) / improve·plan·judge = 그 단계부터 — 지금 결과를 지우지 않고 prev 로 같이 넣음.
+    extra = 요청에 더 넣을 것(judge 의 run_text)."""
     if not _ID.match(log_id):
         return "잘못된 기록 번호"
     path = abs_path(rec_path)
@@ -316,13 +323,16 @@ def queue_analysis(log_id: str, rec_path: str, meta: dict, only_improve: bool = 
     os.makedirs(q, exist_ok=True)
     res = os.path.join(ana_dir(), f"{log_id}.json")
     prev = None
-    if only_improve:
+    if mode in _NEED:
         prev = ana_state(log_id)["result"]
-        if not (prev and prev.get("ok") and isinstance(prev.get("data"), dict)):
-            return "먼저 작업 분석이 끝나야 개선안을 만들 수 있습니다"
-        prev = {k: prev[k] for k in ("ok", "at", "secs", "api_usd_est", "data") if k in prev}
-    elif os.path.exists(res):
-        os.remove(res)                                     # 다시 분석 = 예전 결과 지움
+        key, why = _NEED[mode]
+        if not (prev and prev.get("ok") and isinstance(prev.get(key), dict)):
+            return why
+    else:
+        mode = "all"
+        for p in (res, verify_path(log_id)):
+            if os.path.exists(p):
+                os.remove(p)                               # 다시 분석 = 예전 결과·확인 진행 지움
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     head = (f"서버: {meta.get('server', '')}  OS: {meta.get('os') or '알 수 없음'}  계정: {meta.get('username', '')}\n"
             f"접속: {meta.get('started', '')} ~ {meta.get('ended', '')}\n"
@@ -331,21 +341,22 @@ def queue_analysis(log_id: str, rec_path: str, meta: dict, only_improve: bool = 
         _atomic_write(res, {"ok": False, "at": now, "error": "기록된 명령이 없어 분석하지 않았습니다"})
         return ""
     text = transcript(path, head)
-    req = {"log_id": log_id, "requested_at": now, "meta": meta, "text": text}
+    req = {"log_id": log_id, "requested_at": now, "meta": meta, "text": text, "mode": mode, **(extra or {})}
     if prev:
-        req.update(only_improve=True, analysis=prev)
+        req["prev"] = prev
     _atomic_write(os.path.join(q, f"{log_id}.json"), req)
     return ""
 
 
-def queue_for(db, r, only_improve: bool = False) -> str:
+def queue_for(db, r, mode: str = "all", extra: dict = None) -> str:
     """ssh_records 줄 하나의 분석 요청 (접속 기록·테스트 VM 에서 머리 정보를 채움)."""
     from database import LabAccessLog, TestVM
     log = db.get(LabAccessLog, r.log_id)
     vm = db.get(TestVM, r.vm_id) if r.vm_id else None
     meta = {"server": (log.server_name if log else "") or (vm.name if vm else ""), "os": vm.os_name if vm else "",
             "username": log.username if log else "", "started": r.started_at or "", "ended": log.ended_at if log else ""}
-    return queue_analysis(r.log_id, r.path, meta, only_improve)
+    meta["os_key"] = vm.os_key if vm else ""
+    return queue_analysis(r.log_id, r.path, meta, mode, extra)
 
 
 def ana_state(log_id: str) -> dict:
@@ -378,10 +389,15 @@ def ana_state(log_id: str) -> dict:
     return st
 
 
+def verify_path(log_id: str) -> str:
+    """4단계 진행 파일(포털 sshverify.py 가 씀 — root 는 안 건드림)."""
+    return os.path.join(ana_dir(), f"{log_id}.verify.json")
+
+
 def drop_analysis(log_id: str):
     if not _ID.match(log_id or ""):
         return
-    for p in (os.path.join(ana_dir(), "queue", f"{log_id}.json"), os.path.join(ana_dir(), f"{log_id}.json")):
+    for p in (os.path.join(ana_dir(), "queue", f"{log_id}.json"), os.path.join(ana_dir(), f"{log_id}.json"), verify_path(log_id)):
         try:
             os.remove(p)
         except OSError:

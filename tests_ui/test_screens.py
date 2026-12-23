@@ -823,6 +823,26 @@ def test_ssh_record_button_and_timeline(page):
     page.click("#rec-ana .rec-ana-head:first-child button")      # [다시 분석]
     page.wait_for_function("() => $('rec-ana').innerText.includes('기다리는 중')")
     page.unroute(re.compile(r".*/record/analyze$")); page.unroute(re.compile(r".*/record/analysis$"))
+    page.evaluate("() => closeModal('modal-ssh-rec')")
+
+    # 4단계: 확인 계획 → [테스트 VM 으로 확인](확인 창) → 실행 중 표시
+    plan = {"note": "새 VM 에서 백업 확인", "steps": [{"title": "백업", "item": 1, "cmd": "cp -a /etc/hosts /etc/hosts.bak && ls /etc/hosts.bak",
+                                                   "expect": "/etc/hosts.bak", "timeout": 30}]}
+    tl["ana"]["result"].update(plan=plan, plan_at="2026-12-23 10:24:00")
+    tl["ana"]["verify"] = {}
+    running = dict(tl["ana"], verify={"state": "실행 중", "vm_name": "t-chk-abc123", "steps": [dict(plan["steps"][0], n=1, status="실행 중")]})
+    posted = []
+    page.route(re.compile(r".*/record/verify$"), lambda r: posted.append(r.request.method) or r.fulfill(json={"ok": True}))
+    page.route(re.compile(r".*/record/analysis$"), lambda r: r.fulfill(json=running))
+    page.click("#lab-logs-body .lab-rec-btn")
+    page.wait_for_selector("#rec-list .rec-tbl")
+    ana = page.inner_text("#rec-ana")
+    assert "테스트 VM 확인" in ana and "cp -a /etc/hosts /etc/hosts.bak && ls" in ana and "확인 계획 다시 만들기" in ana
+    page.once("dialog", lambda d: d.accept())
+    page.click("#rec-ana button >> text=테스트 VM 으로 확인")
+    page.wait_for_function("() => $('rec-ana').innerText.includes('t-chk-abc123 에서 명령을 차례로 실행하는 중')")
+    assert posted == ["POST"] and "테스트 VM 으로 확인" not in page.inner_text("#rec-ana")      # 도는 중엔 버튼 없음
+    page.unroute(re.compile(r".*/record/verify$")); page.unroute(re.compile(r".*/record/analysis$"))
     page.unroute(re.compile(r".*/lab/logs$")); page.unroute(re.compile(r".*/lab/logs/L1/record$"))
     page.evaluate("() => closeModal('modal-ssh-rec')")
     _check(page, "SSH 작업 기록 창")

@@ -23,7 +23,7 @@ async def lifespan(app: FastAPI):
     remote.close_stale_logs()
     # SE_PORTAL_NO_BG=1: 캘린더·EOS·알림·라이선스·보안 권고·테스트 VM 주기 작업을 켜지 않는다 (화면 자동 점검 tests_ui/ 가 씀 — 바깥으로 나가지 않게)
     loops = [] if os.environ.get("SE_PORTAL_NO_BG") == "1" else [
-        _calendar_loop(), _eos_loop(), _notify_loop(), _license_loop(), _vuln_loop(), _testvm_loop(), _holiday_loop(), _night_loop(), _sshrec_loop()]
+        _calendar_loop(), _eos_loop(), _notify_loop(), _license_loop(), _vuln_loop(), _testvm_loop(), _holiday_loop(), _night_loop(), _sshrec_loop(), _sshverify_loop()]
     tasks = [asyncio.create_task(c) for c in loops]
     yield
     for t in tasks:
@@ -135,6 +135,13 @@ def _sshrec_prune():
         return sshrec.prune(db)
     finally:
         db.close()
+
+async def _sshverify_loop():
+    """테스트 VM SSH 작업 분석 4단계 — 확인용 VM 이 준비되면 확인 계획의 명령을 실행 (sshverify.py). 15초마다."""
+    import sshverify
+    while True:
+        await _bg("SSH 작업 확인 실행", sshverify.tick)
+        await asyncio.sleep(15)
 
 async def _notify_loop():
     """아침 알림: 1분마다 보낼 시각이 된 엔지니어에게 웹훅으로 보낸다 (routers/notify.py)."""

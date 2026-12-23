@@ -180,7 +180,7 @@ function _recAnaDraw(logId, a, live){
     ? `<button class="btn btn-sm" onclick="labRecAnalyze('${esc(logId)}')">${st ? '다시 분석' : '분석 요청'}</button>` : '';
   const stTxt = st === '대기' ? (a.limited_until ? `Claude 사용 한도로 잠시 멈춤 — ${esc(a.limited_until.slice(11, 16))} 이후 이어서 분석합니다`
                                 : r.ok ? '개선안을 다시 만들려고 기다리는 중 (1분 안에 시작)' : '분석을 기다리는 중 (1분 안에 시작)')
-    : st === '분석 중' ? (a.step === '개선안' ? '더 나은 방법을 찾는 중… (보통 1~3분, 창을 닫아도 계속됩니다)' : '무엇을 했는지 분석 중… (보통 1~3분, 창을 닫아도 계속됩니다)')
+    : st === '분석 중' ? ({'개선안': '더 나은 방법을 찾는 중…', '확인 계획': '테스트 VM 확인 계획을 만드는 중…', '확인 판정': '테스트 VM 확인 결과를 판정하는 중…'}[a.step] || '무엇을 했는지 분석 중…') + ' (보통 1~3분, 창을 닫아도 계속됩니다)'
     : st === '실패' ? `분석하지 못했습니다: ${esc(r.error || '')}`
     : st === '' ? (live ? '접속 중 — 창을 닫으면 분석할 수 있습니다' : '이 작업이 무엇이었는지 Claude 가 정리합니다(명령·결과만 보냄, 비밀번호는 가려져 있음)') : '';
   let body = '';
@@ -198,11 +198,13 @@ function _recAnaDraw(logId, a, live){
       ${tbl([['문제', '30%'], ['원인', ''], ['처리', '26%'], ['명령', '96px']], (x.problems || []).map(p => `<tr><td>${esc(p.what)}</td><td>${esc(p.cause)}</td><td>${esc(p.handled)}</td><td class="rec-refs">${ref(p.cmds)}</td></tr>`))}
       ${(x.unclear || []).length ? `<div class="rec-ana-h">기록만으로는 알 수 없는 것</div><ul class="rec-ana-ul">${x.unclear.map(u => `<li>${esc(u)}</li>`).join('')}</ul>` : ''}
       <div class="rec-ana-foot dev-muted">${esc(r.at || '')} 분석 · ${r.secs ? _recDur(r.secs) : ''} 걸림 · Claude 가 기록만 보고 판단한 것이라 틀릴 수 있습니다</div>`
-      + _recImproveHtml(logId, r, st, live, ref, tbl);
+      + _recImproveHtml(logId, r, st, live, ref, tbl)
+      + _recVerifyHtml(logId, r, a, st, live, tbl);
   }
   el.innerHTML = `<div class="rec-ana-head"><b>작업 분석</b>${st ? `<span class="badge ${_REC_ANA_CLS[st]}">${esc(st)}</span>` : ''}
       <span class="rec-ana-st">${stTxt}</span><span class="sp"></span>${btn}</div>${body}`;
-  if(st === '대기' || st === '분석 중') _recPoll = setTimeout(async () => {
+  const vst = (a.verify || {}).state;
+  if(st === '대기' || st === '분석 중' || _REC_V_BUSY.includes(vst)) _recPoll = setTimeout(async () => {
     if(_recId !== logId || !$('modal-ssh-rec').classList.contains('open')) return;
     try { _recAnaDraw(logId, await _apiSend('GET', `/api/engineers/${ENG_ID}/lab/logs/${encodeURIComponent(logId)}/record/analysis`), false); } catch(e){}
   }, 10000);
@@ -226,12 +228,58 @@ function _recImproveHtml(logId, r, st, live, ref, tbl){
         ${it.risk ? `<div class="rec-imp-risk"><em class="rec-imp-k">주의</em> ${esc(it.risk)}</div>` : ''}</td>
       <td class="rec-imp-verify">${esc(it.verify)}</td></tr>`);
   const flow = (m.flow || []).map((f, i) => `<tr><td><b>${i + 1}. ${esc(nn(f.title))}</b></td><td>${pre(f.commands)}</td><td>${esc(f.check)}</td></tr>`);
-  return head(`<span class="badge ${m.verdict === '개선할 점 있음' ? 'b-blue' : 'b-green'}">${esc(m.verdict)}</span><span class="badge b-amber" title="4단계에서 테스트 VM 으로 실제로 돌려 확인하기 전입니다">제안 · 테스트 VM 확인 전</span>`, '')
+  return head(`<span class="badge ${m.verdict === '개선할 점 있음' ? 'b-blue' : 'b-green'}">${esc(m.verdict)}</span>${r.judge ? '<span class="badge b-green" title="아래 \'테스트 VM 확인\'에서 항목마다 결과를 보세요">테스트 VM 에서 확인함</span>' : '<span class="badge b-amber" title="아래 \'테스트 VM 확인\'에서 실제로 돌려 확인하기 전입니다">제안 · 테스트 VM 확인 전</span>'}`, '')
     + `<p class="rec-ana-sum">${esc(m.overview || '')}</p>`
     + tbl([['개선', '24%'], ['지금 → 더 나은 방법', ''], ['테스트 VM 에서 확인하는 법', '24%']], items)
     + (flow.length ? `<details class="rec-imp-flow"><summary>개선을 반영한 전체 작업 순서 (${flow.length}단계) — 작업계획서의 바탕</summary>
         ${tbl([['순서', '22%'], ['명령', ''], ['확인', '26%']], flow)}</details>` : '')
     + `<div class="rec-ana-foot dev-muted">${esc(r.improve_at || '')} · ${r.improve_secs ? _recDur(r.improve_secs) : ''} 걸림 · 실제로 돌려 보기 전 제안이라 OS·버전에 따라 다를 수 있습니다</div>`;
+}
+// 4단계: 테스트 VM 으로 확인 — 계획(Claude) → 사람이 [테스트 VM 으로 확인] → 포털이 새 VM 에서 실행(sshverify.py) → 판정(Claude)
+const _REC_V_BUSY = ['VM 만드는 중', '실행 중', '판정 대기', '판정 중'];
+const _REC_V_CLS = {'VM 만드는 중': 'b-blue', '실행 중': 'b-blue', '판정 대기': 'b-blue', '판정 중': 'b-blue', '완료': 'b-green', '실패': 'b-red'};
+const _REC_STEP_CLS = {'성공': 'b-green', '실패': 'b-red', '시간 초과': 'b-red', '실행 중': 'b-blue', '건너뜀': 'b-gray', '대기': 'b-gray'};
+const _REC_J_CLS = {'확인됨': 'b-green', '일부 확인': 'b-amber', '확인 실패': 'b-red', '확인 못 함': 'b-gray'};
+function _recVerifyHtml(logId, r, a, st, live, tbl){
+  if(!r.improve) return '';
+  const busy = st === '대기' || st === '분석 중', v = a.verify || {}, vst = v.state || '', vbusy = _REC_V_BUSY.includes(vst);
+  const pre = t => t ? `<pre class="rec-imp-cmd">${esc(t)}</pre>` : '';
+  const nn = t => String(t || '').replace(/^\s*\d+\s*[.)]\s*/, '');
+  const p = r.plan, steps = v.steps || (p && p.steps) || [];
+  const acts = busy || live || vbusy ? '' : (p ? `<button class="btn btn-sm" onclick="labRecAnalyze('${esc(logId)}', 'plan')">확인 계획 다시 만들기</button>` : '')
+    + (p && steps.length ? `<button class="btn btn-sm btn-primary" onclick="labRecVerify('${esc(logId)}')">${vst ? '다시 확인' : '테스트 VM 으로 확인'}</button>` : '');
+  const txt = !p ? (busy ? '' : esc(r.plan_error || (r.improve.verdict === '지금 방법이 적절함' && !(r.improve.items || []).length ? '바꿀 것이 없어 확인하지 않습니다' : '아직 확인 계획이 없습니다')))
+    : vst === 'VM 만드는 중' ? `확인용 VM ${esc(v.vm_name || '')} 을(를) 만드는 중 (보통 5~10분)`
+    : vst === '실행 중' ? `${esc(v.vm_name || '')} 에서 명령을 차례로 실행하는 중`
+    : vst === '판정 대기' || vst === '판정 중' ? '실행 결과를 Claude 가 판정하는 중'
+    : vst === '실패' ? esc(v.error || '')
+    : vst === '완료' ? `${esc(v.vm_name || '')} 에서 확인함 · VM 은 내일 9시에 꺼지고 모레 9시에 지워집니다(테스트 VM 탭에서 연장·삭제)`
+    : '아래 명령을 새 테스트 VM(같은 OS·크기, 내 대수 한도에 포함)에서 root 로 실행합니다 — 명령을 먼저 확인하세요';
+  let h = `<div class="rec-ana-head rec-imp-head"><b>테스트 VM 확인</b>${vst ? `<span class="badge ${_REC_V_CLS[vst] || 'b-gray'}">${esc(vst)}</span>` : ''}<span class="rec-ana-st">${txt}</span><span class="sp"></span>${acts}</div>`;
+  if(!p) return h;
+  const j = vst === '완료' ? r.judge : null;
+  if(j){
+    const items = r.improve.items || [];
+    h += `<p class="rec-ana-sum">${esc(j.summary || '')}</p>`
+      + tbl([['개선', '24%'], ['결과', '100px'], ['근거', ''], ['고친 방법', '30%']], (j.items || []).map(x => `<tr><td><b>${+x.item}. ${esc(nn((items[x.item - 1] || {}).title || ''))}</b></td>
+          <td><span class="badge ${_REC_J_CLS[x.status] || 'b-gray'}">${esc(x.status)}</span></td><td>${esc(x.evidence)}</td><td>${esc(x.fix || '')}</td></tr>`))
+      + ((j.notes || []).length ? `<div class="rec-ana-h">확인하며 알게 된 것</div><ul class="rec-ana-ul">${j.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : '')
+      + ((j.flow || []).length ? `<details class="rec-imp-flow"><summary>확인을 반영한 전체 작업 순서 (${j.flow.length}단계) — 작업계획서·매뉴얼의 바탕</summary>
+          ${tbl([['순서', '22%'], ['명령', ''], ['확인', '26%']], j.flow.map((f, i) => `<tr><td><b>${i + 1}. ${esc(nn(f.title))}</b></td><td>${pre(f.commands)}</td><td>${esc(f.check)}</td></tr>`))}</details>` : '');
+  } else if(p.note) h += `<p class="rec-ana-sum">${esc(p.note)}</p>`;
+  const rows = steps.map((s, i) => `<tr><td><b>S${i + 1}. ${esc(nn(s.title))}</b>${s.item ? `<div class="rec-imp-tags"><span class="badge b-gray">개선 ${+s.item}</span></div>` : ''}</td>
+      <td>${pre(s.cmd)}${s.out ? `<pre class="rec-imp-cmd rec-v-out">${esc(s.out)}</pre>` : ''}</td><td>${esc(s.expect)}</td>
+      <td>${s.status ? `<span class="badge ${_REC_STEP_CLS[s.status] || 'b-gray'}">${esc(s.status)}</span>${s.exit != null ? `<div class="dev-muted">종료 ${+s.exit}</div>` : ''}${s.secs ? `<div class="dev-muted">${_recDur(Math.round(s.secs))}</div>` : ''}` : `<span class="dev-muted">${+s.timeout}초까지</span>`}</td></tr>`);
+  const tblH = tbl([['단계', '22%'], ['명령' + (vst ? ' · 출력' : ''), ''], ['기대 결과', '22%'], ['결과', '90px']], rows);
+  h += j || vst === '' ? `<details class="rec-imp-flow"${vst === '' ? ' open' : ''}><summary>${vst ? '실행한 명령과 출력' : '확인 계획'} (${steps.length}단계)</summary>${tblH}</details>` : tblH;
+  return h + `<div class="rec-ana-foot dev-muted">${esc(r.plan_at || '')} 계획${v.run_at ? ` · ${esc(v.run_at)} 실행` : ''}${r.judge_at && j ? ` · ${esc(r.judge_at)} 판정` : ''} · 명령은 Claude 가 아니라 포털이 확인용 VM 에서만 실행합니다</div>`;
+}
+async function labRecVerify(logId){
+  if(!confirm('새 테스트 VM 을 하나 만들고(내 대수 한도에 포함, 내일까지), 확인 계획의 명령을 root 로 실행합니다. 진행할까요?')) return;
+  try { await _apiSend('POST', `/api/engineers/${ENG_ID}/lab/logs/${encodeURIComponent(logId)}/record/verify`); }
+  catch(e){ toast(e.message, 5000); return; }
+  toast('확인용 테스트 VM 을 만드는 중입니다 — 다 되면 자동으로 실행합니다', 4000);
+  _recAnaDraw(logId, await _apiSend('GET', `/api/engineers/${ENG_ID}/lab/logs/${encodeURIComponent(logId)}/record/analysis`), false);
 }
 async function labRecAnalyze(logId, part){
   let r;

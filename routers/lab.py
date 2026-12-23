@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 
 import secure_store
 import sshrec
+import sshverify
 from database import Engineer, LabAccessLog, LabAccount, LabConn, LabServer, SshRecord, TestVM, get_db
 from routers.auth import require_admin
 from routers.remote import NO_DNS, blocked_target, resolve_target
@@ -235,20 +236,38 @@ def get_record(eng_id: str, log_id: str, db: Session = Depends(get_db)):
     tl = sshrec.timeline(path)
     return {"log": _log_dict(log, recs={log_id: r}) if log else None, "items": tl["items"], "end": tl["end"],
             "truncated": tl["truncated"] or bool(r.truncated), "start": tl["head"].get("timestamp") or 0,
-            "ana": sshrec.ana_state(log_id), "live": bool(log and log.result == "접속 중")}
+            "ana": _ana(log_id), "live": bool(log and log.result == "접속 중")}
+
+
+def _ana(log_id: str) -> dict:
+    """분석 상태 + 4단계 확인 진행(sshverify.state)."""
+    a = sshrec.ana_state(log_id)
+    a["verify"] = sshverify.state(log_id, a)
+    return a
 
 
 @router.get("/logs/{log_id}/record/analysis")
 def get_record_analysis(eng_id: str, log_id: str, db: Session = Depends(get_db)):
     """분석 상태·결과만 (화면이 '대기·분석 중'일 때 몇 초마다 다시 읽음 — 타임라인은 다시 그리지 않음)."""
     _record(eng_id, log_id, db)
-    return sshrec.ana_state(log_id)
+    return _ana(log_id)
+
+
+@router.post("/logs/{log_id}/record/verify")
+def verify_record(eng_id: str, log_id: str, db: Session = Depends(get_db)):
+    """4단계 [테스트 VM 으로 확인] — 확인 계획을 본 사람이 누름. 확인용 VM 을 만들고(한도에 넣음), 다 되면 포털이 명령을 실행."""
+    r, _ = _record(eng_id, log_id, db)
+    try:
+        d = sshverify.start(db, r)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True, "verify": d}
 
 
 @router.post("/logs/{log_id}/record/analyze")
 def analyze_record(eng_id: str, log_id: str, part: str = "all", db: Session = Depends(get_db)):
     """작업 분석 요청(2단계 분석 → 3단계 개선안) — 창을 닫은 뒤에도, 실패했을 때 다시. 아직 접속 중이면 표시만 하고 끝날 때 요청.
-    part=improve = 분석은 그대로 두고 개선안만 다시."""
+    part=improve = 분석은 그대로 두고 개선안부터(→ 확인 계획) 다시, part=plan = 확인 계획만 다시."""
     r, _ = _record(eng_id, log_id, db)
     st = sshrec.ana_state(log_id)["state"]
     if st in ("대기", "분석 중"):
@@ -258,7 +277,11 @@ def analyze_record(eng_id: str, log_id: str, part: str = "all", db: Session = De
     log = db.query(LabAccessLog).filter(LabAccessLog.id == log_id).first()
     if log and log.result == "접속 중":
         return {"ok": True, "state": "", "msg": "접속이 끝나면 분석을 시작합니다"}
-    why = sshrec.queue_for(db, r, only_improve=(part == "improve"))
+    if sshverify.busy(log_id):
+        raise HTTPException(409, "테스트 VM 확인이 진행 중입니다 — 끝난 뒤 다시 해 주세요")
+    if part in ("improve", "plan"):
+        sshverify.drop(log_id)                             # 계획이 바뀌면 지난 확인은 맞지 않음 (VM 은 기한까지 남음)
+    why = sshrec.queue_for(db, r, mode=part if part in ("improve", "plan") else "all")
     if why:
         raise HTTPException(400, why)
     return {"ok": True, "state": sshrec.ana_state(log_id)["state"]}
