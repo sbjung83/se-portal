@@ -31,8 +31,8 @@ def test_status_open_closed_and_blocked(db, eng, monkeypatch):
     _conn(db, eng, "shut", "127.0.0.1", closed_port)
     _conn(db, eng, "inner", "10.88.0.5", 22)          # 컨테이너 내부망 = 접속 금지 → 확인도 안 함
     _conn(db, eng, "web", "https://x", None, kind="웹")
-    real = lab.blocked_target
-    monkeypatch.setattr(lab, "blocked_target", lambda h: None if h == "127.0.0.1" else real(h))
+    real = lab.resolve_target
+    monkeypatch.setattr(lab, "resolve_target", lambda h: ("127.0.0.1", "") if h == "127.0.0.1" else real(h))
     try:
         r = asyncio.run(lab.conn_status(eng.id, db=db))
     finally:
@@ -208,6 +208,99 @@ def test_blocked_target_ipv4_mapped():
     assert remote.blocked_target("[::ffff:10.88.0.2]", resolve=False)
     assert remote.blocked_target("::ffff:127.0.0.1", resolve=False)
     assert remote.blocked_target("::ffff:10.10.10.5", resolve=False) is None       # 보통 사내 주소는 그대로 허용
+
+
+def test_resolve_target_connects_to_checked_ip(monkeypatch):
+    """이름은 한 번만 풀어 검사하고 그 IP 를 돌려준다 — 접속은 그 IP 로(DNS 재바인딩: 검사 뒤 다시 풀 때 127.0.0.1 이 나와도 안 닿음)."""
+    answers = iter([["10.10.10.7"], ["127.0.0.1"]])
+
+    def fake_gai(host, port, *a, **kw):
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, 0)) for ip in next(answers)]
+    monkeypatch.setattr(remote.socket, "getaddrinfo", fake_gai)
+    assert remote.resolve_target("srv.example") == ("10.10.10.7", "")
+    assert remote.resolve_target("srv.example")[0] == ""                          # 두 번째 답(127.0.0.1)은 거부
+    assert remote.resolve_target("10.10.10.8") == ("10.10.10.8", "")               # IP 는 풀지 않음
+    assert remote.resolve_target("localhost")[0] == ""
+
+    def no_dns(*a, **kw):
+        raise socket.gaierror("x")
+    monkeypatch.setattr(remote.socket, "getaddrinfo", no_dns)
+    addr, why = remote.resolve_target("none.example")
+    assert addr == "" and remote.NO_DNS in why
+
+
+class _KeySrv(_Srv):
+    """비밀번호를 받았는지 기록 — 서버 키가 다르면 비밀번호를 보내기 전에 끊어야 함."""
+    got = []
+
+    def validate_password(self, username, password):
+        _KeySrv.got.append(password)
+        return super().validate_password(username, password)
+
+
+def test_ssh_host_key_trust_on_first_use(db, tmp_path):
+    """처음 접속 = 키 저장, 다음은 같은 키만, 다르면 비밀번호를 보내지 않고 끊음 → 화면에서 받아들인 지문만 바꿔 저장, renew 는 늘 새로."""
+    import sshtrust
+    from database import SshHostKey
+
+    async def connect(port, trust):
+        c = await asyncssh.connect("127.0.0.1", port, username="u", password="p", client_keys=None,
+                                   agent_path=None, config=None, **trust.kwargs())
+        c.close()
+
+    async def main():
+        ka, kb = asyncssh.generate_private_key("ssh-ed25519"), asyncssh.generate_private_key("ssh-ed25519")
+        sa = await asyncssh.listen("127.0.0.1", 0, server_factory=_KeySrv, server_host_keys=[ka])
+        sb = await asyncssh.listen("127.0.0.1", 0, server_factory=_KeySrv, server_host_keys=[kb])
+        pa, pb = sa.sockets[0].getsockname()[1], sb.sockets[0].getsockname()[1]
+        fa, fb = sshtrust.fingerprint(ka), sshtrust.fingerprint(kb)
+        try:
+            t = sshtrust.Trust("127.0.0.1", pa)
+            await connect(pa, t)                                                     # 처음 → 저장
+            assert sshtrust.fingerprint(sshtrust.load("127.0.0.1", pa)) == fa and not t.replaced
+            await connect(pa, sshtrust.Trust("127.0.0.1", pa))                       # 같은 키 → 통과
+            # B 서버 자리에 A 키가 저장돼 있음 = 서버 키가 바뀐 것
+            sshtrust.save("127.0.0.1", pb, ka.convert_to_public())
+            _KeySrv.got.clear()
+            t = sshtrust.Trust("127.0.0.1", pb)
+            with pytest.raises(asyncssh.HostKeyNotVerifiable):
+                await connect(pb, t)
+            assert t.changed() and fa in t.message() and fb in t.message() and _KeySrv.got == []
+            assert sshtrust.fingerprint(sshtrust.load("127.0.0.1", pb)) == fa        # 저장된 키는 그대로
+            with pytest.raises(asyncssh.HostKeyNotVerifiable):                       # 다른 지문을 받아들여도 안 됨
+                await connect(pb, sshtrust.Trust("127.0.0.1", pb, accept=fa))
+            t = sshtrust.Trust("127.0.0.1", pb, accept=fb)                           # [새 키로 접속]
+            await connect(pb, t)
+            assert t.replaced == fa and sshtrust.fingerprint(sshtrust.load("127.0.0.1", pb)) == fb
+            # renew(방금 만든 테스트 VM 첫 로그인) = 저장된 키와 달라도 새로 저장
+            sshtrust.save("127.0.0.1", pb, ka.convert_to_public())
+            await connect(pb, sshtrust.Trust("127.0.0.1", pb, renew=True))
+            assert sshtrust.fingerprint(sshtrust.load("127.0.0.1", pb)) == fb
+        finally:
+            sa.close(); sb.close()
+
+    asyncio.run(main())
+    assert db.query(SshHostKey).count() == 2
+
+
+def test_aixssh_refuses_changed_host_key(db):
+    """AIX·NIM SSH(vmplat/aixssh)도 서버 키가 바뀌면 비밀번호를 보내지 않고 SshError(두 지문 안내)."""
+    import sshtrust
+    from vmplat import aixssh
+    ka, kb = asyncssh.generate_private_key("ssh-ed25519"), asyncssh.generate_private_key("ssh-ed25519")
+    loop = asyncio.new_event_loop()
+    srv = loop.run_until_complete(asyncssh.listen("127.0.0.1", 0, server_factory=_KeySrv, server_host_keys=[kb]))
+    port = srv.sockets[0].getsockname()[1]
+    import threading
+    th = threading.Thread(target=loop.run_forever, daemon=True); th.start()
+    try:
+        sshtrust.save("127.0.0.1", port, ka.convert_to_public())
+        _KeySrv.got.clear()
+        with pytest.raises(aixssh.SshError) as e:
+            aixssh.run("127.0.0.1", "u", "p", "true", 10, trust=sshtrust.Trust("127.0.0.1", port), port=port)
+        assert "서버 키" in str(e.value) and _KeySrv.got == []
+    finally:
+        loop.call_soon_threadsafe(srv.close); loop.call_soon_threadsafe(loop.stop); th.join(5)
 
 
 def test_file_transfer_growing_file_and_overwrite_keeps_mode(db, eng, tmp_path):

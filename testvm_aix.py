@@ -23,6 +23,7 @@ from typing import Optional
 from fastapi import HTTPException
 
 import secure_store
+import sshtrust
 from database import LabAccount, TestVM
 from vmplat import aixssh, powervc
 
@@ -125,6 +126,12 @@ def _nim(db, cfg: dict) -> tuple:
     if not acc or not nim_ready(cfg):
         raise aixssh.SshError("NIM 서버 계정이 설정되지 않았습니다 (관리자 설정)")
     return n["host"], acc.username, secure_store.decrypt(acc.password)
+
+
+def _ssh(host: str, user: str, pw: str, cmd: str, timeout: float = 120, renew: bool = False) -> tuple:
+    """VM·NIM 서버에 SSH 명령 한 번. 서버 키는 처음 저장한 것과 같아야 로그인한다(sshtrust — VM 은 부팅 확인
+    첫 로그인 때, NIM 서버는 처음 접속·관리자 연결 시험(renew) 때 저장)."""
+    return aixssh.run(host, user, pw, cmd, timeout, trust=sshtrust.Trust(host, 22, renew))
 
 
 def _sw_ok(s: dict) -> bool:
@@ -516,7 +523,7 @@ def _setup(db, tv: TestVM, cfg: dict, pvc) -> bool:
     if hosts:
         cmd += "; " + _hosts_cmd(hosts)
     try:
-        rc, out = aixssh.run(tv.ip, tv.username, secure_store.decrypt(tv.password), cmd, 300)
+        rc, out = _ssh(tv.ip, tv.username, secure_store.decrypt(tv.password), cmd, 300)
     except aixssh.SshError as e:
         tv.error = str(e)[:300]
         return False
@@ -535,7 +542,7 @@ def _setup(db, tv: TestVM, cfg: dict, pvc) -> bool:
     if sh:
         cmd = "; ".join(f"chdev -l {shlex.quote(h)} -a reserve_policy=no_reserve" for h in sh)
         try:
-            rc, out = aixssh.run(tv.ip, tv.username, secure_store.decrypt(tv.password), cmd, 120)
+            rc, out = _ssh(tv.ip, tv.username, secure_store.decrypt(tv.password), cmd, 120)
         except aixssh.SshError as e:
             tv.error = str(e)[:300]
             return False
@@ -566,7 +573,7 @@ def _nim_define(db, tv: TestVM, cfg: dict):
     host, user, pw = _nim(db, cfg)
     name, q = tv.name, shlex.quote(tv.name)
     # 1) NIM 서버: 같은 이름이 있으면 — 포털이 등록한 것만 지우고, 아니면 멈춤
-    rc, out = aixssh.run(host, user, pw, f"{_nim_master_cleanup(name)}; if lsnim -l {q} >/dev/null 2>&1; then echo EXISTS; "
+    rc, out = _ssh(host, user, pw, f"{_nim_master_cleanup(name)}; if lsnim -l {q} >/dev/null 2>&1; then echo EXISTS; "
                                          f"else {_hosts_cmd([(tv.ip, name)], tag='se-portal')}; fi", 180)
     if "EXISTS" in out:
         raise powervc.PvcError(f"NIM 서버에 '{name}' 이(가) 이미 있습니다 (포털이 등록한 것이 아님 — 관리자 확인)")
@@ -580,7 +587,7 @@ def _nim_define(db, tv: TestVM, cfg: dict):
             "nossl=$(niminit 2>&1 | grep -q 'Disable cryptographic' && echo -C); "
             f"niminit -a name={q} -a master={shlex.quote(n['master'])} -a pif_name=${{pif:-en0}} -a connect=nimsh "
             f"-a platform=chrp -a netboot_kernel=64 -a cable_type1=N/A $nossl")
-    rc, out = aixssh.run(tv.ip, tv.username, secure_store.decrypt(tv.password), vcmd, 300)
+    rc, out = _ssh(tv.ip, tv.username, secure_store.decrypt(tv.password), vcmd, 300)
     if rc != 0:
         raise powervc.PvcError(f"NIM 등록(niminit) 실패: {out.strip()[-300:]}")
     # 3) NIM 서버: 소프트웨어마다 nim -o cust — 끝나면 결과 코드 파일
@@ -599,7 +606,7 @@ def _nim_define(db, tv: TestVM, cfg: dict):
     lines.append(f"nim -o deallocate -a subclass=all {q} >/dev/null 2>&1")
     lines.append(f"echo $rc > /tmp/se-portal/{name}.rc")
     script = "\n".join(lines)
-    rc, out = aixssh.run(host, user, pw,
+    rc, out = _ssh(host, user, pw,
                          f"mkdir -p /tmp/se-portal; rm -f /tmp/se-portal/{name}.rc; cat > /tmp/se-portal/{name}.sh <<'SEPORTAL_EOF'\n"
                          f"{script}\nSEPORTAL_EOF\n"
                          f"nohup sh /tmp/se-portal/{name}.sh > /tmp/se-portal/{name}.log 2>&1 < /dev/null &", 60)
@@ -611,7 +618,7 @@ def _nim_define(db, tv: TestVM, cfg: dict):
 def _nim_poll(db, tv: TestVM, cfg: dict) -> bool:
     host, user, pw = _nim(db, cfg)
     try:
-        rc, out = aixssh.run(host, user, pw, f"cat /tmp/se-portal/{tv.name}.rc 2>/dev/null; echo '=='; "
+        rc, out = _ssh(host, user, pw, f"cat /tmp/se-portal/{tv.name}.rc 2>/dev/null; echo '=='; "
                                              f"tail -5 /tmp/se-portal/{tv.name}.log 2>/dev/null", 60)
     except aixssh.SshError as e:
         tv.error = str(e)[:300]
@@ -645,7 +652,7 @@ def step_delete(db, tv: TestVM, cfg: dict, pvc):
         if _jl(tv.software) and NAME_OK.match(tv.name) and nim_ready(cfg):
             try:
                 host, user, pw = _nim(db, cfg)
-                aixssh.run(host, user, pw, _nim_master_cleanup(tv.name), 180)
+                _ssh(host, user, pw, _nim_master_cleanup(tv.name), 180)
             except aixssh.SshError as e:              # NIM 정리 실패는 VM 삭제를 막지 않음 (기록만)
                 tvm._log(db, tv.engineer_id, "NIM 정리 실패", tv, str(e)[:200])
         srv = pvc.server(tv.ext_id) if tv.ext_id else None
@@ -803,7 +810,7 @@ def test_settings(db, cfg: dict) -> dict:
     if nim_ready(cfg):
         try:
             host, user, pw = _nim(db, cfg)
-            rc, out = aixssh.run(host, user, pw, "lsnim -t lpp_source", 60)
+            rc, out = _ssh(host, user, pw, "lsnim -t lpp_source", 60, renew=True)   # 서버 키도 새로 받음(인증서처럼)
             lpp = [x.split()[0] for x in out.splitlines() if x.strip()]
         except aixssh.SshError as e:
             nim_err = str(e)[:200]

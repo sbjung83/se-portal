@@ -692,3 +692,28 @@ def test_remote_terminal_theme(page):
     page.evaluate("() => localStorage.removeItem('termTheme')")
     _check(page, "원격 접속 터미널 색")
 
+
+def test_remote_host_key_changed(page):
+    """SSH 서버 키가 바뀌었다는 오류 → [새 키로 접속] 이 보이고, 누르면 그 지문(accept)으로 다시 붙음.
+    주소에서는 바로 지워 [다시 접속]·새로고침이 같은 값을 보내지 않음."""
+    import re
+    base = page.url.split("/#")[0].rstrip("/")
+    urls = []
+
+    def ws(route):
+        urls.append(route.url)
+        if "accept=" in route.url:
+            route.send('{"t":"ready","os":"Linux"}')
+        else:
+            route.send('{"t":"error","msg":"서버 키가 처음 저장한 것과 다릅니다","hostkey":"SHA256:new+key/="}')
+        route.on_message(lambda m: None)
+    page.route_web_socket(re.compile(r".*/ssh.*"), ws)
+    page.goto(base + "/remote?c=x&k=ssh&n=test&t=root@test")
+    page.wait_for_selector("#msg.on")
+    assert page.inner_text("#msg-t") == "서버 키가 바뀌었습니다" and page.is_visible("#msg-key")
+    page.click("#msg-key")
+    page.wait_for_function("() => document.getElementById('state').textContent === '연결됨'")
+    assert "accept=SHA256%3Anew%2Bkey%2F%3D" in urls[-1]
+    assert "accept" not in page.url
+    _check(page, "원격 접속 서버 키 바뀜")
+

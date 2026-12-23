@@ -15,6 +15,7 @@ WebSocket 은 app.py 의 require_login 이 적용되지 않으므로 여기서 �
 요청마다 세션 쿠키가 그 터미널을 연 세션과 같은지 확인하고, 올리기·받기는 LabAccessLog 에 남긴다.
 접속 대상 제한(blocked_target): 서버 안에서만 열린 서비스(guacd·포털 내부 포트)에 닿는 주소 — 루프백(127.x)·
 컨테이너 내부망(podman 등) — 과 링크 로컬·멀티캐스트 주소로는 접속하지 않는다. 서버의 LAN IP 로 SSH 하는 것은 허용.
+접속은 검사한 IP 로 한다(resolve_target). SSH 서버 키는 처음 접속 때 저장하고 다르면 로그인 전에 끊는다(sshtrust).
 """
 import asyncio
 import ipaddress
@@ -37,6 +38,7 @@ from urllib.parse import quote
 
 import database
 import secure_store
+import sshtrust
 from database import Engineer, LabAccessLog, LabAccount, LabConn, LabServer, SessionToken, User
 from routers.auth import _expiry
 
@@ -90,7 +92,8 @@ def _bad_ip(ip) -> bool:
 
 
 def blocked_target(host: str, resolve: bool = True):
-    """막아야 하는 접속 대상이면 사유를, 괜찮으면 None. resolve=True 면 이름을 풀어 실제 IP 까지 본다."""
+    """막아야 하는 접속 대상이면 사유를, 괜찮으면 None. resolve=True 면 이름을 풀어 실제 IP 까지 본다.
+    실제로 접속할 때는 resolve_target 을 쓴다(검사한 IP 로 붙어야 검사와 접속 사이에 DNS 답이 바뀌어도 안전)."""
     h = (host or "").strip().strip("[]").lower()
     if h in ("localhost", "localhost.localdomain") or h.endswith(".localhost"):
         return "포털 서버 자신(localhost)으로는 접속할 수 없습니다"
@@ -108,6 +111,32 @@ def blocked_target(host: str, resolve: bool = True):
         except socket.gaierror:
             pass                                    # 이름을 못 풀면 실제 접속 단계에서 실패로 알린다
     return None
+
+
+NO_DNS = "이름을 찾을 수 없습니다"
+
+
+def resolve_target(host: str) -> tuple:
+    """→ (접속할 IP, '') 또는 ('', 사유). 이름이면 한 번만 풀어 검사하고 그 IP 를 돌려준다 —
+    이름으로 다시 접속하면 그 사이 DNS 답이 바뀌어(DNS 재바인딩) 막아 둔 127.0.0.1 등에 닿을 수 있었음."""
+    why = blocked_target(host, resolve=False)
+    if why:
+        return "", why
+    h = (host or "").strip().strip("[]")
+    try:
+        return str(ipaddress.ip_address(h)), ""
+    except ValueError:
+        pass
+    try:
+        infos = socket.getaddrinfo(h, None, type=socket.SOCK_STREAM)
+    except (socket.gaierror, UnicodeError):
+        infos = []
+    ips = [ipaddress.ip_address(a[4][0].split("%")[0]) for a in infos]
+    if not ips:
+        return "", f"'{host}' {NO_DNS} (DNS 확인)"
+    if any(_bad_ip(ip) for ip in ips):
+        return "", f"'{host}' 이(가) 서버 내부 주소나 특수 주소를 가리켜 접속할 수 없습니다"
+    return str(ips[0]), ""
 
 # 오래된 장비(네트워크 장비·구형 OS)도 붙도록 기본 알고리즘 뒤에 예전 방식을 덧붙인다.
 _LEGACY = dict(
@@ -152,7 +181,7 @@ def _prepare(ws: WebSocket, conn_id: str, kind: str):
         conn, srv = row
         if conn.kind != kind:
             return None, "접속 방식이 맞지 않습니다"
-        why = blocked_target(conn.host)
+        addr, why = resolve_target(conn.host)
         if why:
             return None, why
         acc = (db.query(LabAccount).filter(LabAccount.id == conn.account_id, LabAccount.server_id == srv.id).first()
@@ -169,8 +198,9 @@ def _prepare(ws: WebSocket, conn_id: str, kind: str):
                            target=f"{conn.host}:{port}", username=acc.username, client_ip=_client_ip(ws),
                            started_at=_now(), result="접속 중")
         db.add(log); db.commit()
-        return {"host": conn.host, "port": port, "username": acc.username, "password": password,
-                "log_id": log.id, "sid": sess.id, "eng": sess.engineer_id, "server": log.server_name}, ""
+        return {"host": conn.host, "addr": addr, "port": port, "username": acc.username, "password": password,
+                "log_id": log.id, "sid": sess.id, "eng": sess.engineer_id, "server": log.server_name,
+                "client_ip": log.client_ip}, ""
     finally:
         db.close()
 
@@ -209,6 +239,19 @@ async def _watch(sid: str, state: dict) -> str:
             if not await asyncio.to_thread(_still_logged_in, sid):
                 state["kick"] = MSG_LOGOUT
                 return "종료 (포털 로그인 끊김)"
+
+
+def _log_key_change(info: dict, trust):
+    """[새 키로 접속]으로 서버 키를 바꿔 저장한 일을 기록 (누가·언제·예전 → 새 지문)."""
+    db = database.SessionLocal()
+    try:
+        db.add(LabAccessLog(id=str(uuid.uuid4()), engineer_id=info["eng"], server_name=info["server"], kind="서버 키 변경",
+                            target=f"{info['addr']}:{info['port']}", username=info["username"], client_ip=info.get("client_ip", ""),
+                            started_at=_now(), ended_at=_now(),
+                            result=f"{trust.replaced} → {sshtrust.fingerprint(trust.seen)}"[:200]))
+        db.commit()
+    finally:
+        db.close()
 
 
 def _finish(log_id: str, result: str):
@@ -281,7 +324,8 @@ def _erase_char(os_name: str) -> int:
 
 # ── SSH ────────────────────────────────────────────────────────
 @router.websocket("/api/remote/{conn_id}/ssh")
-async def ssh_ws(ws: WebSocket, conn_id: str, cols: int = 120, rows: int = 32):
+async def ssh_ws(ws: WebSocket, conn_id: str, cols: int = 120, rows: int = 32, accept: str = ""):
+    """accept = 화면에서 받아들이기로 한 새 서버 키 지문 (서버 키가 바뀌었다는 안내 뒤 [새 키로 접속])."""
     info, err = await asyncio.to_thread(_prepare, ws, conn_id, "SSH")
     if not info:
         return await _refuse(ws, err)
@@ -291,14 +335,18 @@ async def ssh_ws(ws: WebSocket, conn_id: str, cols: int = 120, rows: int = 32):
     conn = None
     ft_token = ""
     try:
+        trust = await asyncio.to_thread(sshtrust.Trust, info["addr"], info["port"], False, accept)
         try:
             # 연결(포트 응답)은 짧게, 로그인은 넉넉히 기다린다 — 비밀번호가 틀리면 일부러 20초쯤 끄는 장비(vCenter 등)가 있어
             # 한꺼번에 짧게 끊으면 '로그인 거부'가 '응답 없음'으로 잘못 보인다.
+            # 접속은 _prepare 가 검사한 IP 로, 서버 키는 처음 저장한 것과 같아야 로그인한다(sshtrust).
             conn = await asyncio.wait_for(asyncssh.connect(
-                info["host"], port=info["port"], username=info["username"], password=info["password"],
-                known_hosts=None, client_keys=None, agent_path=None, config=None,
+                info["addr"], port=info["port"], username=info["username"], password=info["password"],
+                client_keys=None, agent_path=None, config=None,
                 connect_timeout=CONNECT_TIMEOUT, login_timeout=LOGIN_TIMEOUT,
-                keepalive_interval=30, **_LEGACY), CONNECT_TIMEOUT + LOGIN_TIMEOUT + 5)
+                keepalive_interval=30, **trust.kwargs(), **_LEGACY), CONNECT_TIMEOUT + LOGIN_TIMEOUT + 5)
+            if trust.replaced:
+                await asyncio.to_thread(_log_key_change, info, trust)
             # AIX 는 smitty 가 명령 실행 중에 대체 화면에서 나와(rmcup) 결과를 찍으므로, xterm.js 가 대체 화면을 쓰면
             # 예전 셸 화면 위에 덮어써져 엉망이 된다 → 브라우저에 OS 를 알려 AIX 면 대체 화면 전환을 무시하게 한다.
             os_name = await _remote_os(conn)
@@ -306,6 +354,11 @@ async def ssh_ws(ws: WebSocket, conn_id: str, cols: int = 120, rows: int = 32):
                                              term_modes={asyncssh.PTY_VERASE: _erase_char(os_name)},
                                              encoding=None, stderr=asyncssh.STDOUT)
         except Exception as e:
+            if isinstance(e, asyncssh.HostKeyNotVerifiable) and trust.changed():
+                result = "실패: 서버 키가 저장된 것과 다름 (" + sshtrust.fingerprint(trust.seen) + ")"
+                await ws.send_text(json.dumps({"t": "error", "msg": trust.message(),
+                                               "hostkey": sshtrust.fingerprint(trust.seen)}, ensure_ascii=False))
+                return
             result = "실패: " + _ssh_error(e)
             await ws.send_text(json.dumps({"t": "error", "msg": _ssh_error(e)}, ensure_ascii=False))
             return
@@ -676,7 +729,7 @@ class _InsReader:
 
 def _rdp_args(names: list, info: dict, w: int, h: int, dpi: int) -> list:
     vals = {
-        "hostname": info["host"], "port": str(info["port"]),
+        "hostname": info.get("addr") or info["host"], "port": str(info["port"]),     # _prepare 가 검사한 IP 로
         "username": info["username"], "password": info["password"],
         "width": str(w), "height": str(h), "dpi": str(dpi),
         "security": "any", "ignore-cert": "true",

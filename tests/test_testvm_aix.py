@@ -116,7 +116,8 @@ class FakeSsh:
     def __init__(self, pvc):
         self.pvc, self.cmds, self.cust_done, self.cust_rc = pvc, [], False, "0"
 
-    def __call__(self, host, user, pw, cmd, timeout=120):
+    def __call__(self, host, user, pw, cmd, timeout=120, trust=None):
+        assert trust is not None and trust.host == host              # 서버 키 확인 없이 붙지 않음(sshtrust)
         self.cmds.append((host, cmd))
         if host == NIM_HOST:
             if ".rc 2>/dev/null" in cmd:

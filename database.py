@@ -410,6 +410,13 @@ class LabConn(Base):
     order_idx  = Column(Integer, default=0)
     server     = relationship("LabServer", back_populates="conns")
 
+class SshHostKey(Base):
+    """포털이 SSH 로 붙는 서버의 호스트 키 (sshtrust.py — 처음 접속 때 저장, 다음부터 같은 키만 믿음)."""
+    __tablename__ = "ssh_host_keys"
+    addr       = Column(String, primary_key=True)  # "IP:포트"
+    key        = Column(Text, default="")          # OpenSSH 공개 키 한 줄 (ssh-ed25519 AAAA…)
+    saved_at   = Column(String, default="")        # "YYYY-MM-DD HH:MM:SS"
+
 class LabAccessLog(Base):
     """원격 접속 기록 (SSH·RDP)."""
     __tablename__ = "lab_access_logs"

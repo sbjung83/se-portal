@@ -182,13 +182,18 @@ def port_open(ip: str, port: int) -> bool:
 
 
 def login_ok(ip: str, user: str, pw: str) -> bool:
-    """SSH 비밀번호 로그인이 실제로 되는지 (포털 웹 SSH 가 비밀번호로 접속하므로 '사용 중' 판단에 씀). 테스트에서 바꿔 끼운다."""
+    """SSH 비밀번호 로그인이 실제로 되는지 (포털 웹 SSH 가 비밀번호로 접속하므로 '사용 중' 판단에 씀). 테스트에서 바꿔 끼운다.
+    방금 만든 VM 의 첫 로그인이라 서버 키를 새로 저장한다(renew — 같은 IP 를 예전 VM 이 썼을 수 있음).
+    이후 웹 SSH·AIX 설정 SSH 는 이 키와 같아야 붙는다(sshtrust)."""
     import asyncio
     import asyncssh
+    import sshtrust
+
+    trust = sshtrust.Trust(ip, 22, renew=True)
 
     async def _try():
-        async with asyncssh.connect(ip, username=user, password=pw, known_hosts=None, connect_timeout=8,
-                                    client_keys=None, agent_path=None):
+        async with asyncssh.connect(ip, username=user, password=pw, connect_timeout=8,
+                                    client_keys=None, agent_path=None, **trust.kwargs()):
             return True
     try:
         return asyncio.run(asyncio.wait_for(_try(), 12))

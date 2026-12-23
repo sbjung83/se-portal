@@ -28,6 +28,8 @@ html,body{margin:0;height:100%;background:#0b1220;color:#e2e8f0;font-family:'Not
 #msg .t{font-size:16px;font-weight:700}
 #msg .d{font-size:13px;color:#b6c6da;max-width:640px;line-height:1.6;word-break:break-word}
 #msg button{background:#2563eb;color:#fff;border:none;border-radius:7px;padding:8px 18px;font-size:13px;font-family:inherit;cursor:pointer}
+#msg .b{display:flex;gap:10px}
+#msg button.warn{background:#b45309}
 /* 파일 주고받기 (SSH — routers/remote.py /api/remote/ft) : 오른쪽 창, 열면 터미널 폭을 줄임 */
 #bar button.on{background:#2563eb;border-color:#60a5fa}
 #ft{position:absolute;top:0;right:0;bottom:0;width:440px;display:none;flex-direction:column;background:#111a2e;border-left:1px solid #26354f;font-size:12.5px;z-index:5}
@@ -79,7 +81,7 @@ html,body{margin:0;height:100%;background:#0b1220;color:#e2e8f0;font-family:'Not
 <div id="view">
   <div id="term-box" style="display:none"></div>
   <div id="rdp-box" style="display:none"></div>
-  <div id="msg"><div class="t" id="msg-t"></div><div class="d" id="msg-d"></div><button onclick="reconnect()">다시 접속</button></div>
+  <div id="msg"><div class="t" id="msg-t"></div><div class="d" id="msg-d"></div><div class="b"><button onclick="reconnect()">다시 접속</button><button id="msg-key" class="warn" style="display:none" onclick="acceptKey()">새 키로 접속</button></div></div>
   <div id="ft">
     <div class="ft-head">파일 주고받기 <small id="ft-who"></small><span class="sp"></span><button class="x" onclick="ftToggle(false)" title="닫기">✕</button></div>
     <div class="ft-path">
@@ -112,6 +114,12 @@ $('name').textContent = Q.get('n') || '';
 $('target').textContent = Q.get('t') || '';
 document.title = `${Q.get('n') || '원격 접속'} (${KIND.toUpperCase()}) - SE Portal`;
 const WS_BASE = (location.protocol === 'https:' ? 'wss:' : 'ws:') + '//' + location.host + '/api/remote/' + encodeURIComponent(CONN);
+// 서버 키가 바뀌었다는 안내에서 [새 키로 접속]을 누르면 그 지문만 받아들인다(remote.py ssh_ws accept, sshtrust).
+// 주소에서는 바로 지워 [다시 접속]·새로고침이 같은 값을 다시 보내지 않게 한다.
+const ACCEPT = Q.get('accept') || '';
+if(ACCEPT){ Q.delete('accept'); history.replaceState(null, '', location.pathname + '?' + Q.toString()); }
+let newKey = '';
+function acceptKey(){ if(!newKey) return; Q.set('accept', newKey); location.replace(location.pathname + '?' + Q.toString()); }
 
 function setState(text, cls){ const s = $('state'); s.textContent = text; s.className = cls || ''; }
 function showMsg(title, detail){ $('msg-t').textContent = title; $('msg-d').textContent = detail || ''; $('msg').classList.add('on'); }
@@ -162,7 +170,7 @@ function startSSH(){
   term.open($('term-box'));
   fit.fit();
   term.focus();
-  sock = new WebSocket(`${WS_BASE}/ssh?cols=${term.cols}&rows=${term.rows}`);
+  sock = new WebSocket(`${WS_BASE}/ssh?cols=${term.cols}&rows=${term.rows}` + (ACCEPT ? '&accept=' + encodeURIComponent(ACCEPT) : ''));
   sock.binaryType = 'arraybuffer';
   let ready = false, failed = false;
   const send = o => { if(sock.readyState === 1) sock.send(JSON.stringify(o)); };
@@ -178,7 +186,9 @@ function startSSH(){
       bsKey = m.os === 'AIX' ? '\b' : '\x7f';
       ready = true; setState('연결됨', 'ok'); send({t: 'r', c: term.cols, r: term.rows});
       if(m.ft){ FT = m.ft; $('b-ft').style.display = ''; } }
-    else if(m.t === 'error'){ failed = true; setState('접속 실패', 'bad'); showMsg('접속하지 못했습니다', m.msg); }
+    else if(m.t === 'error'){ failed = true; setState('접속 실패', 'bad');
+      newKey = m.hostkey || ''; $('msg-key').style.display = newKey ? '' : 'none';
+      showMsg(newKey ? '서버 키가 바뀌었습니다' : '접속하지 못했습니다', m.msg); }
     else if(m.t === 'closed'){ failed = true; ftOff(); setState('종료됨', 'bad'); term.write('\r\n\x1b[33m[접속이 종료되었습니다]\x1b[0m\r\n'); }
     else if(m.t === 'kicked'){ failed = true; ftOff(); setState('종료됨', 'bad'); term.write('\r\n\x1b[33m[' + m.msg + ']\x1b[0m\r\n'); showMsg('접속을 종료했습니다', m.msg); }
   };

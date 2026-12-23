@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 import secure_store
 from database import Engineer, LabAccessLog, LabAccount, LabConn, LabServer, TestVM, get_db
 from routers.auth import require_admin
-from routers.remote import blocked_target
+from routers.remote import NO_DNS, blocked_target, resolve_target
 
 router = APIRouter(prefix="/api/engineers/{eng_id}/lab", tags=["lab"])
 
@@ -146,11 +146,13 @@ _status_cache = {}          # eng_id → (시각, 결과)
 
 
 async def _probe(host: str, port: int) -> Optional[bool]:
-    """포트가 열려 있으면 True, 안 열리면 False, 접속 금지 대상이면 None. 연결만 열고 바로 닫는다(로그인 안 함)."""
-    if await asyncio.to_thread(blocked_target, host):
-        return None
+    """포트가 열려 있으면 True, 안 열리면 False, 접속 금지 대상이면 None. 연결만 열고 바로 닫는다(로그인 안 함).
+    검사한 IP 로 붙는다(resolve_target — 이름을 다시 풀면 그 사이 답이 바뀔 수 있음). 이름을 못 풀면 False."""
+    addr, why = await asyncio.to_thread(resolve_target, host)
+    if not addr:
+        return False if NO_DNS in why else None
     try:
-        _, w = await asyncio.wait_for(asyncio.open_connection(host, port), STATUS_TIMEOUT)
+        _, w = await asyncio.wait_for(asyncio.open_connection(addr, port), STATUS_TIMEOUT)
     except (OSError, asyncio.TimeoutError, ValueError):
         return False
     w.close()

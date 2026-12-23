@@ -5,6 +5,8 @@ paths:
   - "templates/remote.html"
   - "static/js/app/15-lab.js"
   - "tests/test_lab.py"
+  - "sshtrust.py"
+  - "vmplat/aixssh.py"
 ---
 # 사내 테스트서버 · 테스트 서버 원격 접속
 
@@ -18,6 +20,8 @@ paths:
   - guacd 는 podman quadlet 서비스(`/etc/containers/systemd/guacd.container`, 저장소 사본 `guacd.container`; `systemctl status guacd`). nginx 는 `location /api/remote/` 에 Upgrade 헤더·긴 타임아웃 필요(`se-portal.nginx.conf`).
   - **접속 중 감시**(`remote.py` `_watch`): 1분마다 포털 로그인(세션·승인 상태)을 다시 확인해 무효면 끊고(로그아웃·비밀번호 변경·사용 중지 즉시 반영), 키보드·마우스 입력이 30분(`IDLE_LIMIT`) 없으면 끊는다. RDP 는 `key`/`mouse` 명령만 입력으로 친다(sync 응답 제외).
   - **접속 대상 제한**(`blocked_target`): 루프백·컨테이너 내부망(podman0 10.88.0.0/16 등)·링크 로컬·멀티캐스트는 저장(lab.py)과 접속(remote.py, 이름을 풀어 확인) 모두 거부. IPv6 안에 IPv4 를 넣은 표기(`::ffff:10.88.0.2`)는 안의 IPv4 로 검사(`_bad_ip` `ipv4_mapped`). podman 기본 대역 10.88.0.0/16 은 인터페이스가 없어도 늘 포함(`_inner_nets` — 포털이 podman 보다 먼저 뜨면 못 읽던 문제, CI 에서 발견). 서버 자신의 LAN IP(10.10.10.241)로 SSH 하는 것은 허용.
+    **접속은 검사한 IP 로**(`resolve_target` → `(IP, '')` | `('', 사유)`, 이름은 한 번만 풀어 모두 검사 후 첫 IP): `_prepare` 가 돌려준 `addr` 로 SSH 접속·RDP guacd `hostname`, 접속 가능 표시 `_probe` 도 같음(이름을 못 풀면 `NO_DNS` → False) — 이름으로 다시 풀면 검사와 접속 사이 DNS 답이 바뀌어(재바인딩) 막은 127.0.0.1 등에 닿을 수 있었음. 기록 `target` 은 등록한 이름 그대로. 저장 때 검사(lab.py)는 `blocked_target(resolve=False)`, 알림 웹훅(notify.py)은 아직 `blocked_target` 그대로(이름 재해석 가능).
+  - **SSH 서버 키 확인**(`sshtrust.py`, 표 `ssh_host_keys` 주소 "IP:포트" — 마이그레이션 0027): `Trust(host, port, renew, accept).kwargs()` 를 asyncssh.connect 에 넘김(`known_hosts`=저장된 키 + `client_factory` 의 `validate_host_public_key` = 저장된 키가 없으면 저장하고 통과). 저장된 키와 다르면 asyncssh 가 **로그인(비밀번호 전송) 전에** `HostKeyNotVerifiable` → `changed()`·`message()`(두 지문). `accept=<지문>` 이면 그 키일 때만 바꿔 저장(`replaced` = 예전 지문), `renew` 는 늘 새로 저장. 쓰는 곳: 웹 SSH `ssh_ws`(키가 다르면 `{"t":"error","hostkey":새 지문}` → `remote.html` [새 키로 접속] `acceptKey` = 주소에 `accept` 를 붙여 다시 열고 시작하자마자 주소에서 지움 → `ssh_ws(accept=)` → 바꾸면 `lab_access_logs` kind '서버 키 변경'(result '예전 → 새 지문')), 테스트 VM 부팅 확인 `testvm.login_ok`(renew — IP 재사용), AIX `testvm_aix._ssh` → `aixssh.run(trust=)`(VM 은 부팅 때 저장한 키, NIM 은 처음 접속 때 저장·관리자 연결 시험 `test_settings` 에서 renew). 예전에는 모두 `known_hosts=None`(확인 안 함). RDP 는 `ignore-cert` 그대로(자체 서명이 대부분). 시험 `test_ssh_host_key_trust_on_first_use`·`test_aixssh_refuses_changed_host_key`(비밀번호를 안 보냈는지 서버에서 확인), 화면 `test_remote_host_key_changed`.
   - 비밀번호 보기·복사(`GET /lab/accounts/{id}/password`)도 `lab_access_logs`에 kind '비밀번호 보기'로 남는다. 관리자는 `GET /lab/logs/all`(화면의 '모든 엔지니어의 기록 보기')로 전체 기록을 본다.
   - nginx 443 에 `X-Frame-Options SAMEORIGIN`·`X-Content-Type-Options nosniff`·`Referrer-Policy same-origin`. HSTS 는 자체 서명 인증서라 넣지 않는다(인증서 경고를 넘길 수 없게 되어 접속이 막힘).
   - **접속 가능 표시**(`GET /lab/status[?fresh=1]`, `conn_status`): 내 SSH·RDP 접속 대상(테스트 VM 줄 포함)마다 `_probe` = `blocked_target` 이면 null(확인 안 함), 아니면 TCP 연결만 열고 닫음(`STATUS_TIMEOUT` 2초, 로그인 안 함) → `{conns: {접속 id: true|false|null}, checked_at}`, 엔지니어마다 `STATUS_CACHE_SEC` 60초 재사용(`_status_cache`, 서버 저장 직후 화면은 fresh). 화면 `labLoadStatus`(renderLab·저장 후)/`labApplyStatus`(`drawLab`·`drawTv` 끝): 버튼 `.lab-go[data-conn]` 안 `<i class="lab-dot">` 에 `st-on`(초록 `--green-400`)/`st-off`(빨강 `--red-400`, 버튼 흐리게) + title 에 확인 시각.
