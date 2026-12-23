@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
 <title>SE Portal</title>
-<link rel="stylesheet" href="/static/css/style.css?v=173">
+<link rel="stylesheet" href="/static/css/style.css?v=174">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/9.1.2/marked.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/highlight.min.js"></script>
@@ -2021,6 +2021,21 @@
   </div>
 </div>
 
+<!-- 테스트 VM SSH 작업 기록 (sshrec.py, routers/lab.py /logs/{id}/record) -->
+<div class="overlay" id="modal-ssh-rec">
+  <div class="modal modal-lg" style="width:min(1100px,96vw)">
+    <div class="modal-head"><div class="modal-title" id="rec-title">작업 기록</div><button class="btn btn-sm" onclick="closeModal('modal-ssh-rec')">✕</button></div>
+    <div class="dh-info" id="rec-info"></div>
+    <div class="dev-wrap" id="rec-list" style="max-height:62vh;overflow:auto"></div>
+    <div class="rec-foot">
+      <span class="dev-muted">명령은 화면에 보인 대로 다시 읽은 것입니다. 비밀번호 물음에 친 글자는 *로 저장되고, 1년 뒤 지워집니다.</span>
+      <span class="sp"></span>
+      <a class="btn btn-sm" id="rec-dl-text" href="#" download>텍스트로 받기</a>
+      <a class="btn btn-sm" id="rec-dl-cast" href="#" download title="asciinema 형식 — asciinema play 파일이름 으로 화면 그대로 다시 보기">원본 받기 (.cast)</a>
+    </div>
+  </div>
+</div>
+
 <!-- 아침 알림 설정 (routers/notify.py) -->
 <div class="overlay" id="modal-vuln">
   <div class="modal" style="width:min(820px,95vw)">
@@ -2477,37 +2492,37 @@
 <div class="toast" id="toast"></div>
 
 <!-- 화면 스크립트: static/js/app/ 를 번호 순서대로 (일반 script — 전역 함수 공유, 99-boot 가 마지막). 바꾸면 v 를 함께 올린다 -->
-<script src="/static/js/app/01-core.js?v=274"></script>
-<script src="/static/js/app/02-dashboard.js?v=274"></script>
-<script src="/static/js/app/03-checklist.js?v=274"></script>
-<script src="/static/js/app/04-sites.js?v=274"></script>
-<script src="/static/js/app/05-svc-common.js?v=274"></script>
-<script src="/static/js/app/06-entry.js?v=274"></script>
-<script src="/static/js/app/07-incidents.js?v=274"></script>
-<script src="/static/js/app/08-svc-history.js?v=274"></script>
-<script src="/static/js/app/09-weekly.js?v=274"></script>
-<script src="/static/js/app/10-schedules.js?v=274"></script>
-<script src="/static/js/app/11-projects.js?v=274"></script>
-<script src="/static/js/app/12-technotes.js?v=274"></script>
-<script src="/static/js/app/13-gcal.js?v=274"></script>
-<script src="/static/js/app/14-admin.js?v=274"></script>
-<script src="/static/js/app/15-lab.js?v=274"></script>
-<script src="/static/js/app/16-docs.js?v=274"></script>
-<script src="/static/js/app/17-eos.js?v=274"></script>
-<script src="/static/js/app/18-licenses.js?v=274"></script>
-<script src="/static/js/app/19-project-detail.js?v=274"></script>
-<script src="/static/js/app/20-san.js?v=274"></script>
-<script src="/static/js/app/21-team-report.js?v=274"></script>
-<script src="/static/js/app/22-racks.js?v=274"></script>
-<script src="/static/js/app/23-contracts.js?v=274"></script>
-<script src="/static/js/app/24-rack-print.js?v=274"></script>
-<script src="/static/js/app/25-vulns.js?v=274"></script>
-<script src="/static/js/app/26-testvm.js?v=274"></script>
-<script src="/static/js/app/27-issuedocs.js?v=274"></script>
-<script src="/static/js/app/28-aixvm.js?v=274"></script>
-<script src="/static/js/app/29-checkscan.js?v=274"></script>
-<script src="/static/js/app/30-inspection.js?v=274"></script>
-<script src="/static/js/app/31-team-night.js?v=274"></script>
-<script src="/static/js/app/99-boot.js?v=274"></script>
+<script src="/static/js/app/01-core.js?v=275"></script>
+<script src="/static/js/app/02-dashboard.js?v=275"></script>
+<script src="/static/js/app/03-checklist.js?v=275"></script>
+<script src="/static/js/app/04-sites.js?v=275"></script>
+<script src="/static/js/app/05-svc-common.js?v=275"></script>
+<script src="/static/js/app/06-entry.js?v=275"></script>
+<script src="/static/js/app/07-incidents.js?v=275"></script>
+<script src="/static/js/app/08-svc-history.js?v=275"></script>
+<script src="/static/js/app/09-weekly.js?v=275"></script>
+<script src="/static/js/app/10-schedules.js?v=275"></script>
+<script src="/static/js/app/11-projects.js?v=275"></script>
+<script src="/static/js/app/12-technotes.js?v=275"></script>
+<script src="/static/js/app/13-gcal.js?v=275"></script>
+<script src="/static/js/app/14-admin.js?v=275"></script>
+<script src="/static/js/app/15-lab.js?v=275"></script>
+<script src="/static/js/app/16-docs.js?v=275"></script>
+<script src="/static/js/app/17-eos.js?v=275"></script>
+<script src="/static/js/app/18-licenses.js?v=275"></script>
+<script src="/static/js/app/19-project-detail.js?v=275"></script>
+<script src="/static/js/app/20-san.js?v=275"></script>
+<script src="/static/js/app/21-team-report.js?v=275"></script>
+<script src="/static/js/app/22-racks.js?v=275"></script>
+<script src="/static/js/app/23-contracts.js?v=275"></script>
+<script src="/static/js/app/24-rack-print.js?v=275"></script>
+<script src="/static/js/app/25-vulns.js?v=275"></script>
+<script src="/static/js/app/26-testvm.js?v=275"></script>
+<script src="/static/js/app/27-issuedocs.js?v=275"></script>
+<script src="/static/js/app/28-aixvm.js?v=275"></script>
+<script src="/static/js/app/29-checkscan.js?v=275"></script>
+<script src="/static/js/app/30-inspection.js?v=275"></script>
+<script src="/static/js/app/31-team-night.js?v=275"></script>
+<script src="/static/js/app/99-boot.js?v=275"></script>
 </body>
 </html>

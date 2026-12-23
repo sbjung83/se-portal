@@ -3,8 +3,10 @@
 서버 1대(LabServer)에 계정 여러 개(LabAccount). 비밀번호는 secure_store 로 암호화해 저장하고,
 목록에는 내려주지 않으며 '보기/복사'를 누를 때만 따로 돌려준다.
 원격 접속 대상(LabConn: 웹/SSH/RDP)도 여기서 관리하고, 실제 접속은 routers/remote.py 가 맡는다.
+테스트 VM SSH 작업 기록(sshrec, ssh_records)은 접속 기록에 붙여 본인만 본다(/logs/{id}/record).
 """
 import asyncio
+import os
 import time
 import uuid
 from typing import List, Optional
@@ -12,11 +14,13 @@ from typing import List, Optional
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 import secure_store
-from database import Engineer, LabAccessLog, LabAccount, LabConn, LabServer, TestVM, get_db
+import sshrec
+from database import Engineer, LabAccessLog, LabAccount, LabConn, LabServer, SshRecord, TestVM, get_db
 from routers.auth import require_admin
 from routers.remote import NO_DNS, blocked_target, resolve_target
 
@@ -188,20 +192,59 @@ def create_server(eng_id: str, data: ServerIn, db: Session = Depends(get_db)):
     return _server_dict(s)
 
 
-def _log_dict(r: LabAccessLog, names: dict = None):
+def _log_dict(r: LabAccessLog, names: dict = None, recs: dict = None):
     d = {"id": r.id, "server_name": r.server_name, "kind": r.kind, "target": r.target, "username": r.username,
          "client_ip": r.client_ip, "started_at": r.started_at, "ended_at": r.ended_at, "result": r.result}
     if names is not None:
         d["engineer"] = names.get(r.engineer_id, "")
+    rec = (recs or {}).get(r.id)
+    d["rec"] = {"size": rec.size or 0, "truncated": bool(rec.truncated), "ask": rec.ask or ""} if rec else None
     return d
 
 
 @router.get("/logs")
 def list_logs(eng_id: str, db: Session = Depends(get_db)):
-    """내 접속·비밀번호 보기 기록 최근 100건."""
+    """내 접속·비밀번호 보기 기록 최근 100건. 테스트 VM SSH 는 작업 기록(rec)이 붙는다."""
     rows = (db.query(LabAccessLog).filter(LabAccessLog.engineer_id == eng_id)
             .order_by(LabAccessLog.started_at.desc()).limit(100).all())
-    return [_log_dict(r) for r in rows]
+    recs = {x.log_id: x for x in db.query(SshRecord).filter(SshRecord.engineer_id == eng_id,
+                                                              SshRecord.log_id.in_([r.id for r in rows])).all()}
+    return [_log_dict(r, recs=recs) for r in rows]
+
+
+def _record(eng_id: str, log_id: str, db: Session):
+    """내 작업 기록과 그 파일 경로 (작업 기록은 본인만 — 관리자 전체 기록 보기에도 내용은 안 보임)."""
+    r = db.query(SshRecord).filter(SshRecord.log_id == log_id, SshRecord.engineer_id == eng_id).first()
+    if not r:
+        raise HTTPException(404, "작업 기록을 찾을 수 없습니다")
+    try:
+        path = sshrec.abs_path(r.path)
+    except ValueError:
+        raise HTTPException(404, "작업 기록을 찾을 수 없습니다")
+    if not os.path.isfile(path):
+        raise HTTPException(404, "작업 기록 파일이 없습니다 (지워졌거나 옮겨짐)")
+    return r, path
+
+
+@router.get("/logs/{log_id}/record")
+def get_record(eng_id: str, log_id: str, db: Session = Depends(get_db)):
+    """작업 기록 → 명령 타임라인 (명령마다 결과는 앞·뒤 몇 줄만 — 전부는 text 로 받기)."""
+    r, path = _record(eng_id, log_id, db)
+    log = db.query(LabAccessLog).filter(LabAccessLog.id == log_id).first()
+    tl = sshrec.timeline(path)
+    return {"log": _log_dict(log, recs={log_id: r}) if log else None, "items": tl["items"], "end": tl["end"],
+            "truncated": tl["truncated"] or bool(r.truncated), "start": tl["head"].get("timestamp") or 0}
+
+
+@router.get("/logs/{log_id}/record/file")
+def get_record_file(eng_id: str, log_id: str, fmt: str = "text", db: Session = Depends(get_db)):
+    """작업 기록 받기: text = 명령·결과 전부(읽기용), cast = 원본(asciinema play 로 다시 보기)."""
+    r, path = _record(eng_id, log_id, db)
+    name = f"ssh-{(r.started_at or '')[:16].replace(' ', '_').replace(':', '')}-{log_id[:8]}"
+    if fmt == "cast":
+        return FileResponse(path, media_type="application/octet-stream", filename=name + ".cast")
+    return Response(sshrec.as_text(path), media_type="text/plain; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{name}.txt"'})
 
 
 @router.get("/logs/all")

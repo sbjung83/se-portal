@@ -746,6 +746,65 @@ def test_remote_host_key_changed(page):
     _check(page, "원격 접속 서버 키 바뀜")
 
 
+def test_ssh_record_button_and_timeline(page):
+    """테스트 VM SSH: '● 기록 중' + [개선·매뉴얼 요청] 누름(서버 답을 받아 표시) → 포털 접속 기록의 [작업 기록] → 명령 타임라인 창.
+    화면 점검 서버에는 실제 SSH 가 없어 WebSocket·기록 API 를 가로채 가짜 응답."""
+    import json, re
+    base = page.url.split("/remote")[0].split("/#")[0].rstrip("/")
+    got = []
+
+    def ws(route):
+        route.send('{"t":"ready","os":"Linux","rec":true,"rec_err":""}')
+        route.send(b"[root@t-r ~]# ")
+
+        def on(m):
+            got.append(m)
+            o = json.loads(m)
+            if o.get("t") == "ask":
+                route.send(json.dumps({"t": "ask", "on": o["on"]}))
+        route.on_message(on)
+    page.route_web_socket(re.compile(r".*/ssh.*"), ws)
+    page.goto(base + "/remote?c=x&k=ssh&n=t-rocky&t=root@t-rocky")
+    page.wait_for_function("() => document.getElementById('state').textContent === '연결됨'")
+    assert page.inner_text("#rec") == "● 기록 중" and page.is_visible("#b-ask")
+    page.click("#b-ask")
+    page.wait_for_function("() => document.getElementById('b-ask').classList.contains('on')")
+    assert '"t":"ask"' in "".join(got) and "요청함" in page.inner_text("#b-ask")
+    _check(page, "SSH 작업 기록 버튼")
+
+    # 포털 접속 기록 → 작업 기록 창
+    log = {"id": "L1", "server_name": "t-rocky", "kind": "SSH", "target": "10.0.0.5:22", "username": "root", "client_ip": "10.0.0.9",
+           "started_at": "2026-12-23 10:00:00", "ended_at": "2026-12-23 10:20:00", "result": "정상 종료",
+           "rec": {"size": 20480, "truncated": False, "ask": "요청"}}
+    tl = {"log": log, "start": 1798000000, "end": 1200, "truncated": False, "items": [
+        {"t": 3, "dur": 0.2, "kind": "cmd", "prompt": "[root@t-rocky ~]#", "cmd": "ls /tmp/", "out": ["a.txt  b.log"], "lines": 1, "cut": False, "full": False, "intr": False},
+        {"t": 9, "dur": 2, "kind": "secret", "prompt": "[sudo] password for u:", "cmd": "(비밀번호 입력)", "out": [], "lines": 0, "cut": False, "full": False, "intr": False},
+        {"t": 20, "dur": 65, "kind": "cmd", "prompt": "#", "cmd": "dnf -y update", "out": [f"줄 {i}" for i in range(12)], "lines": 140, "cut": True, "full": False, "intr": False},
+        {"t": 90, "dur": 30, "kind": "cmd", "prompt": "#", "cmd": "vi /etc/hosts", "out": [], "lines": 0, "cut": False, "full": True, "intr": False},
+        {"t": 130, "dur": 4, "kind": "cmd", "prompt": "#", "cmd": "sleep 60", "out": ["^C"], "lines": 1, "cut": False, "full": False, "intr": True}]}
+    page.route(re.compile(r".*/lab/logs$"), lambda r: r.fulfill(json=[log]))
+    page.route(re.compile(r".*/lab/logs/L1/record$"), lambda r: r.fulfill(json=tl))
+    page.goto(base + "/")
+    page.wait_for_function("() => typeof _navTo === 'function' && typeof ENG_ID !== 'undefined' && ENG_ID")
+    page.evaluate("p => _navTo(p)", "lab")
+    _settle(page)
+    page.evaluate("() => labTab('servers')")
+    page.wait_for_selector("#lab-logs")              # 등록한 서버가 0대여도 접속 기록은 보임(테스트 VM 만 쓰는 사람)
+    page.evaluate("() => { $('lab-logs').open = true; }")
+    page.wait_for_selector("#lab-logs-body .lab-rec-btn")
+    assert "개선 요청" in page.inner_text("#lab-logs-body")
+    page.click("#lab-logs-body .lab-rec-btn")
+    page.wait_for_selector("#rec-list .rec-tbl")
+    assert page.is_visible("#modal-ssh-rec")
+    txt = page.inner_text("#rec-list")
+    assert "ls /tmp/" in txt and "a.txt  b.log" in txt and "전체 화면" in txt and "Ctrl+C" in txt and "1분 5초" in txt
+    assert "명령4개" in page.inner_text("#rec-info").replace(" ", "").replace("\n", "")
+    assert page.get_attribute("#rec-dl-text", "href").endswith("/lab/logs/L1/record/file?fmt=text")
+    page.unroute(re.compile(r".*/lab/logs$")); page.unroute(re.compile(r".*/lab/logs/L1/record$"))
+    page.evaluate("() => closeModal('modal-ssh-rec')")
+    _check(page, "SSH 작업 기록 창")
+
+
 def test_service_multi_day_and_customer_name(page):
     """① 여러 날 일정은 진행 중이면 '오늘'(지연 아님), 날짜 칸에 '~마지막 날'
     ② 점검 사이트 고르기 칸 값(고객사 이름)이 이스케이프 — 따옴표·꺾쇠가 든 이름(구글 캘린더 제목에서 올 수 있음)도 거르기가 되고 태그가 안 들어감."""

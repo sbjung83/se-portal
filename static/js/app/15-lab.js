@@ -51,8 +51,12 @@ function drawLab(){
   });
   if(typeof _labTab === 'undefined' || _labTab === 'servers') $('lab-summary').textContent = own.length ? `서버 ${own.length}대 · 계정 ${own.reduce((n, s) => n + s.accounts.length, 0)}개` : '';
   $('lab-groups').innerHTML = [...new Set(own.map(s => s.group_name).filter(Boolean))].map(g => `<option value="${esc(g)}">`).join('');
+  // 접속 기록은 서버가 0대여도 보임 — 테스트 VM 만 쓰는 사람도 접속·작업 기록을 봐야 함(테스트 VM 줄은 _labOwn 에서 빠짐)
+  const logs = `<details class="lab-logs" id="lab-logs" ontoggle="if(this.open) labLoadLogs()">
+      <summary>접속·비밀번호 보기 기록 <span id="lab-logs-span">최근 100건</span></summary><div id="lab-logs-body"></div>
+    </details>`;
   if(!items.length){
-    el.innerHTML = `<div class="empty">${own.length ? '검색 결과가 없습니다' : '등록된 서버가 없습니다. [+ 서버 추가]로 내 테스트 서버를 등록해주세요 (여기 등록한 정보는 본인에게만 보입니다)'}</div>`;
+    el.innerHTML = `<div class="empty">${own.length ? '검색 결과가 없습니다' : '등록된 서버가 없습니다. [+ 서버 추가]로 내 테스트 서버를 등록해주세요 (여기 등록한 정보는 본인에게만 보입니다)'}</div>` + logs;
     return;
   }
   const acc = a => `<div class="lab-acc">
@@ -89,10 +93,7 @@ function drawLab(){
           <button class="icon-btn del" title="삭제" onclick="deleteLab('${s.id}')">${ICO_DEL}</button>
         </td>
       </tr>`).join('')}`).join('')}
-    </tbody></table>
-    <details class="lab-logs" id="lab-logs" ontoggle="if(this.open) labLoadLogs()">
-      <summary>접속·비밀번호 보기 기록 <span id="lab-logs-span">최근 100건</span></summary><div id="lab-logs-body"></div>
-    </details>`;
+    </tbody></table>${logs}`;
   labApplyStatus();
 }
 // 원격 접속: SSH·RDP 는 새 탭의 접속 화면(/remote)에서 포털이 대신 접속한다
@@ -121,7 +122,47 @@ async function labLoadLogs(){
       <td class="mono">${esc(r.started_at)}</td><td class="mono">${esc(r.ended_at ? r.ended_at.slice(11) : '-')}</td>${all ? `<td>${esc(r.engineer)}</td>` : ''}
       <td class="lab-name">${esc(r.server_name)}</td><td>${r.kind === '비밀번호 보기' ? '<span class="badge b-amber">비밀번호 보기</span>' : esc(r.kind)}</td><td class="mono">${esc(r.target)}</td>
       <td class="mono">${esc(r.username)}</td><td class="mono">${esc(r.client_ip || '-')}</td>
-      <td class="${r.result.startsWith('실패') ? 'lab-log-bad' : r.result === '접속 중' ? 'lab-log-on' : ''}">${esc(r.result)}</td>
+      <td class="${r.result.startsWith('실패') ? 'lab-log-bad' : r.result === '접속 중' ? 'lab-log-on' : ''}">${esc(r.result)}${r.rec
+        ? ` <button class="btn btn-sm lab-rec-btn" onclick="openSshRecord('${esc(r.id)}')" title="이 접속에서 한 작업(명령·결과) 보기">작업 기록</button>${r.rec.ask ? '<span class="badge b-blue" title="SSH 창에서 [개선·매뉴얼 요청]을 누른 기록">개선 요청</span>' : ''}` : ''}</td>
+    </tr>`).join('')}</tbody></table>`;
+}
+// ── 테스트 VM SSH 작업 기록 (sshrec — 명령 타임라인, 본인 것만) ──────────────
+let _recId = '';
+const _recSize = n => n < 1024 ? n + 'B' : n < 1048576 ? (n / 1024).toFixed(1) + 'KB' : (n / 1048576).toFixed(1) + 'MB';
+const _recDur = s => s < 60 ? `${Math.round(s)}초` : s < 3600 ? `${Math.floor(s / 60)}분 ${Math.round(s % 60)}초` : `${Math.floor(s / 3600)}시간 ${Math.floor(s % 3600 / 60)}분`;
+async function openSshRecord(logId){
+  _recId = logId;
+  $('rec-title').textContent = '작업 기록';
+  $('rec-info').innerHTML = ''; $('rec-list').innerHTML = '<div class="empty">불러오는 중…</div>';
+  const base = `/api/engineers/${ENG_ID}/lab/logs/${encodeURIComponent(logId)}/record`;
+  $('rec-dl-text').href = `${base}/file?fmt=text`; $('rec-dl-cast').href = `${base}/file?fmt=cast`;
+  openModal('modal-ssh-rec');
+  let d;
+  try { d = await _apiSend('GET', base); }
+  catch(e){ $('rec-list').innerHTML = `<div class="empty" style="color:var(--red-600)">${esc(e.message)}</div>`; return; }
+  if(_recId !== logId) return;
+  const l = d.log || {}, cmds = d.items.filter(x => x.kind === 'cmd').length;
+  $('rec-title').textContent = `작업 기록 - ${l.server_name || ''}`;
+  $('rec-info').innerHTML = [['접속', `${l.username || ''}@${l.target || ''}`], ['시간', `${l.started_at || ''} ~ ${(l.ended_at || '').slice(11) || '접속 중'}`],
+    ['명령', `${cmds}개`], ['길이', _recDur(d.end || 0)], ['크기', _recSize((l.rec || {}).size || 0)]]
+    .map(([k, v]) => `<span><em>${k}</em>${esc(v)}</span>`).join('')
+    + ((l.rec || {}).ask ? '<span><span class="badge b-blue">개선·매뉴얼 요청함</span></span>' : '')
+    + (d.truncated ? '<span><span class="badge b-amber" title="세션 하나에 30MB 까지만 기록합니다">한도를 넘어 뒤는 기록 안 됨</span></span>' : '');
+  if(!d.items.length){ $('rec-list').innerHTML = '<div class="empty">기록된 명령이 없습니다</div>'; return; }
+  const when = t => d.start ? new Date((d.start + t) * 1000).toTimeString().slice(0, 8) : `+${Math.round(t)}초`;
+  const out = x => {
+    if(!x.out.length) return x.full ? '<span class="dev-muted">전체 화면 프로그램 (vi·top 등) — 화면은 [원본 받기]로</span>' : '<span class="dev-muted">-</span>';
+    const pre = `<pre class="rec-out">${esc(x.out.join('\n'))}</pre>`;
+    return x.out.length <= 4 ? pre : `<details class="rec-more"><summary>${esc(x.out[0].slice(0, 120))} <span class="dev-muted">… ${x.lines}줄</span></summary>${pre}</details>`;
+  };
+  $('rec-list').innerHTML = `<table class="dev-tbl rec-tbl"><colgroup><col style="width:76px"><col style="width:36%"><col><col style="width:70px"></colgroup>
+    <thead><tr><th>시각</th><th>명령</th><th>결과</th><th>걸린 시간</th></tr></thead><tbody>
+    ${d.items.map(x => `<tr class="rec-${x.kind}">
+      <td class="mono">${when(x.t)}</td>
+      <td>${x.kind === 'cmd' ? `<code class="rec-cmd">${esc(x.cmd)}</code>` : `<span class="rec-q" title="${esc(x.prompt)}">${esc(x.prompt || '입력')}</span> <code class="rec-cmd">${esc(x.cmd || '(Enter)')}</code>`}
+        ${x.full ? '<span class="badge b-gray">전체 화면</span>' : ''}${x.intr ? '<span class="badge b-amber">Ctrl+C</span>' : ''}</td>
+      <td>${out(x)}</td>
+      <td class="mono">${x.dur >= 1 ? _recDur(x.dur) : '-'}</td>
     </tr>`).join('')}</tbody></table>`;
 }
 function labAddConnRow(c){

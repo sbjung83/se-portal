@@ -10,6 +10,7 @@ from routers.auth import require_login, require_admin, require_lead
 import os, asyncio, logging
 import holidays_kr
 import slackbot
+import sshrec
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -22,7 +23,7 @@ async def lifespan(app: FastAPI):
     remote.close_stale_logs()
     # SE_PORTAL_NO_BG=1: 캘린더·EOS·알림·라이선스·보안 권고·테스트 VM 주기 작업을 켜지 않는다 (화면 자동 점검 tests_ui/ 가 씀 — 바깥으로 나가지 않게)
     loops = [] if os.environ.get("SE_PORTAL_NO_BG") == "1" else [
-        _calendar_loop(), _eos_loop(), _notify_loop(), _license_loop(), _vuln_loop(), _testvm_loop(), _holiday_loop(), _night_loop()]
+        _calendar_loop(), _eos_loop(), _notify_loop(), _license_loop(), _vuln_loop(), _testvm_loop(), _holiday_loop(), _night_loop(), _sshrec_loop()]
     tasks = [asyncio.create_task(c) for c in loops]
     yield
     for t in tasks:
@@ -117,6 +118,21 @@ def _testvm_busy():
     db = SessionLocal()
     try:
         return testvm.has_work(db)
+    finally:
+        db.close()
+
+async def _sshrec_loop():
+    """테스트 VM SSH 작업 기록 중 1년(sshrec.KEEP_DAYS) 지난 것 정리 — 하루에 한 번."""
+    await asyncio.sleep(120)
+    while True:
+        await _bg("SSH 작업 기록 정리", _sshrec_prune)
+        await asyncio.sleep(86400)
+
+def _sshrec_prune():
+    from database import SessionLocal
+    db = SessionLocal()
+    try:
+        return sshrec.prune(db)
     finally:
         db.close()
 

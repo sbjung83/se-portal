@@ -1,0 +1,262 @@
+"""테스트 VM SSH 작업 기록 (작업 분석 1단계) — 터미널 입출력을 시각과 함께 파일로 남기고, 명령 타임라인으로 다시 읽는다.
+
+- 기록: routers/remote.py 의 ssh_ws 가 테스트 VM(test_vms.lab_server_id 로 등록된 서버) SSH 접속이면 늘 Recorder 를 붙인다.
+  파일 = asciinema v2 형식(첫 줄 머리 JSON, 그다음 [초, "o"(출력)|"i"(입력)|"r"(창 크기), 글] 한 줄씩) —
+  `asciinema play 파일` 로 그대로 다시 볼 수 있다. 위치 REC_DIR/YYYY-MM/<접속 기록 id>.cast, 세션당 MAX_BYTES 까지.
+- 비밀번호: 화면 마지막 줄이 비밀번호 물음(sudo·su·passwd·ssh 등 'password:')인 동안 친 입력은 '*' 로 바꿔 저장한다
+  (화면에 안 보이게 친 것만 가림 — 명령 줄에 직접 쓴 비밀번호는 그대로 남는다).
+- 읽기: timeline() 이 pyte(터미널 흉내)로 화면을 다시 그려 Enter 를 누른 순간의 줄 = 친 명령으로 읽는다.
+  줄 맨 앞 프롬프트는 입력을 시작한 순간 커서 앞 글로 알아낸다(셸 프롬프트·프로그램 물음·비밀번호 물음 구분).
+  vi·top 같은 전체 화면 프로그램 안에서 누른 Enter 는 명령으로 치지 않는다.
+- 2단계(개선·매뉴얼 — Claude)는 ssh_records.ask = '요청' 인 기록만 다룬다(SSH 창의 [개선·매뉴얼 요청] 버튼).
+"""
+import codecs
+import json
+import os
+import re
+import time
+from datetime import datetime, timedelta
+
+import pyte
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+REC_DIR = os.environ.get("SE_PORTAL_SSHREC_DIR") or os.path.join(BASE_DIR, "data", "ssh-records")
+MAX_BYTES = 30 * 1024 * 1024        # 세션 하나의 기록 한도 (큰 파일을 cat 해도 디스크를 채우지 않게)
+KEEP_DAYS = 365                     # 이보다 오래된 기록은 prune 이 지운다
+OUT_HEAD, OUT_TAIL = 30, 10         # 타임라인 응답에 넣는 명령 결과 줄 수 (앞·뒤)
+FULL_MSG = "\r\n[SE Portal: 기록 한도 30MB 를 넘어 여기부터는 기록하지 않음]\r\n"
+
+PW_PROMPT = re.compile(r"(password|passphrase|passcode|pass phrase|암호|비밀번호)[^\n]{0,60}[:：]\s*$", re.I)
+SHELL_PROMPT = re.compile(r"[\$#%>]\s?$")
+_ANSI = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[PX^_][^\x1b]*\x1b\\|[()*+][0-9A-Za-z]|[@-Z\\-_=>78])")
+_CTRL = re.compile(r"[\x00-\x08\x0b-\x0c\x0e-\x1f\x7f]")
+_ALT = re.compile(r"\x1b\[\?(?:1049|1047|47)([hl])")
+
+
+def rel_path(log_id: str, started: str = "") -> str:
+    """REC_DIR 기준 상대 경로 'YYYY-MM/<id>.cast'."""
+    ym = (started or datetime.now().strftime("%Y-%m"))[:7]
+    return f"{ym}/{log_id}.cast"
+
+
+def abs_path(rel: str) -> str:
+    p = os.path.normpath(os.path.join(REC_DIR, rel))
+    if not p.startswith(os.path.normpath(REC_DIR) + os.sep):
+        raise ValueError("기록 경로가 올바르지 않습니다")
+    return p
+
+
+class Recorder:
+    """접속 하나의 기록. out/inp/resize 는 이벤트 루프에서 바로 부른다(한 줄씩 바로 써서 서비스가 죽어도 거기까지 남음)."""
+
+    def __init__(self, path: str, cols: int, rows: int, title: str = ""):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        self.path = path
+        self.f = open(path, "w", encoding="utf-8", buffering=1)
+        self.t0 = time.monotonic()
+        self.size = 0
+        self.full = False
+        self._dec = codecs.getincrementaldecoder("utf-8")("replace")
+        self._tail = ""                 # 화면에 나온 마지막 글 (색 코드 뺀 것) — 비밀번호 물음 확인
+        self._mask = False
+        self._w({"version": 2, "width": cols, "height": rows, "timestamp": int(time.time()), "title": title})
+
+    def _w(self, obj):
+        if self.full or self.f.closed:
+            return
+        line = json.dumps(obj, ensure_ascii=False) + "\n"
+        n = len(line.encode("utf-8"))
+        if self.size + n > MAX_BYTES:
+            self.full = True
+            line = json.dumps([self._t(), "o", FULL_MSG], ensure_ascii=False) + "\n"
+            n = len(line.encode("utf-8"))
+        self.f.write(line)
+        self.size += n
+
+    def _t(self) -> float:
+        return round(time.monotonic() - self.t0, 3)
+
+    def out(self, data: bytes):
+        s = self._dec.decode(data)
+        if s:
+            self._w([self._t(), "o", s])
+            self._tail = (self._tail + _CTRL.sub("", _ANSI.sub("", s)))[-400:]
+
+    def _asking(self) -> bool:
+        last = self._tail.replace("\r\n", "\n").split("\n")[-1].split("\r")[-1]
+        return bool(PW_PROMPT.search(last))
+
+    def inp(self, data: bytes):
+        out = []
+        for ch in data.decode("utf-8", "replace"):
+            if not self._mask and self._asking():
+                self._mask = True
+            if self._mask:
+                if ch in "\r\n":
+                    self._mask = False
+                    self._tail += "\n"          # 같은 물음에 이어 친 다음 입력을 다시 가리지 않게
+                    out.append(ch)
+                else:
+                    out.append("*")
+            else:
+                out.append(ch)
+        if out:
+            self._w([self._t(), "i", "".join(out)])
+
+    def resize(self, cols: int, rows: int):
+        self._w([self._t(), "r", f"{cols}x{rows}"])
+
+    def close(self) -> int:
+        if not self.f.closed:
+            rest = self._dec.decode(b"", final=True)
+            if rest:
+                self._w([self._t(), "o", rest])
+            self.f.close()
+        return self.size
+
+
+# ── 읽기 ───────────────────────────────────────────────────────
+def read_events(path: str):
+    """→ (머리 dict, [(초, 종류, 글)]). 끝이 잘린 줄(서비스가 쓰다 죽음)은 건너뛴다."""
+    head, events = {}, []
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for n, line in enumerate(f):
+            try:
+                v = json.loads(line)
+            except ValueError:
+                continue
+            if n == 0 and isinstance(v, dict):
+                head = v
+            elif isinstance(v, list) and len(v) == 3:
+                events.append((float(v[0]), str(v[1]), str(v[2])))
+    return head, events
+
+
+def _plain(text: str) -> list:
+    """출력 글 → 줄 목록 (색·제어 코드 빼고, \\r 로 덮어쓴 줄은 마지막 것만)."""
+    text = _ANSI.sub("", text).replace("\r\n", "\n")
+    lines = []
+    for ln in text.split("\n"):
+        parts = [p for p in ln.split("\r") if p]
+        lines.append(_CTRL.sub("", parts[-1] if parts else "").rstrip())
+    return lines
+
+
+def _clip(lines: list) -> dict:
+    if len(lines) <= OUT_HEAD + OUT_TAIL:
+        return {"out": lines, "lines": len(lines), "cut": 0}
+    return {"out": lines[:OUT_HEAD] + [f"… ({len(lines) - OUT_HEAD - OUT_TAIL}줄 생략) …"] + lines[-OUT_TAIL:],
+            "lines": len(lines), "cut": len(lines) - OUT_HEAD - OUT_TAIL}
+
+
+def timeline(path: str, full_output: bool = False) -> dict:
+    """기록 → {head, items:[{t, dur, kind(cmd|answer|secret), prompt, cmd, out, lines, cut, full, intr}], end, truncated}.
+    full_output=True 면 out 을 자르지 않는다(텍스트로 받기·2단계)."""
+    head, events = read_events(path)
+    cols, rows = int(head.get("width") or 120), int(head.get("height") or 32)
+    screen = pyte.Screen(cols, rows)
+    stream = pyte.Stream(screen)
+    items, cur = [], None
+    alt = False                         # 전체 화면 프로그램(vi·top 등) 안
+    prompt, py0 = None, 0               # 이번 줄 입력을 시작할 때 커서 앞 글·그 줄 위치
+    outbuf = []
+    end = events[-1][0] if events else 0.0
+
+    def finish(t_next):
+        if cur is None:
+            return
+        lines = _plain("".join(outbuf))
+        if lines and not lines[0].strip():
+            lines = lines[1:]           # Enter 직후 줄바꿈
+        if lines:
+            lines = lines[:-1]          # 마지막 줄 = 다음 프롬프트
+        while lines and not lines[-1].strip():
+            lines.pop()
+        cur.update({"out": lines, "lines": len(lines), "cut": 0} if full_output else _clip(lines))
+        cur["dur"] = round(max(0.0, t_next - cur["t"]), 1)
+        items.append(cur)
+
+    for t, kind, data in events:
+        if kind == "r":
+            try:
+                c, r = (int(x) for x in data.split("x"))
+                screen.resize(r, c)
+            except ValueError:
+                pass
+            continue
+        if kind == "o":
+            for m in _ALT.finditer(data):
+                alt = m.group(1) == "h"
+                if alt and cur is not None:
+                    cur["full"] = True
+            stream.feed(data)
+            if cur is not None and not alt:
+                outbuf.append(data)
+            continue
+        for ch in data:                 # 입력
+            if ch == "\x03" and cur is not None and not alt:
+                cur["intr"] = True
+            if alt:
+                continue
+            if ch in "\r\n":
+                y = screen.cursor.y
+                if prompt is None:              # 아무것도 안 치고 Enter
+                    prompt, py0 = screen.display[y][:screen.cursor.x], y
+                if py0 <= y and y - py0 < 6:    # 긴 명령은 여러 줄에 걸침 (화면이 밀려 올라갔으면 지금 줄만)
+                    line = "".join(screen.display[k].rstrip() if k == y else screen.display[k] for k in range(py0, y + 1))
+                else:
+                    line = screen.display[y].rstrip()
+                p, pr = prompt, prompt.rstrip()          # 화면 줄은 끝 빈칸을 떼고 읽으므로 프롬프트도 뗀 것으로 비교
+                text = (line[len(pr):] if pr and line.startswith(pr) else line).strip()
+                if PW_PROMPT.search(p):
+                    k, text = "secret", "(비밀번호 입력)"
+                elif SHELL_PROMPT.search(p.rstrip()):
+                    k = "cmd"
+                else:
+                    k = "answer"
+                finish(t)
+                cur, outbuf = None, []
+                if text or k != "cmd":
+                    cur = {"t": round(t, 1), "kind": k, "prompt": p.strip()[-60:], "cmd": text,
+                           "full": False, "intr": False}
+                prompt = None
+            elif prompt is None:
+                y = screen.cursor.y
+                prompt, py0 = screen.display[y][:screen.cursor.x], y
+    finish(end)
+    return {"head": head, "items": items, "end": round(end, 1),
+            "truncated": any(FULL_MSG.strip() in d for _, k, d in events[-3:] if k == "o")}
+
+
+def as_text(path: str) -> str:
+    """사람이 읽는 텍스트: 명령마다 '[시각] $ 명령' + 결과 전부."""
+    tl = timeline(path, full_output=True)
+    start = tl["head"].get("timestamp") or 0
+    out = [f"# {tl['head'].get('title', '')}", ""]
+    for it in tl["items"]:
+        when = datetime.fromtimestamp(start + it["t"]).strftime("%H:%M:%S") if start else f"+{it['t']}s"
+        mark = {"cmd": "$", "answer": ">", "secret": ">"}[it["kind"]]
+        extra = " (전체 화면 프로그램)" if it["full"] else ""
+        extra += " (Ctrl+C)" if it["intr"] else ""
+        q = f"  [{it['prompt']}]" if it["kind"] != "cmd" and it["prompt"] else ""
+        out.append(f"[{when}] {mark} {it['cmd']}{extra}{q}")
+        out += ["    " + ln for ln in it["out"]]
+    if tl["truncated"]:
+        out.append(FULL_MSG.strip())
+    return "\n".join(out) + "\n"
+
+
+def prune(db, now: datetime = None) -> int:
+    """KEEP_DAYS 보다 오래된 기록(파일·ssh_records 줄)을 지운다. 지운 개수."""
+    from database import SshRecord
+    cut = ((now or datetime.now()) - timedelta(days=KEEP_DAYS)).strftime("%Y-%m-%d %H:%M:%S")
+    n = 0
+    for r in db.query(SshRecord).filter(SshRecord.started_at < cut).all():
+        try:
+            os.remove(abs_path(r.path))
+        except (OSError, ValueError):
+            pass
+        db.delete(r)
+        n += 1
+    db.commit()
+    return n

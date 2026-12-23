@@ -431,6 +431,19 @@ class LabAccessLog(Base):
     ended_at    = Column(String, default="")
     result      = Column(String, default="")       # 접속 중 / 정상 종료 / 실패: 사유
 
+class SshRecord(Base):
+    """테스트 VM SSH 작업 기록 (sshrec.py — 파일은 data/ssh-records/, 여기는 목록·상태). 접속 기록 하나에 하나."""
+    __tablename__ = "ssh_records"
+    log_id      = Column(String, primary_key=True)  # lab_access_logs.id
+    engineer_id = Column(String, nullable=False, index=True)
+    vm_id       = Column(String, default="")        # test_vms.id (VM 이 지워져도 기록은 남음)
+    path        = Column(String, default="")        # sshrec.REC_DIR 기준 'YYYY-MM/<log_id>.cast'
+    size        = Column(Integer, default=0)        # 바이트 (접속이 끝날 때 적음)
+    truncated   = Column(Boolean, default=False)    # 한도(sshrec.MAX_BYTES)를 넘어 뒤를 못 남김
+    started_at  = Column(String, default="")        # "YYYY-MM-DD HH:MM:SS"
+    ask         = Column(String, default="")        # '' / '요청' — SSH 창 [개선·매뉴얼 요청] (작업 분석 2단계가 처리)
+    asked_at    = Column(String, default="")
+
 class TestVM(Base):
     """포털이 만든 테스트 VM 1대 (routers/testvm.py, 플랫폼 호출은 vmplat/). 삭제해도 줄은 남긴다(status '삭제됨')."""
     __tablename__ = "test_vms"

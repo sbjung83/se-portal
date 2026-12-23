@@ -16,6 +16,7 @@ WebSocket 은 app.py 의 require_login 이 적용되지 않으므로 여기서 �
 접속 대상 제한(blocked_target): 서버 안에서만 열린 서비스(guacd·포털 내부 포트)에 닿는 주소 — 루프백(127.x)·
 컨테이너 내부망(podman 등) — 과 링크 로컬·멀티캐스트 주소로는 접속하지 않는다. 서버의 LAN IP 로 SSH 하는 것은 허용.
 접속은 검사한 IP 로 한다(resolve_target). SSH 서버 키는 처음 접속 때 저장하고 다르면 로그인 전에 끊는다(sshtrust).
+테스트 VM SSH 는 늘 작업을 기록한다(sshrec — 입출력 파일 + ssh_records 줄, 창의 [개선·매뉴얼 요청] = ask).
 """
 import asyncio
 import ipaddress
@@ -38,8 +39,9 @@ from urllib.parse import quote
 
 import database
 import secure_store
+import sshrec
 import sshtrust
-from database import Engineer, LabAccessLog, LabAccount, LabConn, LabServer, SessionToken, User
+from database import Engineer, LabAccessLog, LabAccount, LabConn, LabServer, SessionToken, SshRecord, TestVM, User
 from routers.auth import _expiry
 
 router = APIRouter(tags=["remote"])
@@ -198,9 +200,12 @@ def _prepare(ws: WebSocket, conn_id: str, kind: str):
                            target=f"{conn.host}:{port}", username=acc.username, client_ip=_client_ip(ws),
                            started_at=_now(), result="접속 중")
         db.add(log); db.commit()
+        # 테스트 VM(포털이 만든 VM 의 테스트서버 줄)으로 가는 SSH 는 작업 기록 대상 (sshrec)
+        vm = (db.query(TestVM).filter(TestVM.lab_server_id == srv.id, TestVM.engineer_id == sess.engineer_id).first()
+              if kind == "SSH" else None)
         return {"host": conn.host, "addr": addr, "port": port, "username": acc.username, "password": password,
                 "log_id": log.id, "sid": sess.id, "eng": sess.engineer_id, "server": log.server_name,
-                "client_ip": log.client_ip}, ""
+                "client_ip": log.client_ip, "started": log.started_at, "vm_id": vm.id if vm else ""}, ""
     finally:
         db.close()
 
@@ -261,6 +266,48 @@ def _finish(log_id: str, result: str):
         if log:
             log.ended_at = _now()
             log.result = result[:200]
+            db.commit()
+    finally:
+        db.close()
+
+
+def _rec_start(info: dict, cols: int, rows: int):
+    """작업 기록 시작 → (Recorder, '') 또는 (None, 사유). 기록을 못 해도 접속은 그대로 연다(화면에 사유가 보임)."""
+    rel = sshrec.rel_path(info["log_id"], info.get("started", ""))
+    try:
+        rec = sshrec.Recorder(sshrec.abs_path(rel), cols, rows,
+                              title=f"{info['server']} {info['username']}@{info['host']} {info.get('started', '')}")
+    except OSError as e:
+        return None, f"작업 기록을 시작하지 못했습니다 ({e.strerror or e})"
+    db = database.SessionLocal()
+    try:
+        db.add(SshRecord(log_id=info["log_id"], engineer_id=info["eng"], vm_id=info["vm_id"], path=rel,
+                         started_at=info.get("started", "")))
+        db.commit()
+    finally:
+        db.close()
+    return rec, ""
+
+
+def _rec_end(log_id: str, rec):
+    size = rec.close()
+    db = database.SessionLocal()
+    try:
+        r = db.query(SshRecord).filter(SshRecord.log_id == log_id).first()
+        if r:
+            r.size, r.truncated = size, rec.full
+            db.commit()
+    finally:
+        db.close()
+
+
+def _rec_ask(log_id: str, on: bool):
+    """[개선·매뉴얼 요청] 누름/취소 — 창을 닫기 전에 바로 저장(닫는 순간을 기다리지 않음)."""
+    db = database.SessionLocal()
+    try:
+        r = db.query(SshRecord).filter(SshRecord.log_id == log_id).first()
+        if r:
+            r.ask, r.asked_at = ("요청", _now()) if on else ("", "")
             db.commit()
     finally:
         db.close()
@@ -334,6 +381,7 @@ async def ssh_ws(ws: WebSocket, conn_id: str, cols: int = 120, rows: int = 32, a
     result = "정상 종료"
     conn = None
     ft_token = ""
+    rec = None                  # 작업 기록 (테스트 VM 만, sshrec)
     try:
         trust = await asyncio.to_thread(sshtrust.Trust, info["addr"], info["port"], False, accept)
         try:
@@ -367,13 +415,19 @@ async def ssh_ws(ws: WebSocket, conn_id: str, cols: int = 120, rows: int = 32, a
         _FT[ft_token] = {"conn": conn, "sftp": None, "sid": info["sid"], "eng": info["eng"], "state": state,
                          "server": info["server"], "username": info["username"], "host": f"{info['host']}:{info['port']}",
                          "lock": asyncio.Lock()}
-        await ws.send_text(json.dumps({"t": "ready", "os": os_name, "ft": ft_token}))
+        rec_err = ""
+        if info["vm_id"]:
+            rec, rec_err = await asyncio.to_thread(_rec_start, info, cols, rows)
+        await ws.send_text(json.dumps({"t": "ready", "os": os_name, "ft": ft_token,
+                                       "rec": bool(rec), "rec_err": rec_err}, ensure_ascii=False))
 
         async def pump_out():
             while True:
                 data = await proc.stdout.read(65536)
                 if not data:
                     return
+                if rec:
+                    rec.out(data)
                 await ws.send_bytes(data)
 
         async def pump_in():
@@ -382,6 +436,8 @@ async def ssh_ws(ws: WebSocket, conn_id: str, cols: int = 120, rows: int = 32, a
                 if m.get("t") == "i":
                     state["last"] = time.monotonic()
                     data = str(m.get("d", "")).encode("utf-8")
+                    if rec:
+                        rec.inp(data)
                     # 긴 붙여넣기를 한꺼번에 보내면 AIX 등은 터미널 입력 버퍼가 넘쳐 뒷부분을 버린다.
                     # 조금씩 나눠 사이를 두고 보낸다 (키 입력처럼 짧은 것은 그대로 바로 보냄).
                     for k in range(0, len(data), PASTE_CHUNK):
@@ -389,7 +445,14 @@ async def ssh_ws(ws: WebSocket, conn_id: str, cols: int = 120, rows: int = 32, a
                             await asyncio.sleep(PASTE_GAP)
                         proc.stdin.write(data[k:k + PASTE_CHUNK])
                 elif m.get("t") == "r":
-                    proc.change_terminal_size(max(20, min(int(m["c"]), 500)), max(5, min(int(m["r"]), 200)))
+                    c, r = max(20, min(int(m["c"]), 500)), max(5, min(int(m["r"]), 200))
+                    proc.change_terminal_size(c, r)
+                    if rec:
+                        rec.resize(c, r)
+                elif m.get("t") == "ask" and rec:     # [개선·매뉴얼 요청] 누름/취소
+                    on = bool(m.get("on"))
+                    await asyncio.to_thread(_rec_ask, info["log_id"], on)
+                    await ws.send_text(json.dumps({"t": "ask", "on": on}))
 
         watcher = asyncio.create_task(_watch(info["sid"], state))
         tasks = [asyncio.create_task(pump_out()), asyncio.create_task(pump_in()), watcher]
@@ -414,6 +477,8 @@ async def ssh_ws(ws: WebSocket, conn_id: str, cols: int = 120, rows: int = 32, a
             ft["sftp"].exit()
         if conn:
             conn.close()
+        if rec:
+            await asyncio.to_thread(_rec_end, info["log_id"], rec)
         await asyncio.to_thread(_finish, info["log_id"], result)
         try:
             await ws.close()

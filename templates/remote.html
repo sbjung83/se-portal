@@ -32,6 +32,10 @@ html,body{margin:0;height:100%;background:#0b1220;color:#e2e8f0;font-family:'Not
 #msg button.warn{background:#b45309}
 /* 파일 주고받기 (SSH — routers/remote.py /api/remote/ft) : 오른쪽 창, 열면 터미널 폭을 줄임 */
 #bar button.on{background:#2563eb;border-color:#60a5fa}
+/* 테스트 VM 작업 기록 (routers/remote.py · sshrec.py) */
+#rec{font-size:12px;color:#fca5a5;white-space:nowrap;cursor:help}
+#rec.err{color:#fbbf24}
+#bar button:disabled{opacity:.5;cursor:default}
 #ft{position:absolute;top:0;right:0;bottom:0;width:440px;display:none;flex-direction:column;background:#111a2e;border-left:1px solid #26354f;font-size:12.5px;z-index:5}
 #ft.on{display:flex}
 #view.ft-open #term-box{right:440px}
@@ -68,11 +72,13 @@ html,body{margin:0;height:100%;background:#0b1220;color:#e2e8f0;font-family:'Not
   <span class="name" id="name"></span>
   <span class="target" id="target"></span>
   <span id="state">연결 중</span>
+  <span id="rec" style="display:none"></span>
   <span class="sp"></span>
   <select id="b-theme" style="display:none" onchange="pickTermTheme(this.value)" title="터미널 색 — 고른 것은 이 브라우저에 기억합니다">
     <option value="soft">부드러운 어두운 색</option><option value="light">밝은 색</option><option value="classic">예전 색</option></select>
   <button id="b-cad" style="display:none" onclick="sendCAD()" title="원격 서버에 Ctrl+Alt+Del 보내기">Ctrl+Alt+Del</button>
   <button id="b-paste" style="display:none" onclick="pushClipboard(true)" title="내 PC 클립보드 내용을 원격 서버로 보내기">클립보드 보내기</button>
+  <button id="b-ask" style="display:none" onclick="askToggle()" title="창을 닫기 전에 누르면, 이 접속에서 한 작업을 분석해 더 나은 방법·작업계획서·매뉴얼을 만듭니다 (다시 누르면 취소)">개선·매뉴얼 요청</button>
   <button id="b-ft" style="display:none" onclick="ftToggle()" title="이 서버와 파일 주고받기 (SFTP — 지금 로그인한 계정 권한)">파일</button>
   <button onclick="toggleFull()">전체 화면</button>
   <button onclick="reconnect()">다시 접속</button>
@@ -185,15 +191,17 @@ function startSSH(){
       // AIX 는 terminfo 의 백스페이스가 ^H 라 DEL(^?)이면 smitty 에서 안 지워짐 → ^H 로 보냄(서버도 지우기 키를 ^H 로 맞춤, remote.py _erase_char)
       bsKey = m.os === 'AIX' ? '\b' : '\x7f';
       ready = true; setState('연결됨', 'ok'); send({t: 'r', c: term.cols, r: term.rows});
-      if(m.ft){ FT = m.ft; $('b-ft').style.display = ''; } }
+      if(m.ft){ FT = m.ft; $('b-ft').style.display = ''; }
+      recShow(m); }
+    else if(m.t === 'ask'){ asked = !!m.on; askDraw(); }
     else if(m.t === 'error'){ failed = true; setState('접속 실패', 'bad');
       newKey = m.hostkey || ''; $('msg-key').style.display = newKey ? '' : 'none';
       showMsg(newKey ? '서버 키가 바뀌었습니다' : '접속하지 못했습니다', m.msg); }
-    else if(m.t === 'closed'){ failed = true; ftOff(); setState('종료됨', 'bad'); term.write('\r\n\x1b[33m[접속이 종료되었습니다]\x1b[0m\r\n'); }
-    else if(m.t === 'kicked'){ failed = true; ftOff(); setState('종료됨', 'bad'); term.write('\r\n\x1b[33m[' + m.msg + ']\x1b[0m\r\n'); showMsg('접속을 종료했습니다', m.msg); }
+    else if(m.t === 'closed'){ failed = true; ftOff(); askOff(); setState('종료됨', 'bad'); term.write('\r\n\x1b[33m[접속이 종료되었습니다]\x1b[0m\r\n'); }
+    else if(m.t === 'kicked'){ failed = true; ftOff(); askOff(); setState('종료됨', 'bad'); term.write('\r\n\x1b[33m[' + m.msg + ']\x1b[0m\r\n'); showMsg('접속을 종료했습니다', m.msg); }
   };
   sock.onclose = () => {
-    ftOff();
+    ftOff(); askOff();
     if(failed) return;
     setState('끊김', 'bad');
     if(ready) term.write('\r\n\x1b[33m[연결이 끊겼습니다]\x1b[0m\r\n');
@@ -209,6 +217,26 @@ function startSSH(){
   });
   let rt; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => fit.fit(), 120); });
 }
+
+// ── 작업 기록 (테스트 VM SSH 는 늘 기록 — sshrec) · [개선·매뉴얼 요청] ──────────────
+// 요청은 누르는 즉시 서버에 저장(창을 닫는 순간을 기다리지 않음). 접속이 끝나면 버튼은 그 상태로 잠김.
+let asked = false;
+function recShow(m){
+  const r = $('rec');
+  if(m.rec){ r.textContent = '● 기록 중'; r.className = '';
+    r.title = '테스트 VM 접속은 작업 내용(명령·화면 출력)을 기록합니다. 포털 [테스트 서버·VM] 아래 접속 기록에서 본인만 볼 수 있고 1년 뒤 지워집니다. 비밀번호 물음에 친 글자는 *로 저장합니다.';
+    $('b-ask').style.display = ''; askDraw(); }
+  else if(m.rec_err){ r.textContent = '● 기록 안 됨'; r.className = 'err'; r.title = m.rec_err; }
+  else return;
+  r.style.display = '';
+}
+function askDraw(){
+  const b = $('b-ask');
+  b.textContent = asked ? '개선·매뉴얼 요청함 ✓' : '개선·매뉴얼 요청';
+  b.classList.toggle('on', asked);
+}
+function askToggle(){ if(sock && sock.readyState === 1) sock.send(JSON.stringify({t: 'ask', on: !asked})); if(term) term.focus(); }
+function askOff(){ $('b-ask').disabled = true; if($('rec').style.display !== 'none' && !$('rec').classList.contains('err')) $('rec').textContent = '● 기록됨'; }
 
 // ── 파일 주고받기 (SSH 터미널의 연결을 같이 씀 — 터미널이 끊기면 못 씀) ──────────────
 var FT = '', ftPath = '', ftItems = [];
