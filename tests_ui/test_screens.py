@@ -297,6 +297,34 @@ def test_technote_windows(page):
     _check(page, "기술 노트 창")
 
 
+def test_markdown_render_is_sanitized(page):
+    """마크다운 본문(_tnRender — 기술 노트·프로젝트 설명·라이선스 설명·포털 기획서)은 남길 것 목록으로 거른다.
+    예전 '지울 것 목록'을 빠져나가던 것: svg 링크(누르면 스크립트), <base>(이후 API 요청이 다른 서버로), 'java<탭>script:' 링크."""
+    base0 = page.evaluate("() => document.baseURI")
+    r = page.evaluate("""() => {
+      window.__hit = 0;
+      const d = document.createElement('div'); document.body.appendChild(d);
+      _tnRender(d, [
+        '<svg width="50" height="20"><a xlink:href="javascript:window.__hit=1"><rect width="50" height="20"/></a></svg>',
+        '<base href="https://example.invalid/">', '<meta http-equiv="refresh" content="0;url=https://example.invalid/">',
+        '<a id="t1" href="java&#9;script:window.__hit=2">탭</a> <a id="t2" href="https://example.com/a">정상</a>', '', '[상대](/x#y)', '',
+        '<button formaction="javascript:1">b</button> <img src="data:," onerror="window.__hit=3"> <vmid>101</vmid>',
+        '', '<details><summary>접기</summary>안쪽</details>', '', '- [x] 끝난 일', '', '```xml', '<base href="/">', '```',
+      ].join('\\n'));
+      const html = d.innerHTML; d.remove();
+      return {html, hit: window.__hit};
+    }""")
+    html = r["html"]
+    assert page.evaluate("() => document.baseURI") == base0 and r["hit"] == 0
+    for bad in ("<svg", "<base", "<meta", "<button", "javascript", "onerror", "xlink"):
+        assert bad not in html, bad
+    assert 'href="https://example.com/a"' in html and 'href="/x#y"' in html and '<a id="t1"' not in html
+    assert "101" in html and "<vmid" not in html                          # 모르는 태그는 글자만
+    assert "<details><summary>접기</summary>" in html and 'type="checkbox"' in html
+    code = page.evaluate("h => { const d = document.createElement('div'); d.innerHTML = h; return d.querySelector('pre').textContent; }", html)
+    assert '<base href="/">' in code                                     # 코드 상자 안 글은 그대로 보임
+
+
 def test_device_history(page):
     page.evaluate("s => openSiteDetail(s, 'devices')", page.info["site"])
     _settle(page)

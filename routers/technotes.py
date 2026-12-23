@@ -75,6 +75,7 @@ def get_tech_notes(eng_id: str, entry_id: str = "", db: Session = Depends(get_db
 
 @router.post("/api/engineers/{eng_id}/technotes")
 def create_tech_note(eng_id: str, note: TechNoteIn, db: Session = Depends(get_db)):
+    note.category = note.category or "기타"            # null·빈 값을 그대로 저장하지 않음 (화면 선택지와 같은 값만)
     _check_note(note.title, note.category, note.body)
     entry_id = (note.entry_id or "").strip()
     if entry_id and not db.query(Entry).filter(Entry.id == entry_id, Entry.engineer_id == eng_id).first():

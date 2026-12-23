@@ -27,6 +27,14 @@ def test_empty_body_rejected(db, eng):
     assert e.value.status_code == 400
 
 
+def test_missing_category_is_etc(db, eng):
+    """분류를 null·빈 값으로 보내면 그대로 저장하지 않고 '기타' (화면 선택지에 없는 값이 남지 않게)."""
+    assert new(db, eng, category=None)["category"] == "기타"
+    assert new(db, eng, category="")["category"] == "기타"
+    with pytest.raises(HTTPException):
+        new(db, eng, category="아무거나")
+
+
 def test_pin_does_not_touch_updated_at(db, eng):
     n = new(db, eng)
     time.sleep(0.002)
