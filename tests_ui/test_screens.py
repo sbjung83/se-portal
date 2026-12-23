@@ -102,6 +102,9 @@ def server():
         except subprocess.TimeoutExpired:
             proc.kill()
         log.close()
+        if os.environ.get("UI_FAIL_DIR"):                      # CI: 실패했을 때 올릴 결과물에 서버 로그도 (tests_ui/conftest.py)
+            os.makedirs(os.environ["UI_FAIL_DIR"], exist_ok=True)
+            shutil.copy(os.path.join(tmp, "server.log"), os.path.join(os.environ["UI_FAIL_DIR"], "server.log"))
         if os.environ.get("UI_KEEP_LOG"):
             print(open(os.path.join(tmp, "server.log")).read()[-5000:])
         shutil.rmtree(tmp, ignore_errors=True)

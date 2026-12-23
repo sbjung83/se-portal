@@ -53,3 +53,4 @@ data/issue-notes/
 # 주 1회 받아 오는 공휴일 목록 (holidays_kr.refresh)
 data/holidays_fetched.json
 data/holidays_fetched.json.tmp
+ui-fail/

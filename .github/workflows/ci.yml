@@ -58,4 +58,31 @@ jobs:
           python -m playwright install --with-deps chromium
 
       - name: 모든 메뉴·주요 창 열어 보기 (tests_ui)
-        run: python -m pytest -q tests_ui
+        env:
+          UI_FAIL_DIR: ui-fail               # 실패한 시험의 화면 캡처·서버 로그 (tests_ui/conftest.py)
+        run: python -m pytest -q -rf --junitxml=ui-fail/junit.xml tests_ui
+
+      # 실패하면: 시험 이름·오류 글을 알림(annotation)으로 — 로그인 없이 공개 API(check-runs/<id>/annotations)로도 읽힘
+      - name: 실패 내용 알림으로 남기기
+        if: failure()
+        run: |
+          python - <<'EOF'
+          import xml.etree.ElementTree as ET
+          esc = lambda s: s.replace("%", "%25").replace("\r", "").replace("\n", "%0A")
+          try:
+              root = ET.parse("ui-fail/junit.xml").getroot()
+          except (OSError, ET.ParseError) as e:
+              print(f"::error title=화면 점검 결과 파일 없음::{e}"); raise SystemExit
+          for tc in root.iter("testcase"):
+              for f in list(tc.findall("failure")) + list(tc.findall("error")):
+                  body = ((f.get("message") or "") + "\n\n" + (f.text or "")).strip()
+                  print(f"::error title={esc(tc.get('name', '?'))}::{esc(body[-3500:])}")
+          EOF
+
+      - name: 실패 화면·서버 로그 올리기
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-fail
+          path: ui-fail/
+          retention-days: 14
