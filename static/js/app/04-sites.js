@@ -209,12 +209,12 @@ async function loadOverview(){
   const sevCls = INC_SEV_CLS;
 
   const sched = d.schedules_pending.map(x => {
-    const day = x.sched_date.slice(0,10), late = day < today;
+    const day = x.sched_date.slice(0,10), last = _svcLast(day, x.end_date), late = last < today;   // 여러 날이면 마지막 날 기준
     return `<div class="ov-row clickable" onclick="openEditSched('${x.id}')">
-      <span class="ov-date ${late?'late':day===today?'today':''}">${esc(day.slice(5).replace('-','/'))}</span>
+      <span class="ov-date ${late?'late':day<=today && today<=last?'today':''}">${esc(day.slice(5).replace('-','/'))}${last !== day ? '~' + esc(last.slice(5).replace('-','/')) : ''}</span>
       <span class="ov-text">${esc(x.title)}</span>
       ${x.sched_type!=='월간'?`<span class="badge b-gray">${esc(x.sched_type)}</span>`:''}
-      ${late?`<span class="ov-late">${_daysBetween(day, today)}일 지남</span>`:''}</div>`;
+      ${late?`<span class="ov-late">${_daysBetween(last, today)}일 지남</span>`:''}</div>`;
   }).join('') || empty('예정된 점검 없음');
   const schedDone = d.schedules_done.length
     ? `<div class="ov-sub">최근 완료: ${d.schedules_done.map(x => `${esc(x.sched_date.slice(5,10).replace('-','/'))} ${esc(x.title)}`).join(', ')}</div>` : '';

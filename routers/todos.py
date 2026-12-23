@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 
 import support
 from database import (get_db, Site, Device, Entry, EntryFile, Issue, SiteChecklist, Todo, VulnIssue, VulnCheck, VulnAdvisory,
-                      Schedule, WorkPlan)
+                      Schedule, WorkPlan, past_due, last_day)
 from routers import dashboard
 from routers.site_checklist import _cl_dict
 from routers.technotes import support_only
@@ -75,15 +75,14 @@ def compute(db: Session, eng_id: str, today: Optional[str] = None) -> list:
     skips = {t.ref for t in db.query(Todo).filter(Todo.engineer_id == eng_id, Todo.kind == "skip")}
     out = []
 
-    # 1) 날짜가 지났는데 완료 처리 안 한 점검·기술지원 (대시보드 '지연된 점검·기술지원'과 같은 기준)
-    for s in Schedule.query(db).filter(Schedule.engineer_id == eng_id, Schedule.status != "완료",
-                                       Schedule.sched_date != "", Schedule.sched_date < today).all():
+    # 1) 날짜(여러 날이면 마지막 날)가 지났는데 완료 처리 안 한 점검·기술지원 (대시보드 '지연된 점검·기술지원'과 같은 기준)
+    for s in Schedule.query(db).filter(Schedule.engineer_id == eng_id, Schedule.status != "완료", past_due(today)).all():
         out.append(_item(f"sched:{s.id}", "일정", f"{s.title} 완료 처리 안 됨", "late", "sched", s.id,
-                         site=s.place, when=s.sched_date[:10], order=s.sched_date))
+                         site=s.place, when=last_day(s), order=s.sched_date))
     for w in support_only(WorkPlan.query(db).filter(WorkPlan.engineer_id == eng_id, WorkPlan.status != "완료",
-                                                    WorkPlan.work_date != "", WorkPlan.work_date < today)).all():
+                                                    past_due(today))).all():
         out.append(_item(f"plan:{w.id}", "일정", f"{w.title} 완료 처리 안 됨", "late", "plan", w.id,
-                         site=w.site or "", when=w.work_date[:10], order=w.work_date))
+                         site=w.site or "", when=last_day(w), order=w.work_date))
 
     # 2) 작업계획서(MOP) 미작성: 오늘 ~ 3일 뒤 기술지원
     end = (td + timedelta(days=MOP_DAYS)).isoformat()

@@ -717,3 +717,29 @@ def test_remote_host_key_changed(page):
     assert "accept" not in page.url
     _check(page, "원격 접속 서버 키 바뀜")
 
+
+def test_service_multi_day_and_customer_name(page):
+    """① 여러 날 일정은 진행 중이면 '오늘'(지연 아님), 날짜 칸에 '~마지막 날'
+    ② 점검 사이트 고르기 칸 값(고객사 이름)이 이스케이프 — 따옴표·꺾쇠가 든 이름(구글 캘린더 제목에서 올 수 있음)도 거르기가 되고 태그가 안 들어감."""
+    if "/remote" in page.url:                     # 앞 시험(원격 접속)이 원격 창으로 옮겨 둔 채 끝남 → 포털로
+        page.goto(page.url.split("/remote")[0] + "/")
+        page.wait_for_function("() => typeof _navTo === 'function' && typeof ENG_ID !== 'undefined' && ENG_ID")
+    page.evaluate("""async () => {
+      const d = n => { const x = new Date(); x.setDate(x.getDate() + n); return _ymd(x); };
+      const post = b => _apiSend('POST', `/api/engineers/${ENG_ID}/entries`, b);
+      await post({types: ['기술지원'], title: '여러날 이전 작업', day: d(-1), end_date: d(1), site_id: '', site_name: '고객'});
+      await post({types: ['점검'], title: '퍼콜 점검', day: d(0), site_id: '', site_name: 'A"B<i id=evil>x</i>', percall: true});
+    }""")
+    page.evaluate("p => _navTo(p)", "work-plan")
+    _settle(page)
+    row = page.locator("#wp-list tr", has_text="여러날 이전 작업")
+    assert "오늘" in row.inner_text() and "지연" not in row.inner_text() and "~" in row.inner_text()
+    page.evaluate("p => _navTo(p)", "schedule-mgmt")
+    _settle(page)
+    assert page.locator("#evil").count() == 0
+    val = 'c:A"B<i id=evil>x</i>'
+    assert val in page.evaluate("() => [...$('sm-site').options].map(o => o.value)")
+    page.select_option("#sm-site", val)
+    page.evaluate("() => drawSchedMgmt()")
+    assert page.locator("#sm-content tbody tr", has_text="퍼콜 점검").count() == 1
+    _check(page, "여러 날 일정·고객사 이름")

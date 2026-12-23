@@ -99,7 +99,7 @@ class ScheduleIn(BaseModel):
 @router.post("")
 def create_schedule(eng_id: str, data: ScheduleIn, db: Session = Depends(get_db)):
     _validate(db, eng_id, data.site_id, data.title, data.sched_date, data.sched_type, data.status)
-    sch = new_schedule(db, eng_id, **data.dict())
+    sch = new_schedule(db, eng_id, **{**data.dict(), "title": data.title.strip()})
     db.commit()
     return _sch_dict(sch, db)
 
@@ -151,8 +151,17 @@ def update_schedule(eng_id: str, sch_id: str, data: ScheduleUpdate, db: Session 
     sch = Schedule.query(db).filter(Schedule.id == sch_id, Schedule.engineer_id == eng_id).first()
     if not sch: raise HTTPException(404, detail="점검 일정을 찾을 수 없습니다")
     _validate(db, eng_id, data.site_id, data.title, data.sched_date, data.sched_type, data.status)
-    for k, v in data.dict(exclude_none=True).items():
+    vals = data.dict(exclude_none=True)
+    if "sched_date" in vals:                    # 날짜 칸은 'YYYY-MM-DD' 만 (시간까지 붙으면 목록·달 필터가 어긋남)
+        vals["sched_date"] = vals["sched_date"][:10]
+        if (sch.end_date or "") <= vals["sched_date"]:
+            sch.end_date = ""                   # 마지막 날이 새 날짜보다 앞이면 하루짜리로
+    if "title" in vals:
+        vals["title"] = vals["title"].strip()
+    for k, v in vals.items():
         setattr(sch, k, v)
+    if "site_id" in vals:
+        sch.lead = ""                           # 내 사이트로 바꾸면 동행·대신 표시는 없앰 (entries._save 와 같음)
     if data.status is not None:
         sync_entry_status(db, eng_id, sch.id, data.status)
     db.commit()
@@ -176,7 +185,7 @@ def _sch_dict(s, db, names: dict = None):
     return {
         "id": s.id, "site_id": s.site_id,
         "site_name": name, "lead": s.lead or "", "lead_kind": s.lead_kind, "percall": bool(s.percall), "night": bool(s.night),
-        "title": s.title, "sched_date": s.sched_date,
+        "title": s.title, "sched_date": s.sched_date, "end_date": s.end_date or "",   # 여러 날 일정의 마지막 날 (지연은 이 날 기준)
         "sched_type": s.sched_type, "status": s.status,
         "memo": s.memo or "",
         "extra_types": [t for t in (s.extra_types or "").split(",") if t],   # 점검과 함께 한 지원 구분

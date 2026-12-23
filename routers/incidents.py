@@ -104,9 +104,45 @@ class IncidentIn(BaseModel):
     parts:        Optional[List[PartIn]] = None
 
 
+SEVERITIES = ("긴급", "높음", "보통", "낮음")
+STATUSES = ("접수", "처리중", "완료")
+
+
+def _check(title=None, severity=None, status=None):
+    """예전 저장 API(화면은 공통 입력 창 /entries 를 씀)도 같은 값만 받는다 — 넘어온 값만 검사."""
+    if title is not None and not title.strip():
+        raise HTTPException(400, detail="장애명을 입력해주세요")
+    if severity is not None and severity not in SEVERITIES:
+        raise HTTPException(400, detail="장애 등급이 올바르지 않습니다 (긴급 / 높음 / 보통 / 낮음)")
+    if status is not None and status not in STATUSES:
+        raise HTTPException(400, detail="장애 처리 상태가 올바르지 않습니다 (접수 / 처리중 / 완료)")
+
+
+def _check_times(occurred: str, recovered: str):
+    try:
+        for v in (occurred, recovered):
+            if v:
+                datetime.fromisoformat(v)
+    except ValueError:
+        raise HTTPException(400, detail="장애 발생/복구 일시 형식이 올바르지 않습니다 (YYYY-MM-DDTHH:MM)")
+    if recovered and occurred and recovered < occurred:
+        raise HTTPException(400, detail="복구 일시가 발생 일시보다 빠릅니다")
+
+
+def _sync_status(inc):
+    """상태는 하나 (공통 입력 창과 같은 규칙): 입력의 완료 여부 = 장애가 '완료'인지."""
+    inc.e.status = "완료" if inc.status == "완료" else "예정"
+
+
 @router.post("")
 def create_incident(eng_id: str, data: IncidentIn, db: Session = Depends(get_db)):
-    d = data.dict(exclude={"parts"})
+    _check(data.title, data.severity or "보통", data.status or "접수")
+    occ, rec = (data.occurred_at or "").strip()[:16], (data.recovered_at or "").strip()[:16]
+    if not occ:
+        raise HTTPException(400, detail="발생 일시를 입력해주세요")      # 없으면 날짜 없는 장애가 되어 어느 달 목록에도 안 나옴
+    _check_times(occ, rec)
+    d = {**data.dict(exclude={"parts"}), "title": data.title.strip(), "occurred_at": occ, "recovered_at": rec,
+         "severity": data.severity or "보통", "status": data.status or "접수"}
     inc = new_incident(db, eng_id, created_at=datetime.now().strftime("%Y-%m-%d"), parts=clean_parts(data.parts), **d)
     db.commit()
     return _inc_dict(inc)
@@ -133,10 +169,22 @@ def update_incident(eng_id: str, inc_id: str, data: IncidentUpdate, db: Session 
     inc = Incident.query(db).filter(Incident.id == inc_id, Incident.engineer_id == eng_id).first()
     if not inc:
         raise HTTPException(404, detail="장애 기록을 찾을 수 없습니다")
-    for k, v in data.dict(exclude_none=True, exclude={"parts"}).items():
+    _check(data.title, data.severity, data.status)
+    vals = data.dict(exclude_none=True, exclude={"parts"})
+    for k in ("occurred_at", "recovered_at"):
+        if k in vals:
+            vals[k] = vals[k].strip()[:16]
+    if "occurred_at" in vals and not vals["occurred_at"]:
+        raise HTTPException(400, detail="발생 일시를 입력해주세요")
+    _check_times(vals.get("occurred_at", inc.occurred_at or ""), vals.get("recovered_at", inc.recovered_at or ""))
+    if "title" in vals:
+        vals["title"] = vals["title"].strip()
+    for k, v in vals.items():
         setattr(inc, k, v)
     if data.parts is not None:
         inc.parts = clean_parts(data.parts)
+    if data.status is not None:
+        _sync_status(inc)
     db.commit()
     return _inc_dict(inc)
 

@@ -307,6 +307,7 @@ def _sched_as_plans(db: Session, eng_id: str):
         lp = linked.get(s.id)
         g = lambda f: (getattr(lp, f) if lp else "") or ""
         out.append({"id": s.id, "title": s.title, "work_date": (lp.work_date if lp and (lp.work_date or "")[:10] == s.sched_date[:10] else s.sched_date),
+                    "end_date": s.end_date or "",
                     "site": s.place, "worker": g("worker"), "reviewer": g("reviewer"), "status": s.status,
                     "purpose": s.memo or "", "impact": g("impact"), "prerequisites": g("prerequisites"),
                     "mop_content": g("mop_content"), "verification": g("verification"), "rollback_plan": g("rollback_plan"),
@@ -319,6 +320,7 @@ def _wp_dict(p):
         "id": p.id,
         "title": p.title,
         "work_date": p.work_date,
+        "end_date": p.end_date or "",          # 여러 날 일정의 마지막 날 (지연은 이 날 기준)
         "site": p.site,
         "percall": bool(p.percall), "night": bool(p.night),
         "worker": p.worker,
@@ -347,18 +349,43 @@ def get_work_plans(eng_id: str, scope: str = "support", db: Session = Depends(ge
         plans = sorted(plans + _sched_as_plans(db, eng_id), key=lambda x: x["work_date"] or "", reverse=True)
     return plans
 
+_WD_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(T([01]\d|2[0-3]):[0-5]\d)?$")
+
+
+def _check_wp(title=None, status=None, work_date=None):
+    """예전 저장 API(화면은 공통 입력 창 /entries 를 씀)도 같은 값만 받는다 — 넘어온 값만 검사."""
+    if title is not None and not title.strip():
+        raise HTTPException(status_code=400, detail="제목을 입력해주세요")
+    if status is not None and status not in WP_STATUSES:
+        raise HTTPException(status_code=400, detail="올바르지 않은 상태 값입니다 (예정 / 완료)")
+    if work_date:
+        try:
+            if not _WD_RE.match(work_date):
+                raise ValueError
+            datetime.fromisoformat(work_date)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="작업일 형식이 올바르지 않습니다 (YYYY-MM-DD 또는 YYYY-MM-DDTHH:MM)")
+
+
 @router.post("/api/engineers/{eng_id}/workplans")
 def create_work_plan(eng_id: str, plan: WorkPlanIn, db: Session = Depends(get_db)):
-    plan_id = plan.id if plan.id else f"wp-{uuid.uuid4().hex[:8]}"
-    if plan.status not in WP_STATUSES:
-        plan.status = "예정"
-    existing = WorkPlan.query(db).filter(WorkPlan.id == plan_id, WorkPlan.engineer_id == eng_id).first()
-
-    if existing:
+    """예전 저장 API: id 가 있으면 그 기록을 고치고, 없으면 기술지원(wp-*)을 새로 만든다. 없는 id 를 주면 404."""
+    _check_wp(plan.title, plan.status or "예정", plan.work_date)
+    plan.title = plan.title.strip()
+    plan.status = plan.status or "예정"
+    plan.support_type = _support_types(plan.support_type)
+    if plan.id:
+        existing = WorkPlan.query(db).filter(WorkPlan.id == plan.id, WorkPlan.engineer_id == eng_id).first()
+        if not existing:
+            raise HTTPException(status_code=404, detail="작업 계획을 찾을 수 없습니다")
         for k, v in plan.dict(exclude={"id"}, exclude_none=True).items():
             setattr(existing, k, v)
+        if plan.status:
+            from routers.incidents import sync_entry_status
+            sync_entry_status(db, eng_id, existing.id, plan.status)
         db.commit()
         return _wp_dict(existing)
+    plan_id = f"wp-{uuid.uuid4().hex[:8]}"
 
     new_plan = new_workplan(
         db,
@@ -386,13 +413,12 @@ def update_work_plan(eng_id: str, plan_id: str, plan_update: WorkPlanUpdate, db:
     plan = WorkPlan.query(db).filter(WorkPlan.id == plan_id, WorkPlan.engineer_id == eng_id).first()
     if not plan:
         raise HTTPException(status_code=404, detail="작업 계획을 찾을 수 없습니다")
-    if plan_update.status is not None and plan_update.status not in WP_STATUSES:
-        raise HTTPException(status_code=400, detail="올바르지 않은 상태 값입니다")
+    _check_wp(plan_update.title, plan_update.status, plan_update.work_date)
     if plan_update.support_type is not None:
         plan_update.support_type = _support_types(plan_update.support_type)
-    if plan_update.title is not None and not plan_update.title.strip():
-        raise HTTPException(status_code=400, detail="제목을 입력해주세요")
-    
+    if plan_update.title is not None:
+        plan_update.title = plan_update.title.strip()
+
     for k, v in plan_update.dict(exclude_none=True).items():
         setattr(plan, k, v)
     if plan_update.status is not None:

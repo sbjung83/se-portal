@@ -192,10 +192,15 @@ function _svcActs(xls, edit, del){
     + (del ? `<button class="icon-btn del" title="삭제" onclick="${del}">${ICO_DEL}</button>` : `<button class="icon-btn del ph" tabindex="-1" aria-hidden="true">${ICO_DEL}</button>`) + '</td>';
 }
 // 날짜 칸: "11/18 (수)" + 오늘 / 지연 D+n — 시간은 목록에 넣지 않고(줄마다 있다 없다 해서 어수선) 마우스를 올리면 보인다. 입력 창에는 그대로 있다.
-function _svcDate(day, time, isDone, today, lateWord = '지연'){
-  const late = !isDone && day && day < today ? _daysBetween(day, today) : 0;
-  return `<td class="sm-d"${time && time !== '00:00' ? ` title="${day} ${time}"` : ''}>${day ? _smDateLabel(day) : '-'}`
-    + `${day === today && !isDone ? '<span class="badge b-blue">오늘</span>' : ''}${late ? `<span class="badge b-red">${lateWord} D+${late}</span>` : ''}</td>`;
+// 여러 날 일정(end = 마지막 날)은 "~11/20" 을 붙이고, 마지막 날까지는 '오늘'(진행 중) — 지연은 마지막 날이 지나서부터(서버 database.past_due 와 같은 기준)
+const _svcLast = (day, end) => end && end > day ? end : day;
+function _svcDate(day, time, isDone, today, lateWord = '지연', end = ''){
+  const last = _svcLast(day, end), multi = last !== day;
+  const late = !isDone && day && last < today ? _daysBetween(last, today) : 0;
+  const tip = [time && time !== '00:00' ? `${day} ${time}` : '', multi ? `${_smDateLabel(day)} ~ ${_smDateLabel(last)}` : ''].filter(Boolean).join(' · ');
+  const md = v => `${Number(v.slice(5, 7))}/${Number(v.slice(8, 10))}`;      // 여러 날은 요일을 빼고 '12/19~12/21' (칸 폭 안에 지연 배지까지 들어가게, 요일은 title)
+  return `<td class="sm-d"${tip ? ` title="${tip}"` : ''}>${!day ? '-' : multi ? `${md(day)}~${md(last)}` : _smDateLabel(day)}`
+    + `${day && day <= today && today <= last && !isDone ? '<span class="badge b-blue">오늘</span>' : ''}${late ? `<span class="badge b-red">${lateWord} D+${late}</span>` : ''}</td>`;
 }
 // 구분 배지: 점검 / 기술지원·납품·유선원격·이전·기타 / 장애처리 — 세 목록에서 같은 이름·색
 const SVC_KIND_CLS = {'점검': 'b-k-check', '장애처리': 'b-k-inc', '프로젝트': 'b-navy'};   // 기술지원 등 그 밖 = 파랑
@@ -259,7 +264,7 @@ function _wpDates(){
   return { today: _ymd(now), weekEnd: _ymd(new Date(now.getFullYear(), now.getMonth(), now.getDate() + toMon)) };
 }
 const _wpDay = p => (p.work_date || '').slice(0, 10);
-const _wpIsOverdue = (p, today) => p.status !== '완료' && !!_wpDay(p) && _wpDay(p) < today;
+const _wpIsOverdue = (p, today) => p.status !== '완료' && !!_wpDay(p) && _svcLast(_wpDay(p), p.end_date) < today;   // 여러 날이면 마지막 날 기준
 const _wpIsThisWeek = (p, today, weekEnd) => p.status !== '완료' && _wpDay(p) >= today && _wpDay(p) < weekEnd;
 
 function _wpImpactBadge(impact){
@@ -342,7 +347,7 @@ function drawWorkPlans() {
   const row = p => {
     const isDone = p.status === '완료', day = _wpDay(p), time = (p.work_date || '').slice(11, 16);
     return `<tr class="${isDone ? 'done' : ''} ${day === today ? 'today' : ''}" onclick="openEditWorkPlan('${p.id}')" style="cursor:pointer">
-      ${_svcDate(day, time, isDone, today)}
+      ${_svcDate(day, time, isDone, today, '지연', p.end_date)}
       <td class="sm-s" title="${esc(p.site)}">${esc(p.site || '-')}</td>
       <td class="sm-t">${esc(p.title)}${_svcReview(p.id)}${_svcDocs(p.id)}${_wpImpactBadge(p.impact) ? ' ' + _wpImpactBadge(p.impact) : ''}
         ${p.purpose ? `<div class="wp-purpose" title="${esc(p.purpose)}">${esc(p.purpose)}</div>` : ''}</td>

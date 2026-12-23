@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends
 from sqlalchemy import or_, and_
 from sqlalchemy.orm import Session
-from database import get_db, Site, Device, Schedule, Issue, WorkPlan, Incident, Project, User, WeeklySubmission, VulnIssue
+from database import get_db, Site, Device, Schedule, Issue, WorkPlan, Incident, Project, User, WeeklySubmission, VulnIssue, past_due
 from datetime import datetime, timedelta, date
 from routers.technotes import support_only
 from routers.sites import contract_days, CONTRACT_WARN
@@ -76,11 +76,10 @@ def _todo(db, eng_id, sites, today):
     def add(key, label, count, detail="", go="", arg=""):
         if count:
             out.append({"key": key, "label": label, "count": count, "detail": detail, "go": go, "arg": arg})
-    # 1) 날짜가 지났는데 완료하지 않은 점검·기술지원 (장애는 위 요약 칸 '미처리 장애')
-    late_s = Schedule.query(db).filter(Schedule.engineer_id == eng_id, Schedule.status != "완료",
-                                       Schedule.sched_date != "", Schedule.sched_date < today).all()
+    # 1) 날짜(여러 날이면 마지막 날)가 지났는데 완료하지 않은 점검·기술지원 (장애는 위 요약 칸 '미처리 장애')
+    late_s = Schedule.query(db).filter(Schedule.engineer_id == eng_id, Schedule.status != "완료", past_due(today)).all()
     late_w = support_only(WorkPlan.query(db).filter(WorkPlan.engineer_id == eng_id, WorkPlan.status != "완료",
-                                                    WorkPlan.work_date != "", WorkPlan.work_date < today)).all()
+                                                    past_due(today))).all()
     oldest = lambda rows, col: min(getattr(r, col)[:10] for r in rows)
     add("late_sched", "지연된 점검", len(late_s), f"가장 오래된 일정 {oldest(late_s, 'sched_date')}" if late_s else "", "schedule-mgmt")
     add("late_plan", "지연된 기술지원", len(late_w), f"가장 오래된 일정 {oldest(late_w, 'work_date')}" if late_w else "", "work-plan")

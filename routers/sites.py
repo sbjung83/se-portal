@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
 from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy.orm import Session
 from database import get_db, Site, Device, Access, Report, Note, Schedule, Issue, SiteChecklist, WorkPlan, Incident, remove
-from database import Engineer, Entry, VulnIssue
+from database import Engineer, Entry, VulnIssue, last_day
 import secure_store
 from routers.auth import get_current_user
 from routers.site_checklist import _is_done as _cl_is_done, _cl_dict
@@ -86,7 +86,7 @@ def _site_status(s, today, ym, vids=frozenset()):
         "contract_due": 1 if (cd is not None and cd <= CONTRACT_WARN and not s.archived) else 0,
         "open_issues": sum(1 for i in open_iss if i.id not in vids),
         "vuln_issues": sum(1 for i in open_iss if i.id in vids),
-        "late_sched": sum(1 for x in pending if x.sched_date < today),
+        "late_sched": sum(1 for x in pending if x.sched_date and last_day(x) < today),   # 여러 날이면 마지막 날 기준
         "month_sched": {"done": sum(1 for x in month if x.status == "완료") + sum(1 for c in others if c["status"] == "완료"),
                         "total": len(month) + len(others),
                         "others": [f"{c['by']} 대신 {int(c['day'][5:7])}/{int(c['day'][8:10])}" for c in others]},
@@ -218,7 +218,7 @@ def _unlink_project_devices(db, dev_ids: list):
 def site_overview(eng_id: str, site_id: str, db: Session = Depends(get_db)):
     s = _get_valid_site(eng_id, site_id, db)
     today = datetime.now().strftime("%Y-%m-%d")
-    sch = lambda x: {"id": x.id, "title": x.title, "sched_date": x.sched_date, "sched_type": x.sched_type,
+    sch = lambda x: {"id": x.id, "title": x.title, "sched_date": x.sched_date, "end_date": x.end_date or "", "sched_type": x.sched_type,
                      "status": x.status, "memo": x.memo or "", "site_id": x.site_id, "site_name": s.name}
     pending = sorted((x for x in s.schedules if x.status != "완료"), key=lambda x: x.sched_date)
     done    = sorted((x for x in s.schedules if x.status == "완료"), key=lambda x: x.sched_date, reverse=True)

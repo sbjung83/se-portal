@@ -22,7 +22,7 @@ import database
 import eos_match
 import support
 import secure_store
-from database import get_db, NotifySetting, Engineer, Site, Device, Schedule, WorkPlan, Incident, Issue, VulnIssue
+from database import get_db, NotifySetting, Engineer, Site, Device, Schedule, WorkPlan, Incident, Issue, VulnIssue, last_day
 from routers.technotes import support_only
 from routers.remote import blocked_target
 
@@ -127,23 +127,25 @@ def build_digest(db: Session, eng_id: str, now: Optional[datetime] = None):
                                        Schedule.sched_date != "", Schedule.sched_date <= tomorrow + "T99").all()
     plans = support_only(WorkPlan.query(db).filter(WorkPlan.engineer_id == eng_id, WorkPlan.status != "완료",
                                                    WorkPlan.work_date != "", WorkPlan.work_date <= tomorrow + "T99")).all()
-    items = [(s.sched_date, "점검", s.place, s.title) for s in scheds] \
-          + [(p.work_date, (p.support_type or "기술지원").split(",")[0], p.site or "", p.title) for p in plans]
+    # (날짜, 구분, 사이트, 제목, 마지막 날) — 여러 날 일정은 마지막 날까지 '오늘 일정', 그 뒤에야 지연
+    items = [(s.sched_date, "점검", s.place, s.title, last_day(s)) for s in scheds] \
+          + [(p.work_date, (p.support_type or "기술지원").split(",")[0], p.site or "", p.title, last_day(p)) for p in plans]
     items.sort()
 
-    def line(d, kind, site, title, with_day=False):
+    def line(d, kind, site, title, end="", with_day=False):
         tm = d[11:16] if len(d) > 11 else ""
         pre = (_md(d) + " " if with_day else "") + (tm + " " if tm else "")
-        return f"{pre}[{kind}] {site} : {title}" if site else f"{pre}[{kind}] {title}"
+        upto = f" (~{_md(end)})" if end > d[:10] else ""
+        return (f"{pre}[{kind}] {site} : {title}" if site else f"{pre}[{kind}] {title}") + upto
 
     sections = []
-    t = [line(*x) for x in items if x[0][:10] == today]
+    t = [line(*x) for x in items if x[0][:10] == today or x[0][:10] < today <= x[4]]
     if t:
         sections.append((f"오늘 일정 {len(t)}건", t))
     tm = [line(*x) for x in items if x[0][:10] == tomorrow]
     if tm:
         sections.append((f"내일 일정 {len(tm)}건", tm))
-    late = [line(*x, with_day=True) for x in items if x[0][:10] < today]
+    late = [line(*x, with_day=True) for x in items if x[4] < today]
     if late:
         sections.append((f"지연(완료 안 됨) {len(late)}건", late[:10] + ([f"외 {len(late) - 10}건"] if len(late) > 10 else [])))
 

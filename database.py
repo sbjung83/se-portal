@@ -1302,6 +1302,19 @@ INC_COLS = ("inc_id", "inc_title", "inc_device", "occurred_at", "recovered_at", 
             "symptom", "cause", "action", "prevention", "parts", "inc_created")
 
 
+def past_due(today: str):
+    """'지연' 조건 (점검·기술지원 공통 SQL): 날짜가 있고, 마지막 날(여러 날 일정이면 end_date, 아니면 날짜)이 오늘보다 앞.
+    여러 날 일정이 진행 중인 동안은 지연이 아니다 (대시보드 시간표·목록·To Do·아침 알림이 같은 기준)."""
+    return _and(Entry.day != "", Entry.day < today,
+                _or(Entry.end_date == "", Entry.end_date.is_(None), Entry.end_date < today))
+
+
+def last_day(v) -> str:
+    """입력(보기)의 마지막 날 'YYYY-MM-DD' — 여러 날 일정이면 end_date, 아니면 날짜."""
+    e = v.e if isinstance(v, _View) else v
+    return e.end_date or (e.day or "")[:10]
+
+
 def entry_of(db, eng_id, any_id):
     """입력 id 또는 장애 id 로 Entry 를 찾는다."""
     if not any_id:
@@ -1383,8 +1396,14 @@ def rekey(db, e, new_id):
     db.flush()
     db.query(EntryDevice).filter(EntryDevice.entry_id == old).update({"entry_id": new_id}, synchronize_session=False)
     db.query(EntryFile).filter(EntryFile.entry_id == old).update({"entry_id": new_id}, synchronize_session=False)
+    _move_notes(db, old, new_id)
     e.id = new_id
     db.flush()
+
+
+def _move_notes(db, old, new_id):
+    """기술 노트의 '만든 작업'(technotes.entry_id)도 따라가게 — 안 옮기면 작업이 지워진 것처럼 연결이 끊긴다."""
+    db.query(TechNote).filter(TechNote.entry_id == old).update({"entry_id": new_id}, synchronize_session=False)
 
 
 def detach_incident(db, inc: Incident) -> Incident:
@@ -1407,6 +1426,7 @@ def detach_incident(db, inc: Incident) -> Incident:
     # 올린 문서(이슈 문서·MOP)도 남는 장애 기록으로 옮긴다 — 부르는 쪽(gcal 일정 삭제)이 곧 일정을 지우므로
     # 그대로 두면 _prune_entry_files 가 파일까지 지운다
     db.query(EntryFile).filter(EntryFile.entry_id == e.id).update({"entry_id": n.id}, synchronize_session=False)
+    _move_notes(db, e.id, n.id)                         # 기술 노트 연결도 문서처럼 남는 장애 기록으로
     _clear_incident(e)
     return Incident(n)
 
@@ -1424,6 +1444,7 @@ def attach_incident(db, inc: Incident, target) -> Incident:
         for r in db.query(EntryDevice).filter(EntryDevice.entry_id == src.id).all():
             db.add(EntryDevice(entry_id=dst.id, device_id=r.device_id, pos=r.pos))
     db.query(EntryFile).filter(EntryFile.entry_id == src.id).update({"entry_id": dst.id}, synchronize_session=False)
+    _move_notes(db, src.id, dst.id)
     db.delete(src)
     return Incident(dst)
 

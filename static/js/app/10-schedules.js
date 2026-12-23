@@ -42,7 +42,7 @@ function drawSchedMgmt(){
   const year = _smYM.slice(0, 4), mon = Number(_smYM.slice(5, 7));
   const all = _smData[year] || [];
   const today = _ymd(new Date()), nowYM = today.slice(0, 7);
-  const isLate = s => s.status !== '완료' && s.sched_date.slice(0, 10) < today;
+  const isLate = s => s.status !== '완료' && _svcLast(s.sched_date.slice(0, 10), s.end_date) < today;   // 여러 날이면 마지막 날 기준
   const month = all.filter(s => s.sched_date.startsWith(_smYM));
   $('sm-label').textContent = `${year}년 ${mon}월`;
   $('sm-ym').value = _smYM;
@@ -75,7 +75,8 @@ function drawSchedMgmt(){
   const sel = $('sm-site'), prev = sel.value;
   const skey = s => s.site_id || ('c:' + s.site_name);          // 동행 점검은 사이트 id 가 없어 고객사 이름으로
   const sites = [...new Map(month.map(s => [skey(s), s.site_name])).entries()].sort((a, b) => a[1].localeCompare(b[1], 'ko'));
-  sel.innerHTML = '<option value="">전체 사이트</option>' + sites.map(([id, name]) => `<option value="${id}">${esc(name)}</option>`).join('');
+  // 값은 사이트 id 또는 'c:고객사 이름'(구글 캘린더 제목·직접 입력에서 옴) — 꼭 esc (따옴표·꺾쇠가 있으면 거르기가 안 되고 화면에 태그가 들어갔음)
+  sel.innerHTML = '<option value="">전체 사이트</option>' + sites.map(([id, name]) => `<option value="${esc(id)}">${esc(name)}</option>`).join('');
   if(sites.some(([id]) => id === prev)) sel.value = prev;
 
   const plans = {}; _schedWorkPlans.forEach(p => { plans[p.id] = p; });     // 일정 id → 작업자·작업계획 보관 레코드
@@ -89,7 +90,7 @@ function drawSchedMgmt(){
     const isDone = s.status === '완료', day = s.sched_date.slice(0, 10), time = s.sched_date.slice(11, 16);
     const plan = plans[s.id], worker = plan ? plan.worker : '';
     return `<tr class="${isDone ? 'done' : ''} ${day === today ? 'today' : ''}" onclick="openEditSched('${s.id}')" style="cursor:pointer">
-      ${_svcDate(day, time, isDone, today)}
+      ${_svcDate(day, time, isDone, today, '지연', s.end_date)}
       <td class="sm-s" title="${esc(s.site_name)}${s.lead ? ` — ${s.lead_kind || '동행'}, 담당 ` + esc(s.lead) : ''}">${esc(s.site_name)}</td>
       <td class="sm-t">${esc(s.title)}${_svcReview(s.id)}${_svcDocs(s.id)}${s.memo ? `<div class="wp-purpose" title="${esc(s.memo)}">${esc(s.memo)}</div>` : ''}</td>
       <td class="c"><div class="svc-kind"><span class="badge ${SCHED_TYPE_CLS[s.sched_type] || 'b-gray'}" title="점검 유형">${esc(s.sched_type || '-')}</span>${(s.extra_types || []).map(t => _svcKind(t)).join('')}${_svcIncLink(s.id)}${_leadBadge(s)}${_pcBadge(s)}</div></td>

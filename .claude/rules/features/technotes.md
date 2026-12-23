@@ -10,7 +10,7 @@ paths:
 
 ## 표 `technotes`
 - `id`(`tn-xxxxxxxx`)·`engineer_id`·`title`·`category`(`TN_CATEGORIES`: OS/서버구축·HW장애/교체·펌웨어/패치·Storage/SAN·네트워크/케이블·기타 — 화면 `TN_CATS`·index.html 선택지와 함께)·`tags`(쉼표, `_clean_tags` 가 `#`·빈칸·중복 정리)·`body`(마크다운)·`created_at`.
-- 마이그레이션 0016: `updated_at`(제목·분류·태그·본문 값이 실제로 바뀐 때만 새로 적음 — 고정만 바꾸면 그대로, 예전 노트는 빈 값이라 응답은 `created_at` 으로 채움), `pinned`(맨 위 고정), `entry_id`(노트를 만든 작업 = `entries.id`, 없으면 빈 값).
+- 마이그레이션 0016: `updated_at`(제목·분류·태그·본문 값이 실제로 바뀐 때만 새로 적음 — 고정만 바꾸면 그대로, 예전 노트는 빈 값이라 응답은 `created_at` 으로 채움), `pinned`(맨 위 고정), `entry_id`(노트를 만든 작업 = `entries.id`, 없으면 빈 값 — 작업의 구분을 바꿔 id 가 바뀌면 `database.rekey` 가 함께 옮김).
 - 시각은 모두 UTC ISO 문자열, 화면 `_tnDate` 가 이곳 날짜로 바꿈.
 
 ## API
