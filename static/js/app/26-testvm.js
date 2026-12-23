@@ -228,8 +228,9 @@ async function tvAddToSet(id){
     + `· 공유 디스크는 지금 쓰는 것을 그대로 붙입니다 — 들어 있는 데이터는 그대로 보입니다.\n`
     + `· 새 VM 에서 공유 디스크에 mkfs·pvcreate 를 하지 말고, 클러스터에 넣은 뒤 마운트하세요 (GFS2 는 기존 노드에서 gfs2_jadd 로 저널 추가).\n`
     + `· 새 VM 만들기가 실패하면 그 VM 만 정리하고, 쓰던 세트는 그대로 둡니다.`)) return;
-  try { await _apiSend('POST', `/api/engineers/${ENG_ID}/testvms/${id}/add`); } catch(e){ toast(e.message); return; }
-  toast(`${next} 를 만드는 중입니다`);
+  let r;
+  try { r = await _apiSend('POST', `/api/engineers/${ENG_ID}/testvms/${id}/add`); } catch(e){ toast(e.message); return; }
+  toast(r.wait ? `${next} 요청 받음 — ${r.wait}` : `${next} 를 만드는 중입니다`, r.wait ? 7000 : 0);
   tvLoad();
 }
 
@@ -335,7 +336,8 @@ async function saveTvAdd(){
   const btn = $('tv-add-save'); btn.disabled = true;
   try {
     const r = await _apiSend('POST', `/api/engineers/${ENG_ID}/testvms`, body);
-    toast(r.set ? `세트 만들기 시작 — ${r.set.map(x => `${x.name} ${x.ip}`).join(', ')}` : `${r.name} 만들기 시작 — IP ${r.ip}`);
+    const what = r.set ? `세트 ${r.set.map(x => `${x.name} ${x.ip}`).join(', ')}` : `${r.name} (IP ${r.ip})`;
+    toast(r.wait ? `${what} 요청 받음 — ${r.wait}` : `${what} 만들기 시작`, r.wait ? 7000 : 0);
   }
   catch(e){ toast(e.message); btn.disabled = false; return; }
   btn.disabled = false;
@@ -347,11 +349,17 @@ async function saveTvAdd(){
 let _tvSet = null;
 const TVS_DISK = [['tvs-os-max', 'os_max_gb'], ['tvs-data-n', 'data_max_count'], ['tvs-data-gb', 'data_max_gb'], ['tvs-data-tot', 'data_total_gb'],
   ['tvs-set-min', 'set_min'], ['tvs-set-max', 'set_max'], ['tvs-sh-n', 'shared_max_count'], ['tvs-sh-gb', 'shared_max_gb'], ['tvs-sh-tot', 'shared_total_gb']];
+// 설정의 계정 칸: 목록에는 내 계정만 나오므로, 다른 관리자가 골라 둔 계정은 따로 한 줄로 보여 그대로 저장되게 한다
+// (없으면 빈 값으로 저장돼 VM 만들기·기한 처리가 멈췄음 — AIX 설정 창 28-aixvm.js 도 씀)
+function tvOtherAcc(accs, id){
+  return id && !accs.some(a => a.id === id) ? `<option value="${esc(id)}">다른 관리자가 고른 계정 (그대로 둠)</option>` : '';
+}
 async function openTvSettings(){
   try { _tvSet = await _apiSend('GET', `/api/engineers/${ENG_ID}/testvms/settings`); } catch(e){ toast(e.message); return; }
   const s = _tvSet.data, p = s.proxmox, n = s.net;
   $('tvs-url').value = p.url; $('tvs-node').value = p.node; $('tvs-pool').value = p.pool;
-  $('tvs-acc').innerHTML = '<option value="">-- 토큰 계정 선택 --</option>' + _tvSet.accounts.map(a => `<option value="${esc(a.id)}">${esc(a.label)}</option>`).join('');
+  $('tvs-acc').innerHTML = '<option value="">-- 토큰 계정 선택 --</option>' + _tvSet.accounts.map(a => `<option value="${esc(a.id)}">${esc(a.label)}</option>`).join('')
+    + tvOtherAcc(_tvSet.accounts, p.account_id);
   $('tvs-acc').value = p.account_id || '';
   $('tvs-enabled').checked = !!s.enabled;
   $('tvs-test-out').textContent = _tvSet.fingerprint ? `저장된 인증서 지문 ${_tvSet.fingerprint.slice(0, 23)}…` : '아직 연결 시험을 하지 않았습니다';

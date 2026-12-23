@@ -147,17 +147,17 @@ function labConnKind(row){
   row.querySelector('.lc-port').disabled = web;
   row.querySelector('.lc-acc').disabled = web;
 }
-// 계정 고르는 칸: 지금 창에 적힌 계정 줄을 그대로 보여 준다 (값 = 줄 번호)
+// 계정 고르는 칸: 지금 창에 적힌 계정 줄을 그대로 보여 준다 (값 = 계정 줄의 표시 data-key — 기존 계정은 id, 새 줄은 임시 값).
+// 줄 번호로 기억하면 위 줄을 지웠을 때 번호가 밀려 다른 계정(예: root)으로 저장됐다 → 저장할 때만 순번으로 바꾼다(saveLab)
 function labFillConnAcc(row){
   const sel = row.querySelector('.lc-acc');
   const accs = [...$('lab-accs').querySelectorAll('.lab-acc-row')];
-  let cur = sel.value;
-  if(sel.options.length === 0 && row.dataset.acc) cur = String(accs.findIndex(r => r.dataset.id === row.dataset.acc));
-  sel.innerHTML = '<option value="">계정 선택</option>' + accs.map((r, i) => {
+  const cur = sel.options.length === 0 ? row.dataset.acc : sel.value;
+  sel.innerHTML = '<option value="">계정 선택</option>' + accs.map(r => {
     const u = r.querySelector('.la-user').value.trim(), l = r.querySelector('.la-label').value.trim();
-    return u ? `<option value="${i}">${esc((l ? l + ' · ' : '') + u)}</option>` : '';
+    return u ? `<option value="${esc(r.dataset.key)}">${esc((l ? l + ' · ' : '') + u)}</option>` : '';
   }).join('');
-  if(cur !== '' && cur !== '-1' && sel.querySelector(`option[value="${cur}"]`)) sel.value = cur;
+  if(cur && [...sel.options].some(o => o.value === cur)) sel.value = cur;
   else if(sel.options.length === 2 && sel.options.length - 1 === accs.length && !row.dataset.id) sel.selectedIndex = 1;   // 계정이 하나뿐이면 새 줄은 그 계정으로
 }
 async function _labCopyText(text, msg){
@@ -190,11 +190,13 @@ async function labCopyPw(id){
   try { pw = await _labFetchPw(id); } catch(e){ toast(e.message); return; }
   _labCopyText(pw, '비밀번호를 복사했습니다');
 }
+let _labAccSeq = 0;
 function labAddAccRow(a){
   a = a || {};
   const row = document.createElement('div');
   row.className = 'lab-acc-row';
   row.dataset.id = a.id || '';
+  row.dataset.key = a.id || 'new-' + (++_labAccSeq);   // 접속 대상의 계정 고르는 칸이 가리키는 값
   row.innerHTML = `<input type="text" class="la-label" placeholder="용도 (OS, 웹 콘솔 ...)" value="${esc(a.label || '')}">
     <input type="text" class="la-user" placeholder="계정" value="${esc(a.username || '')}">
     <input type="password" class="la-pass" autocomplete="new-password" placeholder="${a.has_password ? '변경 시에만 입력' : '비밀번호'}">
@@ -229,6 +231,7 @@ async function saveLab(){
     if(pw || !r.dataset.id) a.password = pw;      // 기존 계정은 비워 두면 그대로 유지
     return a;
   });
+  const accKeys = [...$('lab-accs').querySelectorAll('.lab-acc-row')].map(r => r.dataset.key);
   const conns = [];
   for(const r of $('lab-conns').querySelectorAll('.lab-conn-row')){
     labFillConnAcc(r);
@@ -237,7 +240,7 @@ async function saveLab(){
     const port = r.querySelector('.lc-port').value, acc = r.querySelector('.lc-acc').value;
     if(kind !== '웹' && acc === ''){ toast(`${kind} 접속(${host})에 쓸 계정을 골라주세요`); return; }
     conns.push({id: r.dataset.id || null, kind, label: r.querySelector('.lc-label').value, host,
-                port: kind === '웹' || !port ? null : parseInt(port), account_idx: kind === '웹' ? null : parseInt(acc)});
+                port: kind === '웹' || !port ? null : parseInt(port), account_idx: kind === '웹' ? null : accKeys.indexOf(acc)});
   }
   const body = {group_name: $('lab-group').value, name, os: $('lab-os').value, address: $('lab-addr').value, memo: $('lab-memo').value, accounts, conns};
   try {

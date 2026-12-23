@@ -77,6 +77,7 @@ STEP_NAMES = {"pvc_deploy": "배포 요청", "pvc_building": "배포 중 (PowerV
               "pvc_deleting": "VM 지우는 중", "pvc_vols": "볼륨 지우는 중"}
 STEP_LIMIT_MIN = {"pvc_deploy": 5, "pvc_building": 40, "pvc_volumes": 20, "aix_setup": 40, "nim_define": 15,
                   "software": 120, "": 10, "pvc_deleting": 30, "pvc_vols": 60}
+SW_STEPS = ("nim_define", "software")   # VM 을 다 만든 뒤 소프트웨어만 까는 단계 — 실패·시간 초과해도 VM 은 지우지 않음
 
 
 def _tvm():
@@ -311,6 +312,13 @@ def _by_name(items: list, name: str, what: str) -> str:
 def step_create(db, tv: TestVM, cfg: dict, pvc):
     p = cfg["powervc"]
     if _timed_out(tv, p):
+        if tv.step in SW_STEPS:
+            # VM 은 다 만들었고 소프트웨어만 남음 → 지우지 않고 '사용 중' + 오류 글 (기능 문서 규칙.
+            # 전에는 세트 5대를 한 NIM 서버에서 설치하다 120분을 넘기면 다 만든 세트를 통째로 지웠음)
+            tv.error = (f"소프트웨어 설치 결과를 {STEP_LIMIT_MIN[tv.step]}분 안에 확인하지 못했습니다 — VM 은 쓸 수 있음. "
+                        f"NIM 서버 /tmp/se-portal/{tv.name}.log 확인")
+            _ready(db, tv)
+            return
         raise powervc.PvcError(f"'{STEP_NAMES.get(tv.step, tv.step)}' 단계가 시간 안에 끝나지 않았습니다")
     tvm = _tvm()
     if tv.step == "pvc_deploy":
@@ -362,7 +370,16 @@ def step_create(db, tv: TestVM, cfg: dict, pvc):
             else:
                 _ready(db, tv)
     elif tv.step == "nim_define":
-        _nim_define(db, tv, cfg)
+        try:
+            _nim_define(db, tv, cfg)
+        except aixssh.SshError as e:            # 연결이 잠깐 안 됨 → 다음 확인 때 다시 (시간 제한 안에서)
+            tv.error = f"NIM 등록 다시 시도 — {str(e)[:200]}"
+            return
+        except powervc.PvcError as e:           # niminit 실패·이름 겹침 등 → VM 은 그대로 쓰게 둠
+            tv.error = f"소프트웨어를 설치하지 못했습니다 — VM 은 쓸 수 있음. {str(e)[:300]}"
+            _ready(db, tv)
+            return
+        tv.error = ""
         _set(tv, "software")
     elif tv.step == "software":
         if _nim_poll(db, tv, cfg):

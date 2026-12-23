@@ -4,6 +4,7 @@
 """
 import copy
 import json
+from datetime import datetime, timedelta
 
 import pytest
 from cryptography.fernet import Fernet
@@ -278,6 +279,92 @@ def test_software_failure_still_usable(db, eng, cfg, pvc, ssh):
     assert tv.status == "사용 중" and "소프트웨어 설치 일부 실패" in tv.error and tv.disk_map == ""
     # 단독 VM 도 자기 이름을 VM /etc/hosts 에 (없으면 nimsh 가 멈춤)
     assert any(f"{tv.ip} t-one >> /etc/hosts" in c for h, c in ssh.cmds if h == tv.ip)
+
+
+def test_nim_trouble_keeps_finished_vm(db, eng, cfg, pvc, ssh, monkeypatch):
+    """NIM 단계: 연결이 잠깐 안 되면 다시 시도, 설치가 시간을 넘기면 VM 은 지우지 않고 '사용 중' + 오류 글
+    (전에는 둘 다 '만들기 실패'로 다 만든 VM·세트를 지웠음)."""
+    tv = aix.request(db, eng.id, "one", "aix72512", "SourcePool", "tiny", software=["powerha"])[0]
+    left = {"n": 2}
+
+    def flaky(host, user, pw, cmd, timeout=120, **kw):
+        if host == NIM_HOST and "lsnim -l" in cmd and left["n"]:
+            left["n"] -= 1
+            raise aix.aixssh.SshError("Connection reset")
+        return ssh(host, user, pw, cmd, timeout, **kw)
+    monkeypatch.setattr(aix.aixssh, "run", flaky)
+    seen = []
+    for _ in range(30):
+        pvc.activate()
+        testvm.tick(db, pvc=pvc)
+        db.refresh(tv)
+        seen.append(tv.error)
+    assert left["n"] == 0 and any("NIM 등록 다시 시도" in e for e in seen)
+    assert (tv.status, tv.step) == ("만드는 중", "software")
+    tv.step_at = "2026-01-01 00:00:00"                       # 설치가 120분을 넘김
+    db.commit()
+    testvm.tick(db, pvc=pvc)
+    db.refresh(tv)
+    assert tv.status == "사용 중" and "확인하지 못했습니다" in tv.error and tv.ext_id in pvc.servers and tv.lab_server_id
+
+
+def test_niminit_failure_keeps_vm(db, eng, cfg, pvc, ssh, monkeypatch):
+    tv = aix.request(db, eng.id, "one", "aix72512", "SourcePool", "tiny", software=["powerha"])[0]
+    monkeypatch.setattr(aix.aixssh, "run", lambda h, u, p, cmd, t=120, **kw: (1, "0042-001 niminit: failed")
+                        if "niminit -a" in cmd else ssh(h, u, p, cmd, t, **kw))
+    _run(db, pvc, 30)
+    db.refresh(tv)
+    assert tv.status == "사용 중" and "소프트웨어를 설치하지 못했습니다" in tv.error and "niminit" in tv.error
+    assert tv.ext_id in pvc.servers
+
+
+def test_requests_wait_for_earlier_request_across_platforms(db, eng, cfg, pvc, ssh, monkeypatch):
+    """먼저 들어온 요청(Proxmox 세트)을 다 만든 뒤 AIX 요청을 시작 — 세트 2대는 한 요청이라 함께 진행."""
+    from tests.test_testvm import FakePve
+    db.add_all([LabServer(id="srv1", engineer_id=eng.id, group_name="Proxmox", name="PVE01"),
+                LabAccount(id="tok1", server_id="srv1", username="a@pve!t", password=secure_store.encrypt("s"))])
+    db.commit()
+    c = testvm.load_settings(db)
+    c["proxmox"].update(account_id="tok1", cert="PEM")
+    testvm.save_settings(db, c)
+    p1, p2 = testvm.request_set(db, eng.id, "pcs", "rocky9", "small", 2, [10])
+    a = aix.request(db, eng.id, "late", "aix72512", "SourcePool", "tiny")[0]
+    assert testvm.wait_note(db, p1) == "" and "t-pcs" in testvm.wait_note(db, a)
+    pve = FakePve()
+    monkeypatch.setattr(testvm, "port_open", lambda ip, port: False)   # 세트가 부팅에서 멈춰 있게
+    for _ in range(6):
+        testvm.tick(db, pve=pve, pvc=pvc)
+    db.refresh(p1); db.refresh(p2); db.refresh(a)
+    assert p1.ext_id and p2.ext_id                               # 세트는 같이 복제
+    assert (a.step, a.ext_id, a.status) == (testvm.QUEUE, "", "만드는 중") and not pvc.servers
+    assert "t-pcs" in a.error and "대기 1번째" in a.error and eng.name in a.error
+    assert testvm._vm_dict(a)["step_name"] == "순서 대기"
+    monkeypatch.setattr(testvm, "port_open", lambda ip, port: True)
+    for _ in range(12):
+        pvc.activate()
+        testvm.tick(db, pve=pve, pvc=pvc)
+    db.refresh(p1); db.refresh(a)
+    assert p1.status == "사용 중" and a.status == "사용 중" and not a.error
+
+
+def test_software_install_holds_queue_only_30min(db, eng, cfg, pvc, ssh):
+    """소프트웨어 설치(최대 120분)는 30분까지만 다음 요청을 막는다 — 그 뒤 다음 요청을 시작하고 설치 결과는 계속 기다림."""
+    first = aix.request(db, eng.id, "sw", "aix72512", "SourcePool", "tiny", software=["powerha"])[0]
+    nxt = aix.request(db, eng.id, "next", "aix72512", "SourcePool", "tiny")[0]
+    _run(db, pvc, 30)
+    db.refresh(first); db.refresh(nxt)
+    assert first.step == "software" and nxt.step == testvm.QUEUE
+    assert "소프트웨어 설치 중" in nxt.error and "분 뒤 시작" in nxt.error and "t-sw" in nxt.error
+    first.step_at = (datetime.now() - timedelta(minutes=31)).strftime("%Y-%m-%d %H:%M:%S")
+    db.commit()
+    _run(db, pvc, 20)
+    db.refresh(first); db.refresh(nxt)
+    assert nxt.status == "사용 중" and not nxt.error
+    assert (first.status, first.step) == ("만드는 중", "software")          # 설치는 계속 기다림 (120분 제한 그대로)
+    ssh.cust_done = True
+    _run(db, pvc, 2)
+    db.refresh(first)
+    assert first.status == "사용 중" and not first.error
 
 
 def test_deploy_error_cleans_set(db, eng, cfg, pvc, ssh):

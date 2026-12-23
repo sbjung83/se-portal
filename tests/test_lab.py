@@ -153,6 +153,55 @@ def test_file_transfer(db, eng, tmp_path):
     assert not any(k == "파일 올리기" and res.startswith("실패") and "409" in res for k, _, res in logs)
 
 
+def test_overwrite_upload_never_loses_both_files(db, eng, tmp_path, monkeypatch):
+    """덮어쓰기는 posix-rename 한 번으로 바꿔치기(시험 서버 asyncssh 도 지원). 지원하지 않는 서버에서 '지우기 → 이름 바꾸기'의
+    이름 바꾸기가 실패하면, 원래 파일은 이미 없으니 올린 임시 파일은 남긴다(전에는 그것까지 지워 둘 다 없어졌음)."""
+    root = tmp_path / "root"
+    (root / "home").mkdir(parents=True)
+    (root / "home" / "a.txt").write_bytes(b"old")
+    (root / "home" / "b.txt").write_bytes(b"old")
+
+    async def main():
+        key = asyncssh.generate_private_key("ssh-ed25519")
+        server = await asyncssh.listen("127.0.0.1", 0, server_factory=_Srv, server_host_keys=[key],
+                                       sftp_factory=lambda chan: asyncssh.SFTPServer(chan, chroot=str(root).encode()))
+        port = server.sockets[0].getsockname()[1]
+        conn = await asyncssh.connect("127.0.0.1", port, username="u", password="p", known_hosts=None,
+                                      client_keys=None, agent_path=None, config=None)
+        remote._FT["tok"] = {"conn": conn, "sftp": None, "sid": "S1", "eng": eng.id, "state": {"last": 0, "kick": ""},
+                             "server": "시험 서버", "username": "u", "host": f"127.0.0.1:{port}", "lock": asyncio.Lock()}
+        try:
+            renamed = []
+            real = asyncssh.SFTPClient.posix_rename
+
+            async def spy(self, a, b):
+                renamed.append(b)
+                return await real(self, a, b)
+            monkeypatch.setattr(asyncssh.SFTPClient, "posix_rename", spy)
+            await remote.ft_upload("tok", _req(body=b"new-a"), dir="/home", name="a.txt", overwrite=True)
+            assert renamed == ["/home/a.txt"]
+
+            async def unsupported(self, a, b):
+                raise asyncssh.SFTPOpUnsupported("posix-rename 없음")
+
+            async def broken(self, a, b):
+                raise asyncssh.SFTPFailure("connection lost")
+            monkeypatch.setattr(asyncssh.SFTPClient, "posix_rename", unsupported)
+            monkeypatch.setattr(asyncssh.SFTPClient, "rename", broken)
+            with pytest.raises(HTTPException) as e:
+                await remote.ft_upload("tok", _req(body=b"new-b"), dir="/home", name="b.txt", overwrite=True)
+            assert "남아 있습니다" in e.value.detail
+        finally:
+            remote._FT.pop("tok", None)
+            conn.close()
+            server.close()
+
+    asyncio.run(main())
+    assert (root / "home" / "a.txt").read_bytes() == b"new-a"
+    left = [n for n in os.listdir(root / "home") if "se-portal" in n]
+    assert len(left) == 1 and left[0].startswith(".b.txt.") and (root / "home" / left[0]).read_bytes() == b"new-b"
+
+
 def test_blocked_target_ipv4_mapped():
     """IPv6 안에 IPv4 를 넣은 표기(::ffff:a.b.c.d)도 안의 IPv4 로 검사 — 컨테이너 내부망·루프백 모두 막힘."""
     assert remote.blocked_target("::ffff:10.88.0.2", resolve=False)

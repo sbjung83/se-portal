@@ -25,6 +25,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 import secure_store
@@ -40,7 +41,8 @@ ADDED = "세트에 추가"                                  # add_to_set 으로 
 ACTIVE = ("만드는 중", "사용 중", "삭제 중")        # 한도·IP·이름을 차지하는 상태
 LAB_GROUP = "테스트 VM"
 TAG = "se-portal"
-STEP_NAMES = {"clone": "복제 준비", "cloning": "복제 중", "startwait": "켜기 순서 대기", "starting": "켜는 중", "booting": "부팅 중 · 접속 대기",
+QUEUE = "queue"                                     # 앞 요청이 끝나기를 기다리는 단계 (_waiting)
+STEP_NAMES = {QUEUE: "순서 대기", "clone": "복제 준비", "cloning": "복제 중", "startwait": "켜기 순서 대기", "starting": "켜는 중", "booting": "부팅 중 · 접속 대기",
               "stopping": "끄는 중", "waitpeers": "세트의 다른 VM 삭제 대기", "destroying": "지우는 중", "": ""}
 STEP_NAMES.update(aix.STEP_NAMES)                    # AIX(PowerVC) 단계 이름 — testvm_aix.py
 STEP_LIMIT_MIN = {"clone": 5, "cloning": 10, "startwait": 20, "starting": 5, "stopping": 5, "waitpeers": 20, "destroying": 10}   # booting 은 OS 별 boot_min
@@ -292,7 +294,7 @@ def _check_quota(db: Session, cfg: dict, eng_id: str, names: list, rdp: bool, pl
         raise HTTPException(400, f"전체 {'AIX ' if what else ''}테스트 VM 이 {lim['total']}대까지라 더 만들 수 없습니다 (지금 {len(active)}대)")
 
 
-PRE_RUN = ("clone", "cloning", "startwait", "start")     # 아직 노드 메모리를 쓰지 않는 단계
+PRE_RUN = (QUEUE, "clone", "cloning", "startwait", "start")     # 아직 노드 메모리를 쓰지 않는 단계
 GB = 2 ** 30
 
 
@@ -340,7 +342,7 @@ def _capacity_error(db: Session, cfg: dict, pve, specs: list, skip_id: str = "")
     st = pve.storage_free(p["node"], p["storage"])
     if st:
         avail, total = st
-        pend = sum(_tv_disk_gb(v, cfg) for v in db.query(TestVM).filter(TestVM.status == "만드는 중", TestVM.step == "clone",
+        pend = sum(_tv_disk_gb(v, cfg) for v in db.query(TestVM).filter(TestVM.status == "만드는 중", TestVM.step.in_((QUEUE, "clone")),
                                                                          TestVM.id != skip_id).all() if _plat(v) == "proxmox")
         left = avail / GB - total / GB * int(cap["disk_free_pct"]) / 100 - pend
         need = sum(d for _, d in specs)
@@ -940,13 +942,25 @@ def tick(db: Session = None, pve=None, pvc=None):
         if not jobs:
             return
         cfg = load_settings(db)
-        for tv in jobs:
-            plat = _plat(tv)
+        for plat in {_plat(tv) for tv in jobs}:          # 연결부터 — 연결이 안 되는 플랫폼의 요청은 줄을 막지 않게(_waiting)
             if conns.get(plat) is None:
                 try:
                     conns[plat] = aix.client(db, cfg) if plat == aix.PLATFORM else platform(db, cfg)
                 except Exception as e:  # noqa: BLE001
                     conns[plat] = e
+        wait = _waiting(db, jobs, down={k for k, c in conns.items() if isinstance(c, Exception)})
+        for tv in jobs:
+            if tv.id in wait:                   # 앞 요청을 다 만들 때까지 시작하지 않음 (이유는 오류 칸 = 화면·슬랙에 보임)
+                if tv.step != QUEUE or tv.error != wait[tv.id]:
+                    tv.error = wait[tv.id]
+                    if tv.step != QUEUE:
+                        _set(tv, QUEUE)
+                    db.commit()
+                continue
+            if tv.status == "만드는 중" and tv.step == QUEUE:   # 차례가 옴 → 첫 단계부터
+                tv.error = ""
+                _set(tv, "pvc_deploy" if _plat(tv) == aix.PLATFORM else "clone")
+            plat = _plat(tv)
             con = conns[plat]
             if isinstance(con, Exception):
                 if _ago_min(tv.step_at) > 30:
@@ -973,6 +987,58 @@ def tick(db: Session = None, pve=None, pvc=None):
         if own:
             db.close()
         _tick_lock.release()
+
+
+SW_QUEUE_MIN = 30          # AIX 소프트웨어 설치가 이만큼 지나면 다음 요청을 시작(설치 결과는 계속 기다림 — 사용자 결정 12-23)
+
+
+def _started(tv: TestVM) -> bool:
+    """플랫폼에 무엇이든 만들기 시작한 VM (복제·배포 요청을 보냄)."""
+    return bool(tv.ext_id) or tv.step not in (QUEUE, "clone", "pvc_deploy")
+
+
+def _waiting(db: Session, jobs: list, down=()) -> dict:
+    """만들기 순서 — 먼저 들어온 요청(단독 VM 하나 / 세트 하나 / 세트에 더한 VM 하나)을 다 만든 뒤 다음 요청을 시작한다.
+    Proxmox·AIX 구분 없이 한 줄로 선다: 한 번에 여럿을 만들면 AIX 의 긴 SSH 작업(디스크 설정·NIM 등록)이 진행 처리를 붙잡는 동안
+    Proxmox VM 이 '시간 초과'로 지워졌고, 노드·저장소·NIM 서버도 한꺼번에 몰렸다.
+    이미 시작한 요청은 끝까지 진행(재시작 전부터 여럿이 진행 중이어도 그대로). down = 지금 연결이 안 되는 플랫폼 —
+    그 요청은 줄을 막지도 기다리지도 않고 예전처럼 30분 뒤 실패(tick). 돌려줌 = {기다릴 VM id: 이유 글}."""
+    units = {}
+    for tv in jobs:
+        if tv.status == "만드는 중" and _plat(tv) not in down:
+            key = tv.group_id if tv.group_id and not _added_later(db, tv) else tv.id
+            units.setdefault(key, []).append(tv)
+    # 들어온 순서 = 표의 줄 번호(rowid) — created_at 은 초 단위라 같은 초의 두 요청을 가르지 못함
+    seq = dict(db.execute(text("SELECT id, rowid FROM test_vms WHERE status = '만드는 중'")).all())
+    order = sorted(units.values(), key=lambda vs: min(seq.get(v.id, 0) for v in vs))
+    running = [u for u in order if any(_started(v) for v in u)]
+    # AIX 소프트웨어 설치(NIM, 최대 120분)는 SW_QUEUE_MIN 까지만 줄을 막는다 — 그 뒤로는 설치 결과를 기다리면서 다음 요청을 시작
+    blocking = [u for u in running if any(v.status == "만드는 중" and _started(v)
+                                          and not (v.step == "software" and _ago_min(v.step_at) >= SW_QUEUE_MIN) for v in u)]
+    rest = [u for u in order if not any(u is r for r in running)]
+    head = blocking[0] if blocking else (rest[0] if rest else None)
+    if head is None:
+        return {}
+    h = head[0]
+    what = h.group_name if h.group_id and not _added_later(db, h) else h.name
+    who = db.query(Engineer.name).filter(Engineer.id == h.engineer_id).scalar() or ""
+    sw = [v for v in head if v.status == "만드는 중"]
+    sw = sw if sw and all(v.step == "software" for v in sw) else []     # 모두 설치만 남았으면 시작까지 남은 분
+    until = (f"소프트웨어 설치 중 — 약 {max(1, round(SW_QUEUE_MIN - min(_ago_min(v.step_at) for v in sw)))}분 뒤 시작" if sw
+             else "을(를) 다 만든 뒤 시작")
+    out, n = {}, 0
+    for u in rest:
+        if u is head:
+            continue
+        n += 1
+        for v in u:
+            out[v.id] = f"앞 요청 {what}({who}) {until} · 대기 {n}번째"
+    return out
+
+
+def wait_note(db: Session, tv: TestVM) -> str:
+    """방금 요청한 VM 이 앞 요청을 기다려야 하면 그 이유 글(요청 응답·슬랙 답에 씀), 바로 시작하면 ''."""
+    return _waiting(db, db.query(TestVM).filter(TestVM.status == "만드는 중").all()).get(tv.id, "")
 
 
 def _set(tv: TestVM, step: str, task: str = ""):
@@ -1312,9 +1378,9 @@ def create_vm(eng_id: str, data: VMIn, db: Session = Depends(get_db)):
     if data.count > 1:
         rows = request_set(db, eng_id, data.name, data.os_key, data.size, data.count, data.shared_disks,
                            data.os_disk_gb, data.data_disks, data.vip, data.memo, "포털")
-        return {**_vm_dict(rows[0]), "set": [{"name": t.name, "ip": t.ip} for t in rows]}
+        return {**_vm_dict(rows[0]), "set": [{"name": t.name, "ip": t.ip} for t in rows], "wait": wait_note(db, rows[0])}
     tv = request_vm(db, eng_id, data.name, data.os_key, data.size, data.memo, "포털", data.os_disk_gb, data.data_disks)
-    return _vm_dict(tv)
+    return {**_vm_dict(tv), "wait": wait_note(db, tv)}
 
 
 class AixIn(BaseModel):
@@ -1334,12 +1400,13 @@ class AixIn(BaseModel):
 def create_aix(eng_id: str, data: AixIn, db: Session = Depends(get_db)):
     rows = aix.request(db, eng_id, data.name, data.image, data.pool, data.size, data.count, data.data_disks,
                        data.shared_disks, data.software, data.vip, data.memo, "포털")
-    return {**_vm_dict(rows[0]), "set": [{"name": t.name} for t in rows]}
+    return {**_vm_dict(rows[0]), "set": [{"name": t.name} for t in rows], "wait": wait_note(db, rows[0])}
 
 
 @router.post("/{vid}/add")
 def add_vm(eng_id: str, vid: str, db: Session = Depends(get_db), user: dict = Depends(get_current_user)):
-    return _vm_dict(add_to_set(db, _get_vm(db, vid, user)))
+    tv = add_to_set(db, _get_vm(db, vid, user))
+    return {**_vm_dict(tv), "wait": wait_note(db, tv)}
 
 
 class DiskIn(BaseModel):
@@ -1419,7 +1486,7 @@ def get_settings(eng_id: str, db: Session = Depends(get_db), user: dict = Depend
                     "bot_set": bool(sl.get("bot_token")), "app_set": bool(sl.get("app_token"))}   # 토큰은 내려주지 않음
     ppem = cfg["powervc"].get("cert") or ""
     return {"data": cfg, "accounts": _token_accounts(db, eng_id), "slack_status": dict(slackbot.STATUS),
-            "fingerprint": proxmox.cert_fingerprint(pem) if pem else "", "configured": configured(cfg),
+            "fingerprint": _fp(pem), "configured": configured(cfg),
             "aix": {"accounts": _all_accounts(db, eng_id), "fingerprint": _fp(ppem),
                     "configured": aix.configured(cfg)}}
 
@@ -1505,12 +1572,17 @@ def _clean_settings(d: dict, cur: dict) -> dict:
 
 @router.put("/settings")
 def put_settings(eng_id: str, body: SettingsIn, db: Session = Depends(get_db), user: dict = Depends(require_admin)):
-    cfg = _clean_settings(body.data, load_settings(db))
-    if cfg["proxmox"].get("account_id") and not any(a["id"] == cfg["proxmox"]["account_id"] for a in _token_accounts(db, eng_id)):
+    cur = load_settings(db)
+    cfg = _clean_settings(body.data, cur)
+    # 계정은 새로 고를 때만 '내 계정'인지 본다 — 다른 관리자가 골라 둔 계정은 그대로 두고 다른 칸만 저장할 수 있게
+    # (화면 목록에는 내 계정만 있어 예전에는 빈 값으로 저장돼 VM 만들기·기한 처리가 멈췄음)
+    pacc = cfg["proxmox"].get("account_id")
+    if pacc and pacc != cur["proxmox"].get("account_id") and not any(a["id"] == pacc for a in _token_accounts(db, eng_id)):
         raise HTTPException(400, "토큰 계정은 내 테스트 서버 목록에 등록된 API 토큰(이름에 ! 가 있는 계정)만 고를 수 있습니다")
     mine = {a["id"] for a in _all_accounts(db, eng_id)}
-    for what, acc in (("PowerVC", cfg["powervc"].get("account_id")), ("NIM", cfg["powervc"]["nim"].get("account_id"))):
-        if acc and acc not in mine:
+    for what, acc, old in (("PowerVC", cfg["powervc"].get("account_id"), cur["powervc"].get("account_id")),
+                           ("NIM", cfg["powervc"]["nim"].get("account_id"), cur["powervc"]["nim"].get("account_id"))):
+        if acc and acc != old and acc not in mine:
             raise HTTPException(400, f"{what} 계정은 내 테스트 서버 목록에 등록된 계정만 고를 수 있습니다")
     save_settings(db, cfg)
     return get_settings(eng_id, db, user)

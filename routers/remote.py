@@ -512,6 +512,28 @@ async def ft_download(token: str, path: str, request: Request):
     return StreamingResponse(body(), media_type="application/octet-stream", headers=headers)
 
 
+class _KeepTmp(Exception):
+    """원래 파일을 지운 뒤 이름 바꾸기가 실패함 — 임시 파일이 유일한 사본이라 지우지 않는다."""
+
+
+async def _ft_replace(sftp, tmp: str, target: str, overwrite: bool):
+    """다 받은 임시 파일을 target 으로. 덮어쓰기는 가능하면 한 번에 바꿔치기(posix-rename — OpenSSH 확장)라
+    중간에 끊겨도 원래 파일이나 새 파일 중 하나는 남는다. 확장이 없는 서버만 '지우고 → 이름 바꾸기'(실패하면 임시 파일을 남김)."""
+    if not (overwrite and await sftp.exists(target)):
+        await sftp.rename(tmp, target)
+        return
+    try:
+        await sftp.posix_rename(tmp, target)
+        return
+    except asyncssh.SFTPOpUnsupported:
+        pass
+    await sftp.remove(target)
+    try:
+        await sftp.rename(tmp, target)
+    except Exception as e:                          # noqa: BLE001
+        raise _KeepTmp(f"원래 파일을 지운 뒤 새 파일 이름을 바꾸지 못했습니다 — 올린 내용은 {tmp} 에 남아 있습니다 ({e})")
+
+
 @router.post("/api/remote/ft/{token}/upload")
 async def ft_upload(token: str, request: Request, dir: str, name: str, overwrite: bool = False):
     """요청 본문(파일 그대로)을 dir/name 에 올린다. 임시 이름으로 다 받은 뒤 바꿔 끊겨도 반쪽 파일이 남지 않게.
@@ -553,15 +575,14 @@ async def ft_upload(token: str, request: Request, dir: str, name: str, overwrite
                     await sftp.chown(tmp, old.uid, old.gid)
                 except Exception:                   # noqa: BLE001  root 가 아니면 남의 소유로는 못 바꿈 — 권한만 유지
                     pass
-        if overwrite and await sftp.exists(target):
-            await sftp.remove(target)
-        await sftp.rename(tmp, target)
+        await _ft_replace(sftp, tmp, target, overwrite)
     except Exception as e:                          # noqa: BLE001
-        try:
-            if await sftp.exists(tmp):
-                await sftp.remove(tmp)
-        except Exception:                           # noqa: BLE001
-            pass
+        if not isinstance(e, _KeepTmp):             # 원래 파일이 이미 없어졌으면 올린 임시 파일은 남김(내용을 건질 수 있게)
+            try:
+                if await sftp.exists(tmp):
+                    await sftp.remove(tmp)
+            except Exception:                       # noqa: BLE001
+                pass
         if getattr(e, "status_code", 0) != 409:     # 같은 이름 확인은 기록하지 않음 (덮어쓸지 묻고 다시 옴)
             await asyncio.to_thread(_ft_log, ft, "파일 올리기", target, f"실패: {getattr(e, 'detail', e)}"[:200], _req_ip(request))
         raise _ft_error(e, target)

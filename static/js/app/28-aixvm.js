@@ -100,7 +100,7 @@ async function saveAxAdd(){
   const btn = $('ax-add-save'); btn.disabled = true;
   try {
     const r = await _apiSend('POST', `/api/engineers/${ENG_ID}/testvms/aix`, body);
-    toast(`${r.set.map(x => x.name).join(', ')} 만들기 시작 — 10분 안팎 걸립니다`);
+    toast(r.wait ? `${r.set.map(x => x.name).join(', ')} 요청 받음 — ${r.wait}` : `${r.set.map(x => x.name).join(', ')} 만들기 시작 — 10분 안팎 걸립니다`, r.wait ? 7000 : 0);
   }
   catch(e){ toast(e.message); btn.disabled = false; return; }
   btn.disabled = false;
@@ -116,7 +116,8 @@ const AXS_NUM = [['axs-boot', 'boot_min'], ['axs-per-user', 'per_user'], ['axs-t
 async function openAxSettings(){
   try { _axSet = await _apiSend('GET', `/api/engineers/${ENG_ID}/testvms/settings`); } catch(e){ toast(e.message); return; }
   const p = _axSet.data.powervc, accs = _axSet.aix.accounts;
-  const accOpts = sel => '<option value="">-- 계정 선택 --</option>' + accs.map(a => `<option value="${esc(a.id)}" ${a.id === sel ? 'selected' : ''}>${esc(a.label)}</option>`).join('');
+  const accOpts = sel => '<option value="">-- 계정 선택 --</option>' + accs.map(a => `<option value="${esc(a.id)}" ${a.id === sel ? 'selected' : ''}>${esc(a.label)}</option>`).join('')
+    + tvOtherAcc(accs, sel).replace('<option ', '<option selected ');
   $('axs-url').value = p.url; $('axs-project').value = p.project; $('axs-net').value = p.network;
   $('axs-acc').innerHTML = accOpts(p.account_id);
   $('axs-enabled').checked = !!p.enabled;

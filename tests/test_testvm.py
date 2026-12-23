@@ -204,6 +204,8 @@ def test_capacity_checked_again_before_clone(db, eng, cfg):
     db.refresh(tv)
     assert tv.node == "pve03"                                # 16GB 를 남기고도 4GB 가 되는 노드만
     tv2 = _req(db, eng, "b")
+    tv.status, tv.step = "사용 중", ""                        # 앞 요청이 끝나야 b 가 복제 단계로 감 (만들기 순서)
+    db.commit()
     pve.free = {"pve01": 17 * GB, "pve02": 17 * GB, "pve03": 17 * GB}
     _run(db, pve, 2)
     db.refresh(tv2)
@@ -431,6 +433,28 @@ def test_settings_validation(db, eng, cfg):
         testvm._clean_settings({"proxmox": {"url": "http://x"}}, cur)
     out = testvm._clean_settings({"per_user": 999, "days": 0}, cur)
     assert (out["per_user"], out["days"]) == (20, 1)
+
+
+def test_other_admin_save_keeps_accounts(db, eng, cfg):
+    """다른 관리자(자기 계정 목록에 그 계정이 없음)가 설정을 저장해도 골라 둔 연결 계정은 그대로 (전에는 빈 값으로 저장돼 기능이 멈춤).
+    새로 고르는 계정만 '내 계정'이어야 한다."""
+    import database
+    c = testvm.load_settings(db)
+    c["powervc"]["account_id"] = c["powervc"]["nim"]["account_id"] = "tok1"
+    testvm.save_settings(db, c)
+    other = database.Engineer(id="adm2", name="관리자2"); db.add(other); db.commit()
+    body = testvm.SettingsIn(data={"proxmox": {"account_id": "tok1"}, "per_user": 3,
+                                   "powervc": {"account_id": "tok1", "nim": {"account_id": "tok1"}}})
+    testvm.put_settings("adm2", body, db, {"engineer_id": "adm2", "is_admin": True})
+    after = testvm.load_settings(db)
+    assert after["proxmox"]["account_id"] == "tok1" and after["per_user"] == 3
+    assert after["powervc"]["account_id"] == after["powervc"]["nim"]["account_id"] == "tok1"
+    db.add_all([LabServer(id="srv2", engineer_id=eng.id, name="X"),
+                LabAccount(id="tok2", server_id="srv2", username="b@pve!t", password="")]); db.commit()
+    with pytest.raises(HTTPException) as e:                   # 남의 다른 계정을 새로 고를 수는 없음
+        testvm.put_settings("adm2", testvm.SettingsIn(data={"proxmox": {"account_id": "tok2"}}), db,
+                            {"engineer_id": "adm2", "is_admin": True})
+    assert "토큰 계정" in e.value.detail
 
 
 def test_ssh_ready_needs_password_login(db, eng, cfg, monkeypatch):

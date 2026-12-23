@@ -16,7 +16,7 @@ paths:
 - 화면 추가: ① 사이드바 `<div class="nav-item" data-page="xxx">` ② `<div class="page" id="page-xxx">` ③ `01-core.js` NAV 핸들러에 `if(page==='xxx') renderXxx();`. 새 화면·탭·창은 `tests_ui/test_screens.py` 에도 넣는다.
 - 지금 화면은 주소 `#페이지`에 남는다(메뉴 클릭 = `pushState`, `initApp()` 이 `_navFromHash()` 로 다시 엶, 뒤로/앞으로 = `popstate` → `_navTo`). 숨긴 메뉴(관리자·팀장)나 모르는 이름이면 대시보드. 화면 안 상태(고른 달·열린 창)는 남기지 않는다.
 - 관리자 전용 메뉴·페이지는 `data-admin`, 팀장 전용은 `data-lead`(`initApp()` 이 숨김, 서버도 거절).
-- 헬퍼 `$(id)`, `api.get/post/patch/del`(**쓰기 post/patch/del 은 4xx·5xx 면 서버 detail 로 오류를 던짐**(`_apiWrite`) → 저장·삭제는 `try { await api.…; } catch(e){ toast(e.message); return; }` 로 감싸 실패 때 창을 닫거나 '저장됨'을 띄우지 않는다. PUT 등 다른 방식은 `_apiSend(method, url, body)` — 같은 규칙. `api.get` 은 응답 JSON 을 그대로 돌려줌), `toast(msg)`, `renderPagination(...)`(PAGE_SIZE=5), `esc()`. 로그인 정보는 전역 `ENG_ID`·`ENG_NAME`, API 주소는 `` `/api/engineers/${ENG_ID}/...` ``. 이름은 `renderXxx`·`openAddXxx`/`openEditXxx`·`saveXxx`·`deleteXxx`.
+- 헬퍼 `$(id)`, `api.get/post/patch/del`(**쓰기 post/patch/del 은 4xx·5xx 면 서버 detail 로 오류를 던짐**(`_apiWrite`) → 저장·삭제는 `try { await api.…; } catch(e){ toast(e.message); return; }` 로 감싸 실패 때 창을 닫거나 '저장됨'을 띄우지 않는다. PUT 등 다른 방식은 `_apiSend(method, url, body)` — 같은 규칙. `api.get` 은 응답 JSON 을 그대로 돌려줌), `toast(msg[, ms])`(기본 2.2초, 긴 안내는 ms 로 길게), `renderPagination(...)`(PAGE_SIZE=5), `esc()`. 로그인 정보는 전역 `ENG_ID`·`ENG_NAME`, API 주소는 `` `/api/engineers/${ENG_ID}/...` ``. 이름은 `renderXxx`·`openAddXxx`/`openEditXxx`·`saveXxx`·`deleteXxx`.
 
 ## 창(모달)
 - `<div class="overlay" id="modal-xxx">` 를 **꼭 `openModal(id)` 로 연다**(`closeModal(id)` 로 닫음). 나중에 연 창이 늘 위(`_ovTop`), Esc 는 맨 위 창부터.

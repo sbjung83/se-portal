@@ -558,6 +558,29 @@ def test_testvm_tab_and_windows(page):
     _check(page, "테스트 VM 탭")
 
 
+def test_lab_delete_account_row_keeps_conn_account(page):
+    """서버 수정 창에서 위 계정 줄을 지워도 접속 대상은 원래 고른 계정 그대로 저장 (전에는 줄 번호로 기억해 다른 계정 — 예 root — 으로 바뀜).
+    테스트 VM 설정 창은 다른 관리자가 고른 계정을 '그대로 둠' 한 줄로 보여 빈 값으로 저장되지 않게 한다."""
+    s = page.evaluate("""async () => api.post(`/api/engineers/${ENG_ID}/lab`, {name: '계정 시험', accounts: [
+        {label: '관리', username: 'admin', password: 'a'}, {label: '일반', username: 'user', password: 'b'},
+        {label: '최고', username: 'root', password: 'c'}],
+        conns: [{kind: 'SSH', host: '10.10.10.5', account_idx: 1}]})""")
+    page.evaluate("p => _navTo(p)", "lab")
+    _settle(page)
+    page.evaluate("id => openEditLab(id)", s["id"])
+    page.click("#lab-accs .lab-acc-row:first-child .icon-btn.del")       # admin 줄 삭제
+    page.click("#modal-lab .btn-primary")
+    page.wait_for_function("() => !$('modal-lab').classList.contains('open')")
+    _settle(page)
+    got = page.evaluate("""id => { const s = _labItems.find(x => x.id === id);
+        return s.accounts.find(a => a.id === s.conns[0].account_id).username; }""", s["id"])
+    assert got == "user", got
+    opt = page.evaluate("() => [tvOtherAcc([{id: 'mine'}], 'theirs'), tvOtherAcc([{id: 'mine'}], 'mine'), tvOtherAcc([], '')]")
+    assert 'value="theirs"' in opt[0] and "그대로 둠" in opt[0] and opt[1:] == ["", ""]
+    page.evaluate("id => api.del(`/api/engineers/${ENG_ID}/lab/${id}`)", s["id"])
+    _check(page, "사내 테스트서버 계정 줄 삭제")
+
+
 def _tiny_docx() -> str:
     """제목·표가 있는 가장 작은 워드 파일 (base64) — 이슈 문서 보기 창 확인용."""
     import base64, io, zipfile
@@ -668,3 +691,4 @@ def test_remote_terminal_theme(page):
     assert page.input_value("#b-theme") == "light"
     page.evaluate("() => localStorage.removeItem('termTheme')")
     _check(page, "원격 접속 터미널 색")
+

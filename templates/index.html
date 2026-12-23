@@ -686,6 +686,7 @@
               <p class="tvh-dim">이름이 겹치거나 한도를 넘으면 창의 해당 칸에 빨간 글씨로 알려 줍니다.</p></li>
             <li class="s"><div class="tvh-sh"><span class="badge b-purple">슬랙에서</span><b>@testvm 이 보내는 메시지를 기다림</b></div>
               <p>슬랙 왼쪽 목록의 <b>앱 → testvm</b> 대화에 메시지가 오고, 진행에 따라 <b>같은 메시지가 바뀝니다</b>. Linux 1~3분, Windows 3~10분.</p>
+              <p class="tvh-dim">VM 은 <b>들어온 순서대로 한 요청씩</b> 만듭니다(Proxmox·AIX 함께, 세트는 한 요청). 앞 요청이 있으면 ⏳ <b>순서 대기</b>와 함께 누구의 무엇을 기다리는지·몇 번째인지 나오고, 앞 요청이 끝나면 저절로 시작합니다(AIX 소프트웨어 설치는 30분까지만 기다림).</p>
               <div class="tvh-mock"><div class="tvh-mbar">슬랙 · 앱 testvm</div><div class="tvh-mbody">
                 <div>✅ <b>t-db-test</b> — Rocky Linux 9 · small</div>
                 <div>준비 완료 · IP <code>192.0.2.70</code> · 계정 <code>rocky</code> · SSH 접속</div>
@@ -2476,37 +2477,37 @@
 <div class="toast" id="toast"></div>
 
 <!-- 화면 스크립트: static/js/app/ 를 번호 순서대로 (일반 script — 전역 함수 공유, 99-boot 가 마지막). 바꾸면 v 를 함께 올린다 -->
-<script src="/static/js/app/01-core.js?v=271"></script>
-<script src="/static/js/app/02-dashboard.js?v=271"></script>
-<script src="/static/js/app/03-checklist.js?v=271"></script>
-<script src="/static/js/app/04-sites.js?v=271"></script>
-<script src="/static/js/app/05-svc-common.js?v=271"></script>
-<script src="/static/js/app/06-entry.js?v=271"></script>
-<script src="/static/js/app/07-incidents.js?v=271"></script>
-<script src="/static/js/app/08-svc-history.js?v=271"></script>
-<script src="/static/js/app/09-weekly.js?v=271"></script>
-<script src="/static/js/app/10-schedules.js?v=271"></script>
-<script src="/static/js/app/11-projects.js?v=271"></script>
-<script src="/static/js/app/12-technotes.js?v=271"></script>
-<script src="/static/js/app/13-gcal.js?v=271"></script>
-<script src="/static/js/app/14-admin.js?v=271"></script>
-<script src="/static/js/app/15-lab.js?v=271"></script>
-<script src="/static/js/app/16-docs.js?v=271"></script>
-<script src="/static/js/app/17-eos.js?v=271"></script>
-<script src="/static/js/app/18-licenses.js?v=271"></script>
-<script src="/static/js/app/19-project-detail.js?v=271"></script>
-<script src="/static/js/app/20-san.js?v=271"></script>
-<script src="/static/js/app/21-team-report.js?v=271"></script>
-<script src="/static/js/app/22-racks.js?v=271"></script>
-<script src="/static/js/app/23-contracts.js?v=271"></script>
-<script src="/static/js/app/24-rack-print.js?v=271"></script>
-<script src="/static/js/app/25-vulns.js?v=271"></script>
-<script src="/static/js/app/26-testvm.js?v=271"></script>
-<script src="/static/js/app/27-issuedocs.js?v=271"></script>
-<script src="/static/js/app/28-aixvm.js?v=271"></script>
-<script src="/static/js/app/29-checkscan.js?v=271"></script>
-<script src="/static/js/app/30-inspection.js?v=271"></script>
-<script src="/static/js/app/31-team-night.js?v=271"></script>
-<script src="/static/js/app/99-boot.js?v=271"></script>
+<script src="/static/js/app/01-core.js?v=272"></script>
+<script src="/static/js/app/02-dashboard.js?v=272"></script>
+<script src="/static/js/app/03-checklist.js?v=272"></script>
+<script src="/static/js/app/04-sites.js?v=272"></script>
+<script src="/static/js/app/05-svc-common.js?v=272"></script>
+<script src="/static/js/app/06-entry.js?v=272"></script>
+<script src="/static/js/app/07-incidents.js?v=272"></script>
+<script src="/static/js/app/08-svc-history.js?v=272"></script>
+<script src="/static/js/app/09-weekly.js?v=272"></script>
+<script src="/static/js/app/10-schedules.js?v=272"></script>
+<script src="/static/js/app/11-projects.js?v=272"></script>
+<script src="/static/js/app/12-technotes.js?v=272"></script>
+<script src="/static/js/app/13-gcal.js?v=272"></script>
+<script src="/static/js/app/14-admin.js?v=272"></script>
+<script src="/static/js/app/15-lab.js?v=272"></script>
+<script src="/static/js/app/16-docs.js?v=272"></script>
+<script src="/static/js/app/17-eos.js?v=272"></script>
+<script src="/static/js/app/18-licenses.js?v=272"></script>
+<script src="/static/js/app/19-project-detail.js?v=272"></script>
+<script src="/static/js/app/20-san.js?v=272"></script>
+<script src="/static/js/app/21-team-report.js?v=272"></script>
+<script src="/static/js/app/22-racks.js?v=272"></script>
+<script src="/static/js/app/23-contracts.js?v=272"></script>
+<script src="/static/js/app/24-rack-print.js?v=272"></script>
+<script src="/static/js/app/25-vulns.js?v=272"></script>
+<script src="/static/js/app/26-testvm.js?v=272"></script>
+<script src="/static/js/app/27-issuedocs.js?v=272"></script>
+<script src="/static/js/app/28-aixvm.js?v=272"></script>
+<script src="/static/js/app/29-checkscan.js?v=272"></script>
+<script src="/static/js/app/30-inspection.js?v=272"></script>
+<script src="/static/js/app/31-team-night.js?v=272"></script>
+<script src="/static/js/app/99-boot.js?v=272"></script>
 </body>
 </html>

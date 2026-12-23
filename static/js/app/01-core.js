@@ -55,7 +55,8 @@ const api = {
   del:   url     => _apiWrite(url, {method:'DELETE'}),
 };
 
-function toast(msg){const e=$('toast');e.textContent=msg;e.classList.add('show');setTimeout(()=>e.classList.remove('show'),2200)}
+// ms = 보여 줄 시간(긴 안내 글은 길게). 앞 안내가 아직 떠 있으면 그 타이머는 지워 새 글이 일찍 사라지지 않게
+function toast(msg, ms){const e=$('toast');e.textContent=msg;e.classList.add('show');clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove('show'),ms||2200)}
 // 나중에 연 창이 늘 위에 온다(HTML 순서와 무관 — 예: 프로젝트 상세 창에서 '수정' 창). Esc 도 맨 위 창부터.
 const _ovZ = o => Number(o.style.zIndex) || 100;
 const _ovTop = () => [...document.querySelectorAll('.overlay.open')].sort((a, b) => _ovZ(a) - _ovZ(b)).pop();

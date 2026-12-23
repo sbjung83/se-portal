@@ -111,6 +111,8 @@ def vm_text(tv: TestVM, cfg: dict) -> str:
         eta = ("보통 5~15분 · 소프트웨어를 고르면 설치까지 더" if _is_aix(tv)
                else "Windows 는 보통 3~10분" if tv.conn == "RDP" else "보통 1~3분")
         step = testvm.STEP_NAMES.get(tv.step or "", tv.step or "")
+        if tv.step == testvm.QUEUE:              # 앞 요청을 기다리는 중 — 이유(누구의 무엇, 몇 번째)
+            return f"{head}\n⏳ {tv.error or '순서 대기'} · IP {tv.ip}"
         return f"{head}\n만드는 중 · {step} ({eta}) · IP {tv.ip}"
     if tv.status == "사용 중" and tv.stopped_at:
         return (f"{head}\n⏸️ 기한({_day(tv.expires_at)})이 지나 꺼 두었습니다 · *{_day(testvm.delete_day(tv))} {testvm.EXPIRE_HOUR}시 삭제*\n"
@@ -164,7 +166,9 @@ def set_text(db, head: TestVM, cfg: dict) -> str:
     out = [f"{EMOJI.get(st, '•')} 클러스터 세트 *{head.group_name}* ({len([m for m in rows if m.status != '삭제됨']) or len(rows)}대) — "
            f"{head.os_name} · {head.size} · {testvm.disk_text(head, cfg)}" + (_aix_extra(head, cfg) if _is_aix(head) else "")]
     for m in rows:
-        if m.status == "만드는 중":
+        if m.status == "만드는 중" and m.step == testvm.QUEUE:
+            info = f"⏳ {m.error or '순서 대기'} · IP {m.ip}"
+        elif m.status == "만드는 중":
             info = f"만드는 중 · {testvm.STEP_NAMES.get(m.step or '', m.step or '')} · IP {m.ip}"
         elif m.status == "사용 중":
             info = f"`{m.ip}` · 계정 `{m.username}`"
