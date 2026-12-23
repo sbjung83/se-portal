@@ -25,6 +25,7 @@ paths:
 - **본문 그리기 `_tnRender`**(marked → `_tnClean`): **남길 것 목록**으로 거른다 — 태그 `_TN_TAGS`(마크다운이 만드는 것 + `details`/`summary`, 체크칸 input 은 보기만), 속성 `_TN_ATTRS`, 주소 `_tnSafeUrl`(제어 문자·공백을 뺀 뒤 http·https·mailto·상대 주소만), `_TN_DROP`(svg·base·meta·form·button 등)은 내용째 지우고 그 밖의 모르는 태그(`<vmid>` 같은 글)는 글자만 남김. 지울 것 목록이던 예전 방식은 svg 링크·`<base>`(이후 API 요청이 다른 서버로)·'java<탭>script:' 가 빠져나갔음. 프로젝트 설명·라이선스 설명(관리자가 쓰고 모두가 봄)·포털 기획서도 이 함수를 쓰고, 노트 초안에는 구글 캘린더 일정 설명이 들어오므로 허용 목록을 넓힐 때 조심(시험 tests_ui `test_markdown_render_is_sanitized`).
 - 저장은 `_tnSaving` 으로 한 번만(응답 전에 Ctrl+S·버튼을 또 누르면 같은 노트가 두 건 생겼음). 분류를 null·빈 값으로 보내면 '기타'.
 - 보기 창: 작성·수정일, 만든 작업 줄 + [작업 열기](`openEntry`), [맨 위에 고정], [.md 내려받기](브라우저에서 만듦), [복제](사본으로 작성 창), [본문 복사], [수정].
+- 테스트 VM SSH 작업 분석 5단계의 [기술 노트로 남기기](`15-lab.js` `labRecToNote`)도 이 작성 창을 매뉴얼 초안으로 연다(`lab.md`).
 - 공통 입력 창 머리의 [기술 노트로 남기기](`noteFromEntry`): 창 내용을 먼저 저장(`_entrySave`, 작업계획서 Excel 버튼과 같은 방식) → 초안 → 이미 이 작업으로 만든 노트가 있으면 확인 → 노트 작성 창이 입력 창 위에 열림.
 
 ## 작업계획서 엑셀 (기술지원 다운로드 — 코드는 이 파일 `routers/technotes.py`)

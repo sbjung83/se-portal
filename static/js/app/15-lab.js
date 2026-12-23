@@ -179,8 +179,8 @@ function _recAnaDraw(logId, a, live){
   const btn = (st === '' || st === '완료' || st === '실패') && !live
     ? `<button class="btn btn-sm" onclick="labRecAnalyze('${esc(logId)}')">${st ? '다시 분석' : '분석 요청'}</button>` : '';
   const stTxt = st === '대기' ? (a.limited_until ? `Claude 사용 한도로 잠시 멈춤 — ${esc(a.limited_until.slice(11, 16))} 이후 이어서 분석합니다`
-                                : r.ok ? '개선안을 다시 만들려고 기다리는 중 (1분 안에 시작)' : '분석을 기다리는 중 (1분 안에 시작)')
-    : st === '분석 중' ? ({'개선안': '더 나은 방법을 찾는 중…', '확인 계획': '테스트 VM 확인 계획을 만드는 중…', '확인 판정': '테스트 VM 확인 결과를 판정하는 중…'}[a.step] || '무엇을 했는지 분석 중…') + ' (보통 1~3분, 창을 닫아도 계속됩니다)'
+                                : r.ok ? '다음 단계를 기다리는 중 (1분 안에 시작)' : '분석을 기다리는 중 (1분 안에 시작)')
+    : st === '분석 중' ? ({'개선안': '더 나은 방법을 찾는 중…', '확인 계획': '테스트 VM 확인 계획을 만드는 중…', '확인 판정': '테스트 VM 확인 결과를 판정하는 중…', '매뉴얼': '매뉴얼을 쓰는 중…'}[a.step] || '무엇을 했는지 분석 중…') + ' (보통 1~3분, 창을 닫아도 계속됩니다)'
     : st === '실패' ? `분석하지 못했습니다: ${esc(r.error || '')}`
     : st === '' ? (live ? '접속 중 — 창을 닫으면 분석할 수 있습니다' : '이 작업이 무엇이었는지 Claude 가 정리합니다(명령·결과만 보냄, 비밀번호는 가려져 있음)') : '';
   let body = '';
@@ -199,10 +199,13 @@ function _recAnaDraw(logId, a, live){
       ${(x.unclear || []).length ? `<div class="rec-ana-h">기록만으로는 알 수 없는 것</div><ul class="rec-ana-ul">${x.unclear.map(u => `<li>${esc(u)}</li>`).join('')}</ul>` : ''}
       <div class="rec-ana-foot dev-muted">${esc(r.at || '')} 분석 · ${r.secs ? _recDur(r.secs) : ''} 걸림 · Claude 가 기록만 보고 판단한 것이라 틀릴 수 있습니다</div>`
       + _recImproveHtml(logId, r, st, live, ref, tbl)
-      + _recVerifyHtml(logId, r, a, st, live, tbl);
+      + _recVerifyHtml(logId, r, a, st, live, tbl)
+      + _recManualHtml(logId, r, a, st, live);
   }
   el.innerHTML = `<div class="rec-ana-head"><b>작업 분석</b>${st ? `<span class="badge ${_REC_ANA_CLS[st]}">${esc(st)}</span>` : ''}
       <span class="rec-ana-st">${stTxt}</span><span class="sp"></span>${btn}</div>${body}`;
+  const mb = el.querySelector('.rec-man-body');
+  if(mb) _tnRender(mb, (r.manual || {}).body || '');               // 기술 노트와 같은 그리기(허용 목록으로 거름)
   const vst = (a.verify || {}).state;
   if(st === '대기' || st === '분석 중' || _REC_V_BUSY.includes(vst)) _recPoll = setTimeout(async () => {
     if(_recId !== logId || !$('modal-ssh-rec').classList.contains('open')) return;
@@ -273,6 +276,36 @@ function _recVerifyHtml(logId, r, a, st, live, tbl){
   const tblH = tbl([['단계', '22%'], ['명령' + (vst ? ' · 출력' : ''), ''], ['기대 결과', '22%'], ['결과', '90px']], rows);
   h += j || vst === '' ? `<details class="rec-imp-flow"${vst === '' ? ' open' : ''}><summary>${vst ? '실행한 명령과 출력' : '확인 계획'} (${steps.length}단계)</summary>${tblH}</details>` : tblH;
   return h + `<div class="rec-ana-foot dev-muted">${esc(r.plan_at || '')} 계획${v.run_at ? ` · ${esc(v.run_at)} 실행` : ''}${r.judge_at && j ? ` · ${esc(r.judge_at)} 판정` : ''} · 명령은 Claude 가 아니라 포털이 확인용 VM 에서만 실행합니다</div>`;
+}
+// 5단계: 매뉴얼 — 테스트 VM 확인 판정이 있으면 Claude 가 매뉴얼(마크다운)을 쓰고, [기술 노트로 남기기]로 노트 작성 창에 초안
+function _recManualHtml(logId, r, a, st, live){
+  if(!r.judge || (a.verify || {}).state !== '완료') return '';
+  const busy = st === '대기' || st === '분석 중', m = r.manual;
+  const bad = (r.judge.items || []).filter(x => x.status !== '확인됨').length;
+  const acts = busy || live ? '' : `<button class="btn btn-sm${m ? '' : ' btn-primary'}" onclick="labRecManual('${esc(logId)}', ${bad})">${m ? '매뉴얼 다시 만들기' : '매뉴얼 만들기'}</button>`
+    + (m ? `<button class="btn btn-sm btn-primary" onclick="labRecToNote()">기술 노트로 남기기</button>` : '');
+  const txt = m ? '' : busy ? '' : r.manual_error ? `<span class="badge b-red">못 만듦</span> ${esc(r.manual_error)}`
+    : '분석·개선안·테스트 VM 확인 결과로 다른 사람이 따라 할 수 있는 매뉴얼을 씁니다' + (bad ? ` (확인 안 된 항목 ${bad}개는 문서에 표시)` : '');
+  let h = `<div class="rec-ana-head rec-imp-head"><b>매뉴얼</b>${m && (m.unverified || []).length ? `<span class="badge b-amber">확인 안 된 것 ${m.unverified.length}개</span>` : m ? '<span class="badge b-green">모두 확인됨</span>' : ''}<span class="rec-ana-st">${txt}</span><span class="sp"></span>${acts}</div>`;
+  if(!m) return h;
+  _recManual = m;
+  return h + `<div class="rec-ana-title">${esc(m.title || '')} <span class="badge b-gray">${esc(m.category || '')}</span></div>`
+    + ((m.unverified || []).length ? `<div class="rec-ana-h">테스트 VM 에서 확인 안 된 것</div><ul class="rec-ana-ul">${m.unverified.map(u => `<li>${esc(u)}</li>`).join('')}</ul>` : '')
+    + `<details class="rec-imp-flow" open><summary>본문 미리 보기</summary><div class="tn-body rec-man-body"></div></details>`
+    + `<div class="rec-ana-foot dev-muted">${esc(r.manual_at || '')} · ${r.manual_secs ? _recDur(r.manual_secs) : ''} 걸림 · 저장하기 전에 노트 작성 창에서 고칠 수 있습니다</div>`;
+}
+let _recManual = null;
+async function labRecManual(logId, bad){
+  if(bad && !confirm(`테스트 VM 에서 확인되지 않은 항목이 ${bad}개 있습니다. 그 단계는 매뉴얼에 '확인 안 됨'으로 표시합니다. 만들까요?`)) return;
+  await labRecAnalyze(logId, 'manual');
+}
+function labRecToNote(){
+  const m = _recManual;
+  if(!m) return;
+  const tags = [...(m.tags || []), '작업 분석'].join(', ');
+  _tnFill('기술 노트로 남기기', {title: m.title, category: m.category, tags, body: m.body});
+  $('tn-from').style.display = '';
+  $('tn-from').textContent = '테스트 VM 작업 분석으로 만든 매뉴얼 초안입니다. 고쳐서 저장하면 기술 노트에 남습니다.';
 }
 async function labRecVerify(logId){
   if(!confirm('새 테스트 VM 을 하나 만들고(내 대수 한도에 포함, 내일까지), 확인 계획의 명령을 root 로 실행합니다. 진행할까요?')) return;

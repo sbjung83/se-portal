@@ -103,8 +103,26 @@ def test_verify_flow_vm_run_judge(db, eng):
     a = lab.get_record_analysis(eng.id, LID, db=db)
     assert a["verify"]["state"] == "완료" and a["result"]["judge"]["items"][0]["status"] == "확인됨"
     assert a["result"]["plan"] == PLAN and a["result"]["improve"]["verdict"] == "개선할 점 있음"   # 앞 결과는 그대로
-    lab.analyze_record(eng.id, LID, part="plan", db=db)            # 계획을 다시 만들면 지난 확인은 지움
+
+    # 5단계: 매뉴얼 (판정이 있어야) → 기술 노트 초안
+    MAN = {"title": "nginx 설치 절차", "category": "OS/서버구축", "tags": ["nginx", "Rocky 9"], "body": "## 개요\n...", "unverified": ["S2 설치"]}
+    lab.analyze_record(eng.id, LID, part="manual", db=db)
+    q = json.load(open(os.path.join(sshrec.ana_dir(), "queue", LID + ".json"), encoding="utf-8"))
+    assert q["mode"] == "manual" and q["prev"]["judge"] == JUDGE
+    seen.clear()
+    sa.run_once(runner=lambda p, sc, c: seen.append((p, sc)) or {"ok": True, "data": MAN, "limited": False, "cost": 0.1})
+    assert [x[1] for x in seen] == [sa.MANUAL_SCHEMA] and "S1 Available" in seen[0][0] and "OS: Rocky Linux 9" in seen[0][0]
+    a = lab.get_record_analysis(eng.id, LID, db=db)
+    assert a["result"]["manual"] == MAN and a["result"]["judge"] == JUDGE and a["verify"]["state"] == "완료"
+    assert sa.MANUAL_SCHEMA["properties"]["category"]["enum"] == list(__import__("routers.technotes", fromlist=["x"]).TN_CATEGORIES)
+
+    lab.analyze_record(eng.id, LID, part="plan", db=db)            # 계획을 다시 만들면 지난 확인·매뉴얼은 지움
     assert sshverify.state(LID) == {}
+    sa.run_once(runner=lambda p, sc, c: {"ok": True, "data": PLAN, "limited": False, "cost": 0})
+    assert "manual" not in sshrec.ana_state(LID)["result"]
+    with pytest.raises(HTTPException) as e:                        # 판정이 없으면 매뉴얼 안 됨
+        lab.analyze_record(eng.id, LID, part="manual", db=db)
+    assert "테스트 VM 확인이 끝나야" in e.value.detail
 
 
 def test_verify_refusals(db, eng):

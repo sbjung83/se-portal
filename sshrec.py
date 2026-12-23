@@ -307,7 +307,8 @@ def _atomic_write(path: str, data: dict):
 # mode → 그 모드에 필요한 앞 결과 키와 없을 때 안내 (tools/ssh_analyze.py MODES 와 같게)
 _NEED = {"improve": ("data", "먼저 작업 분석이 끝나야 개선안을 만들 수 있습니다"),
          "plan": ("improve", "먼저 개선안이 있어야 확인 계획을 만들 수 있습니다"),
-         "judge": ("plan", "확인 계획이 없습니다")}
+         "judge": ("plan", "확인 계획이 없습니다"),
+         "manual": ("judge", "먼저 테스트 VM 확인이 끝나야 매뉴얼을 만들 수 있습니다")}
 
 
 def queue_analysis(log_id: str, rec_path: str, meta: dict, mode: str = "all", extra: dict = None) -> str:

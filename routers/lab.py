@@ -267,7 +267,8 @@ def verify_record(eng_id: str, log_id: str, db: Session = Depends(get_db)):
 @router.post("/logs/{log_id}/record/analyze")
 def analyze_record(eng_id: str, log_id: str, part: str = "all", db: Session = Depends(get_db)):
     """작업 분석 요청(2단계 분석 → 3단계 개선안) — 창을 닫은 뒤에도, 실패했을 때 다시. 아직 접속 중이면 표시만 하고 끝날 때 요청.
-    part=improve = 분석은 그대로 두고 개선안부터(→ 확인 계획) 다시, part=plan = 확인 계획만 다시."""
+    part=improve = 분석은 그대로 두고 개선안부터(→ 확인 계획) 다시, part=plan = 확인 계획만 다시,
+    part=manual = 5단계 매뉴얼(기술 노트 초안) — 테스트 VM 확인 판정이 있어야."""
     r, _ = _record(eng_id, log_id, db)
     st = sshrec.ana_state(log_id)["state"]
     if st in ("대기", "분석 중"):
@@ -281,7 +282,7 @@ def analyze_record(eng_id: str, log_id: str, part: str = "all", db: Session = De
         raise HTTPException(409, "테스트 VM 확인이 진행 중입니다 — 끝난 뒤 다시 해 주세요")
     if part in ("improve", "plan"):
         sshverify.drop(log_id)                             # 계획이 바뀌면 지난 확인은 맞지 않음 (VM 은 기한까지 남음)
-    why = sshrec.queue_for(db, r, mode=part if part in ("improve", "plan") else "all")
+    why = sshrec.queue_for(db, r, mode=part if part in ("improve", "plan", "manual") else "all")
     if why:
         raise HTTPException(400, why)
     return {"ok": True, "state": sshrec.ana_state(log_id)["state"]}

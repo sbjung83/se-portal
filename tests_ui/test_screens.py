@@ -843,6 +843,24 @@ def test_ssh_record_button_and_timeline(page):
     page.wait_for_function("() => $('rec-ana').innerText.includes('t-chk-abc123 에서 명령을 차례로 실행하는 중')")
     assert posted == ["POST"] and "테스트 VM 으로 확인" not in page.inner_text("#rec-ana")      # 도는 중엔 버튼 없음
     page.unroute(re.compile(r".*/record/verify$")); page.unroute(re.compile(r".*/record/analysis$"))
+    page.evaluate("() => closeModal('modal-ssh-rec')")
+
+    # 5단계: 확인 완료 → 매뉴얼 미리 보기 → [기술 노트로 남기기] = 노트 작성 창에 초안
+    tl["ana"]["verify"] = {"state": "완료", "vm_name": "t-chk-abc123", "steps": [dict(plan["steps"][0], n=1, status="성공", exit=0, out="/etc/hosts.bak")]}
+    tl["ana"]["result"].update(judge_at="2026-12-23 10:43:00", judge={"summary": "백업 확인됨", "notes": [], "flow": [],
+        "items": [{"item": 1, "status": "확인됨", "evidence": "S1 /etc/hosts.bak", "fix": ""}]},
+        manual_at="2026-12-23 10:45:00", manual_secs=40, manual={"title": "hosts 수정 절차", "category": "OS/서버구축", "tags": ["hosts"],
+        "body": "## 개요\n\n### 1. 백업\n\n```bash\ncp -a /etc/hosts /etc/hosts.bak\n```\n<b onclick=\"alert(1)\">굵게</b>", "unverified": []})
+    page.click("#lab-logs-body .lab-rec-btn")
+    page.wait_for_selector("#rec-ana .rec-man-body h2")
+    ana = page.inner_text("#rec-ana")
+    assert "hosts 수정 절차" in ana and "모두 확인됨" in ana and "매뉴얼 다시 만들기" in ana and "테스트 VM 에서 확인함" in ana
+    assert page.locator("#rec-ana .rec-man-body [onclick]").count() == 0          # 기술 노트와 같은 허용 목록
+    page.click("#rec-ana button >> text=기술 노트로 남기기")
+    page.wait_for_selector("#modal-add-technote.open")
+    assert page.input_value("#tn-title") == "hosts 수정 절차" and "작업 분석" in page.input_value("#tn-tags")
+    assert "cp -a /etc/hosts" in page.input_value("#tn-body") and page.is_visible("#tn-from")
+    page.evaluate("() => closeModal('modal-add-technote')")
     page.unroute(re.compile(r".*/lab/logs$")); page.unroute(re.compile(r".*/lab/logs/L1/record$"))
     page.evaluate("() => closeModal('modal-ssh-rec')")
     _check(page, "SSH 작업 기록 창")

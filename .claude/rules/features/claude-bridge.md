@@ -20,7 +20,7 @@ paths:
 
 ## SSH 작업 분석 (`tools/ssh_analyze.py`)
 
-테스트 VM SSH 작업 기록의 2단계 — 같은 root 사본 폴더·venv(`claude_bridge` 의 `CLAUDE`·`TRUST_ARGS`·`FILE_OWNER` 를 씀, 슬랙 안 씀)로 **oneshot 서비스** `se-portal-sshana.service` + 타이머 `se-portal-sshana.timer`(매분, `StateDirectory` `/var/lib/se-portal-sshana` root 700 = Claude 실행 폴더·`run.lock`). 포털이 놓은 `data/ssh-records/analysis/queue/` 요청을 도구 없는 Claude(`--tools ""`)로 처리해 결과 파일을 씀 — 요청의 `mode`(`MODES`): all = 2단계 분석 → 3단계 더 나은 방법 → 4단계 확인 계획(호출 세 번), improve·plan = 그 단계부터(`prev` = 앞 결과), judge = 포털이 확인용 VM 에서 돌린 결과(`run_text`) 판정. **명령 실행은 이 서비스가 아니라 포털 `sshverify.py`**(appuser)가 사람이 누른 뒤 확인용 VM 에서만 한다. 규칙·파일 형식은 `lab.md` '2단계 작업 분석'. 한도면 30분 쉼(`limited_until`). 손으로 `… ssh_analyze.py --dry-run`.
+테스트 VM SSH 작업 기록의 2단계 — 같은 root 사본 폴더·venv(`claude_bridge` 의 `CLAUDE`·`TRUST_ARGS`·`FILE_OWNER` 를 씀, 슬랙 안 씀)로 **oneshot 서비스** `se-portal-sshana.service` + 타이머 `se-portal-sshana.timer`(매분, `StateDirectory` `/var/lib/se-portal-sshana` root 700 = Claude 실행 폴더·`run.lock`). 포털이 놓은 `data/ssh-records/analysis/queue/` 요청을 도구 없는 Claude(`--tools ""`)로 처리해 결과 파일을 씀 — 요청의 `mode`(`MODES`): all = 2단계 분석 → 3단계 더 나은 방법 → 4단계 확인 계획(호출 세 번), improve·plan = 그 단계부터(`prev` = 앞 결과), judge = 포털이 확인용 VM 에서 돌린 결과(`run_text`) 판정, manual = 5단계 매뉴얼(기술 노트 초안). **명령 실행은 이 서비스가 아니라 포털 `sshverify.py`**(appuser)가 사람이 누른 뒤 확인용 VM 에서만 한다. 규칙·파일 형식은 `lab.md` '2단계 작업 분석'. 한도면 30분 쉼(`limited_until`). 손으로 `… ssh_analyze.py --dry-run`.
 
 ## 정기 코드 리뷰 (`tools/code_review.py`)
 
