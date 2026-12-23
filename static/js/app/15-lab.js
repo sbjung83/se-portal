@@ -123,17 +123,20 @@ async function labLoadLogs(){
       <td class="lab-name">${esc(r.server_name)}</td><td>${r.kind === '비밀번호 보기' ? '<span class="badge b-amber">비밀번호 보기</span>' : esc(r.kind)}</td><td class="mono">${esc(r.target)}</td>
       <td class="mono">${esc(r.username)}</td><td class="mono">${esc(r.client_ip || '-')}</td>
       <td class="${r.result.startsWith('실패') ? 'lab-log-bad' : r.result === '접속 중' ? 'lab-log-on' : ''}">${esc(r.result)}${r.rec
-        ? ` <button class="btn btn-sm lab-rec-btn" onclick="openSshRecord('${esc(r.id)}')" title="이 접속에서 한 작업(명령·결과) 보기">작업 기록</button>${r.rec.ask ? '<span class="badge b-blue" title="SSH 창에서 [개선·매뉴얼 요청]을 누른 기록">개선 요청</span>' : ''}` : ''}</td>
+        ? ` <button class="btn btn-sm lab-rec-btn" onclick="openSshRecord('${esc(r.id)}')" title="이 접속에서 한 작업(명령·결과) 보기">작업 기록</button>${r.rec.ask ? `<span class="badge ${_REC_ANA_CLS[r.rec.ana] || 'b-blue'}" title="SSH 창의 [개선·매뉴얼 요청] 또는 작업 기록 창의 [분석 요청]">${r.rec.ana ? '분석 ' + esc(r.rec.ana) : '개선 요청'}</span>` : ''}` : ''}</td>
     </tr>`).join('')}</tbody></table>`;
 }
 // ── 테스트 VM SSH 작업 기록 (sshrec — 명령 타임라인, 본인 것만) ──────────────
-let _recId = '';
+let _recId = '', _recPoll = 0;
+const _REC_ANA_CLS = {'대기': 'b-gray', '분석 중': 'b-blue', '완료': 'b-green', '실패': 'b-red'};
+const _REC_RES_CLS = {'성공': 'b-green', '일부 성공': 'b-amber', '실패': 'b-red', '판단 어려움': 'b-gray'};
 const _recSize = n => n < 1024 ? n + 'B' : n < 1048576 ? (n / 1024).toFixed(1) + 'KB' : (n / 1048576).toFixed(1) + 'MB';
 const _recDur = s => s < 60 ? `${Math.round(s)}초` : s < 3600 ? `${Math.floor(s / 60)}분 ${Math.round(s % 60)}초` : `${Math.floor(s / 3600)}시간 ${Math.floor(s % 3600 / 60)}분`;
 async function openSshRecord(logId){
   _recId = logId;
   $('rec-title').textContent = '작업 기록';
-  $('rec-info').innerHTML = ''; $('rec-list').innerHTML = '<div class="empty">불러오는 중…</div>';
+  $('rec-info').innerHTML = ''; $('rec-ana').innerHTML = ''; $('rec-list').innerHTML = '<div class="empty">불러오는 중…</div>';
+  clearTimeout(_recPoll);
   const base = `/api/engineers/${ENG_ID}/lab/logs/${encodeURIComponent(logId)}/record`;
   $('rec-dl-text').href = `${base}/file?fmt=text`; $('rec-dl-cast').href = `${base}/file?fmt=cast`;
   openModal('modal-ssh-rec');
@@ -146,8 +149,8 @@ async function openSshRecord(logId){
   $('rec-info').innerHTML = [['접속', `${l.username || ''}@${l.target || ''}`], ['시간', `${l.started_at || ''} ~ ${(l.ended_at || '').slice(11) || '접속 중'}`],
     ['명령', `${cmds}개`], ['길이', _recDur(d.end || 0)], ['크기', _recSize((l.rec || {}).size || 0)]]
     .map(([k, v]) => `<span><em>${k}</em>${esc(v)}</span>`).join('')
-    + ((l.rec || {}).ask ? '<span><span class="badge b-blue">개선·매뉴얼 요청함</span></span>' : '')
     + (d.truncated ? '<span><span class="badge b-amber" title="세션 하나에 30MB 까지만 기록합니다">한도를 넘어 뒤는 기록 안 됨</span></span>' : '');
+  _recAnaDraw(logId, d.ana, d.live);
   if(!d.items.length){ $('rec-list').innerHTML = '<div class="empty">기록된 명령이 없습니다</div>'; return; }
   const when = t => d.start ? new Date((d.start + t) * 1000).toTimeString().slice(0, 8) : `+${Math.round(t)}초`;
   const out = x => {
@@ -155,15 +158,64 @@ async function openSshRecord(logId){
     const pre = `<pre class="rec-out">${esc(x.out.join('\n'))}</pre>`;
     return x.out.length <= 4 ? pre : `<details class="rec-more"><summary>${esc(x.out[0].slice(0, 120))} <span class="dev-muted">… ${x.lines}줄</span></summary>${pre}</details>`;
   };
-  $('rec-list').innerHTML = `<table class="dev-tbl rec-tbl"><colgroup><col style="width:76px"><col style="width:36%"><col><col style="width:70px"></colgroup>
-    <thead><tr><th>시각</th><th>명령</th><th>결과</th><th>걸린 시간</th></tr></thead><tbody>
-    ${d.items.map(x => `<tr class="rec-${x.kind}">
-      <td class="mono">${when(x.t)}</td>
+  $('rec-list').innerHTML = `<table class="dev-tbl rec-tbl"><colgroup><col style="width:40px"><col style="width:76px"><col style="width:34%"><col><col style="width:70px"></colgroup>
+    <thead><tr><th>#</th><th>시각</th><th>명령</th><th>결과</th><th>걸린 시간</th></tr></thead><tbody>
+    ${d.items.map((x, i) => `<tr class="rec-${x.kind}" id="rec-row-${i + 1}">
+      <td class="mono rec-no">${i + 1}</td><td class="mono">${when(x.t)}</td>
       <td>${x.kind === 'cmd' ? `<code class="rec-cmd">${esc(x.cmd)}</code>` : `<span class="rec-q" title="${esc(x.prompt)}">${esc(x.prompt || '입력')}</span> <code class="rec-cmd">${esc(x.cmd || '(Enter)')}</code>`}
         ${x.full ? '<span class="badge b-gray">전체 화면</span>' : ''}${x.intr ? '<span class="badge b-amber">Ctrl+C</span>' : ''}</td>
       <td>${out(x)}</td>
       <td class="mono">${x.dur >= 1 ? _recDur(x.dur) : '-'}</td>
     </tr>`).join('')}</tbody></table>`;
+}
+// 작업 분석 (2단계 — root 서비스 se-portal-sshana 가 Claude 로, 결과는 sshrec.ana_state). '대기·분석 중'이면 10초마다 다시 읽음
+function _recAnaDraw(logId, a, live){
+  clearTimeout(_recPoll);
+  const el = $('rec-ana');
+  const st = a.state, r = a.result || {}, x = r.data || {};
+  const ref = ns => (ns || []).map(n => `<a class="rec-ref" onclick="_recGo(${+n})">#${+n}</a>`).join(' ');
+  const btn = (st === '' || st === '완료' || st === '실패') && !live
+    ? `<button class="btn btn-sm" onclick="labRecAnalyze('${esc(logId)}')">${st ? '다시 분석' : '분석 요청'}</button>` : '';
+  const stTxt = st === '대기' ? (a.limited_until ? `Claude 사용 한도로 잠시 멈춤 — ${esc(a.limited_until.slice(11, 16))} 이후 이어서 분석합니다` : '분석을 기다리는 중 (1분 안에 시작)')
+    : st === '분석 중' ? '분석 중… (보통 1~3분, 창을 닫아도 계속됩니다)'
+    : st === '실패' ? `분석하지 못했습니다: ${esc(r.error || '')}`
+    : st === '' ? (live ? '접속 중 — 창을 닫으면 분석할 수 있습니다' : '이 작업이 무엇이었는지 Claude 가 정리합니다(명령·결과만 보냄, 비밀번호는 가려져 있음)') : '';
+  let body = '';
+  if(st === '완료'){
+    // cols = [[제목, 폭('' = 나머지)], …]
+    const tbl = (cols, rows) => rows.length ? `<table class="dev-tbl rec-ana-tbl"><colgroup>${cols.map(c => `<col${c[1] ? ` style="width:${c[1]}"` : ''}>`).join('')}</colgroup>
+      <thead><tr>${cols.map(c => `<th>${c[0]}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table>` : '';
+    body = `<div class="rec-ana-title">${esc(x.title || '')} <span class="badge ${_REC_RES_CLS[x.result] || 'b-gray'}">${esc(x.result || '')}</span></div>
+      <p class="rec-ana-sum">${esc(x.summary || '')}</p>
+      ${x.result_reason ? `<p class="rec-ana-why"><em>판단 근거</em> ${esc(x.result_reason)}</p>` : ''}
+      ${tbl([['단계', '24%'], ['한 일', ''], ['명령', '96px'], ['상태', '90px']], (x.steps || []).map((s, i) => `<tr><td><b>${i + 1}. ${esc(s.title)}</b></td><td>${esc(s.detail)}</td><td class="rec-refs">${ref(s.cmds)}</td><td><span class="badge ${_REC_RES_CLS[s.status] || 'b-gray'}">${esc(s.status)}</span></td></tr>`))}
+      ${(x.changes || []).length ? '<div class="rec-ana-h">바뀐 것</div>' : ''}
+      ${tbl([['구분', '110px'], ['대상', '26%'], ['내용', ''], ['명령', '96px']], (x.changes || []).map(c => `<tr><td><span class="badge b-gray">${esc(c.kind)}</span></td><td class="mono">${esc(c.target)}</td><td>${esc(c.detail)}</td><td class="rec-refs">${ref(c.cmds)}</td></tr>`))}
+      ${(x.problems || []).length ? '<div class="rec-ana-h">문제·재시도</div>' : ''}
+      ${tbl([['문제', '30%'], ['원인', ''], ['처리', '26%'], ['명령', '96px']], (x.problems || []).map(p => `<tr><td>${esc(p.what)}</td><td>${esc(p.cause)}</td><td>${esc(p.handled)}</td><td class="rec-refs">${ref(p.cmds)}</td></tr>`))}
+      ${(x.unclear || []).length ? `<div class="rec-ana-h">기록만으로는 알 수 없는 것</div><ul class="rec-ana-ul">${x.unclear.map(u => `<li>${esc(u)}</li>`).join('')}</ul>` : ''}
+      <div class="rec-ana-foot dev-muted">${esc(r.at || '')} 분석 · ${r.secs ? _recDur(r.secs) : ''} 걸림 · Claude 가 기록만 보고 판단한 것이라 틀릴 수 있습니다</div>`;
+  }
+  el.innerHTML = `<div class="rec-ana-head"><b>작업 분석</b>${st ? `<span class="badge ${_REC_ANA_CLS[st]}">${esc(st)}</span>` : ''}
+      <span class="rec-ana-st">${stTxt}</span><span class="sp"></span>${btn}</div>${body}`;
+  if(st === '대기' || st === '분석 중') _recPoll = setTimeout(async () => {
+    if(_recId !== logId || !$('modal-ssh-rec').classList.contains('open')) return;
+    try { _recAnaDraw(logId, await _apiSend('GET', `/api/engineers/${ENG_ID}/lab/logs/${encodeURIComponent(logId)}/record/analysis`), false); } catch(e){}
+  }, 10000);
+}
+async function labRecAnalyze(logId){
+  let r;
+  try { r = await _apiSend('POST', `/api/engineers/${ENG_ID}/lab/logs/${encodeURIComponent(logId)}/record/analyze`); }
+  catch(e){ toast(e.message); return; }
+  if(r.msg) toast(r.msg);
+  _recAnaDraw(logId, await _apiSend('GET', `/api/engineers/${ENG_ID}/lab/logs/${encodeURIComponent(logId)}/record/analysis`), false);
+  if($('lab-logs') && $('lab-logs').open) labLoadLogs();
+}
+function _recGo(n){
+  const row = $('rec-row-' + n);
+  if(!row) return;
+  row.scrollIntoView({block: 'center', behavior: 'smooth'});
+  row.classList.remove('rec-hit'); void row.offsetWidth; row.classList.add('rec-hit');
 }
 function labAddConnRow(c){
   c = c || {kind: 'SSH'};

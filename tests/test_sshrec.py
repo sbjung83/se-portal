@@ -220,6 +220,9 @@ def test_ssh_ws_records_test_vm_only_and_saves_request(db, eng, ssh_setup):
     db.refresh(rec)
     log = db.get(LabAccessLog, rec.log_id)
     assert rec.vm_id == "vm1" and rec.ask == "요청" and rec.asked_at and rec.size > 0 and log.result == "정상 종료"
+    assert sshrec.ana_state(rec.log_id)["state"] == "대기"           # 요청한 접속이 끝나면 분석 대기열에 (끝난 시각 포함)
+    q = json.load(open(os.path.join(sshrec.ana_dir(), "queue", rec.log_id + ".json"), encoding="utf-8"))
+    assert q["meta"]["ended"] and "$ ls" in q["text"] and "Secr3t" not in q["text"]
     raw = open(sshrec.abs_path(rec.path), encoding="utf-8").read()
     assert "Secr3t" not in raw and '"100x30"' in raw
     # 화면에서 보기 (본인만)

@@ -103,7 +103,7 @@
 - 테스트 VM·AIX VM 은 **기한 3일 전과 당일**에 슬랙 DM·대시보드 '확인할 것'·아침 알림으로 알려 주고, 기한 날까지 쓴 뒤 **다음 날 아침 9시에 꺼지고 그다음 날 9시에 지워집니다**(세트는 함께). 꺼진 동안 [연장]하면 다시 켜집니다(연장 횟수가 남아 있을 때만).
 - 포털에서 로그아웃하거나, 비밀번호를 바꾸거나, 계정이 중지되면 1분 안에 끊깁니다.
 - **테스트 VM 으로 SSH 접속하면 작업 내용이 늘 기록됩니다**(터미널 위 '● 기록 중'). 친 명령과 화면 출력을 남기고, 비밀번호 물음(sudo·su 등)에 친 글자는 `*` 로 바꿔 저장합니다 — 명령 줄에 비밀번호를 직접 적으면 그대로 남으니 피하세요. 기록은 **본인만** 볼 수 있고(관리자도 내용은 못 봄) 1년 뒤 지워지며, 한 접속에 30MB 까지입니다. 서버 목록 탭 아래 **접속 기록**의 [작업 기록]을 누르면 시각·명령·결과·걸린 시간이 표로 보이고(긴 결과는 앞뒤만, 펼쳐 보기), 전체를 텍스트로 받거나 원본(.cast — `asciinema play 파일` 로 화면 그대로 다시 보기)을 받을 수 있습니다. 사내 테스트 서버(테스트 VM 이 아닌 서버)와 RDP 는 기록하지 않습니다.
-- 테스트한 작업을 더 나은 방법으로 다듬거나 작업계획서·매뉴얼로 만들고 싶으면, SSH 창을 **닫기 전에 [개선·매뉴얼 요청]**을 누르세요(다시 누르면 취소). 요청한 기록은 접속 기록에 '개선 요청'으로 표시됩니다. 요청한 기록을 분석해 개선안·문서를 만드는 단계는 다음 업데이트에서 붙습니다.
+- 테스트한 작업을 더 나은 방법으로 다듬거나 작업계획서·매뉴얼로 만들고 싶으면, SSH 창을 **닫기 전에 [개선·매뉴얼 요청]**을 누르세요(다시 누르면 취소). 요청한 기록은 접속 기록에 '개선 요청'으로 표시됩니다. 요청한 접속은 창을 닫으면 **작업 분석**이 시작되어 몇 분 안에 작업 기록 창 위쪽에 결과가 나옵니다: 작업 이름·성공 여부와 근거, 단계별로 한 일, 시스템에서 바뀐 것(패키지·설정 파일·서비스·방화벽 등), 오류와 재시도, 기록만으로는 알 수 없는 것. 각 항목의 `#번호`를 누르면 아래 명령 표의 그 줄로 갑니다. 요청을 깜빡했으면 작업 기록 창의 [분석 요청]으로 나중에 해도 됩니다. 분석은 서버의 Claude 가 명령과 결과 글만 읽고 판단하며(서버에 접속하거나 명령을 실행하지 않음, 가린 비밀번호는 보내지 않음) 틀릴 수 있습니다. 더 나은 방법 제안과 작업계획서·매뉴얼 만들기는 다음 업데이트에서 붙습니다.
 - 접속과 **비밀번호 보기·복사는 모두 기록**됩니다. 관리자는 모든 엔지니어의 기록을 볼 수 있습니다.
 - 슬랙 봇은 포털 계정과 연결된 사람만 씁니다: 슬랙 이메일이 포털 가입 이메일과 같으면 자동으로 연결되고, 다르면 계정 메뉴 '내 정보 수정'의 **슬랙 멤버 ID** 칸에 넣습니다.
 - 테스트 VM 은 포털이 만든 것만 포털이 지웁니다. 다른 VM 은 포털이 보지도 지우지도 못하게 Proxmox 권한을 나눠 두었습니다. 만들기·연장·삭제도 같은 기록에 남습니다.
@@ -289,6 +289,11 @@ settings:
 - **수요일 전체 리뷰**: 주간 사용 한도는 목요일 아침에 새로 채워지므로, 수요일 밤 23시부터 이번 주에 남은 몫으로 모든 영역을 차례로 검토합니다. 영역을 하나 시작할 때마다 사용량을 다시 보고 — 5시간 사용량이 85% 넘으면 그 창이 초기화될 때까지 기다렸다 이어 가고, 주간 사용량이 95% 넘거나 주간 초기화 30분 전이 되면 멈춥니다. 다 못 하면 다음 수요일에 이어서 합니다. 결과는 슬랙 DM 한 스레드에 영역별로, 마지막에 요약. 전체 리뷰가 도는 동안 03시 리뷰는 건너뜁니다.
 - 설치: `sudo install -m 644 tools/code_review.py tools/claude_bridge.py /usr/local/lib/se-portal-claude/` → `sudo install -m 644 tools/se-portal-review*.service tools/se-portal-review*.timer /etc/systemd/system/` → `sudo systemctl daemon-reload && sudo systemctl enable --now se-portal-review.timer se-portal-review-full.timer`. 지금 사용량과 전체 리뷰를 할지 판단만 보기: `… code_review.py --full --dry-run`. 지금 한 번 돌리기(영역 지정): `sudo bash -c 'set -a; . /etc/se-portal-claude.env; /usr/local/lib/se-portal-claude/venv/bin/python /usr/local/lib/se-portal-claude/code_review.py --area lab'`, 할 일만 보기 `--dry-run`. 기록 `/var/log/se-portal-review.jsonl`.
 
+### 테스트 VM SSH 작업 분석 (자동, 위 root 사본 폴더를 같이 씀)
+테스트 VM SSH 창에서 [개선·매뉴얼 요청]을 누른 접속을 Claude 가 분석합니다. 포털은 분석할 글을 `data/ssh-records/analysis/queue/` 에 놓기만 하고, root 서비스 `se-portal-sshana`(타이머 매분)가 **도구 없는** Claude(글만 읽음 — 서버 접속·명령 실행·파일 읽기 없음)로 분석해 결과를 같은 폴더에 씁니다. 슬랙은 쓰지 않습니다.
+- 사용 한도는 대화·슬랙 `/claude`·코드 리뷰와 같이 씁니다(분석 한 번에 보통 수십 초). 한도에 걸리면 30분 쉬었다가 이어 하고, 화면에는 '사용 한도로 잠시 멈춤'이 보입니다.
+- 설치: `sudo install -m 644 tools/ssh_analyze.py tools/claude_bridge.py /usr/local/lib/se-portal-claude/` → `sudo install -m 644 tools/se-portal-sshana.service tools/se-portal-sshana.timer /etc/systemd/system/` → `sudo systemctl daemon-reload && sudo systemctl enable --now se-portal-sshana.timer`. 기다리는 요청 보기: `sudo /usr/local/lib/se-portal-claude/venv/bin/python /usr/local/lib/se-portal-claude/ssh_analyze.py --dry-run`. 기록 `/var/log/se-portal-sshana.jsonl`, 상태 `systemctl list-timers se-portal-sshana.timer`.
+
 ## 백업 (가장 중요)
 
 | 대상 | 내용 | 비고 |
@@ -296,7 +301,7 @@ settings:
 | `data/portal.db` | 모든 데이터 | |
 | `data/secret.key` | 접속 비밀번호·카드 번호 암호화 키 | **이 파일을 잃으면 암호화된 값은 복구할 수 없습니다. DB와 반드시 함께 보관하세요.** |
 | `uploads/` | 사이트 점검 보고서, 프로젝트 제출자료 | |
-| `data/ssh-records/` | 테스트 VM SSH 작업 기록(1년 보관 후 자동 삭제) | 잃어도 포털은 동작(기록만 못 봄) |
+| `data/ssh-records/` | 테스트 VM SSH 작업 기록과 작업 분석 결과(`analysis/`, 1년 보관 후 자동 삭제) | 잃어도 포털은 동작(기록만 못 봄) |
 | `data/doc_templates/`, `data/report_templates/` | 문서 양식 | |
 
 서비스를 멈추지 않고 DB를 백업하는 방법:
@@ -342,6 +347,7 @@ cp -a /opt/se-portal/data/secret.key /opt/se-portal/data/doc_templates /opt/se-p
 
 | 날짜 | 내용 |
 |---|---|
+| 2026-12-23 | 테스트 VM SSH 작업 분석(2단계): [개선·매뉴얼 요청]한 접속은 창을 닫으면 서버의 Claude 가 무엇을 했는지 정리(작업 이름·성공 여부·단계·바뀐 것·문제·확인할 것, 명령 번호로 이동), 작업 기록 창 [분석 요청]·[다시 분석] — 새 root 서비스 `se-portal-sshana`(타이머 매분) |
 | 2026-12-23 | 테스트 VM SSH 작업 기록: 테스트 VM 으로 가는 SSH 는 늘 기록(비밀번호 물음에 친 글자는 가림, 본인만 보기, 1년 보관), 접속 기록의 [작업 기록]으로 명령 타임라인 보기·텍스트/원본 받기, SSH 창 [개선·매뉴얼 요청] 표시 저장(분석 단계는 다음에) — 새 패키지 `pyte`(`pip install -r requirements.txt`) |
 | 2026-12-23 | 보안: 기술 노트·프로젝트 설명·라이선스 설명의 마크다운 본문은 허용한 태그·속성·주소만 남김(SVG 링크·`<base>` 등으로 스크립트가 실행되거나 요청이 다른 서버로 갈 수 있던 것), 기술 노트 저장을 빠르게 두 번 하면 같은 노트가 두 건 생기던 것 수정 |
 | 2026-12-23 | 점검·기술지원: 여러 날 일정은 마지막 날이 지나야 '지연'(목록·대시보드·To Do·아침 알림·사이트 목록이 같은 기준, 목록 날짜 칸에 '12/22~12/24', 진행 중이면 '오늘'), 점검 화면 사이트 고르기에서 따옴표·꺾쇠가 든 고객사 이름이 깨지던 것, 구분을 바꾸면 기술 노트의 '만든 작업' 연결이 끊기던 것 수정, 예전 저장 API(장애·기술지원·점검)도 입력 창과 같은 값 검사 |

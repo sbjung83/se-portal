@@ -781,7 +781,13 @@ def test_ssh_record_button_and_timeline(page):
         {"t": 9, "dur": 2, "kind": "secret", "prompt": "[sudo] password for u:", "cmd": "(비밀번호 입력)", "out": [], "lines": 0, "cut": False, "full": False, "intr": False},
         {"t": 20, "dur": 65, "kind": "cmd", "prompt": "#", "cmd": "dnf -y update", "out": [f"줄 {i}" for i in range(12)], "lines": 140, "cut": True, "full": False, "intr": False},
         {"t": 90, "dur": 30, "kind": "cmd", "prompt": "#", "cmd": "vi /etc/hosts", "out": [], "lines": 0, "cut": False, "full": True, "intr": False},
-        {"t": 130, "dur": 4, "kind": "cmd", "prompt": "#", "cmd": "sleep 60", "out": ["^C"], "lines": 1, "cut": False, "full": False, "intr": True}]}
+        {"t": 130, "dur": 4, "kind": "cmd", "prompt": "#", "cmd": "sleep 60", "out": ["^C"], "lines": 1, "cut": False, "full": False, "intr": True}],
+        "live": False, "ana": {"state": "완료", "limited_until": "", "result": {"ok": True, "at": "2026-12-23 10:22:00", "secs": 74, "data": {
+            "title": "패키지 업데이트와 hosts 수정", "summary": "dnf 로 업데이트하고 hosts 를 고쳤다.", "result": "성공", "result_reason": "#3 Complete",
+            "steps": [{"title": "업데이트", "detail": "dnf -y update", "cmds": [3], "status": "성공"}],
+            "changes": [{"kind": "설정 파일", "target": "/etc/hosts", "detail": "vi 로 수정 — 내용은 기록에서 읽지 못함", "cmds": [4]}],
+            "problems": [], "unclear": ["hosts 에 무엇을 넣었는지"]}}}}
+    log["rec"]["ana"] = "완료"
     page.route(re.compile(r".*/lab/logs$"), lambda r: r.fulfill(json=[log]))
     page.route(re.compile(r".*/lab/logs/L1/record$"), lambda r: r.fulfill(json=tl))
     page.goto(base + "/")
@@ -792,7 +798,7 @@ def test_ssh_record_button_and_timeline(page):
     page.wait_for_selector("#lab-logs")              # 등록한 서버가 0대여도 접속 기록은 보임(테스트 VM 만 쓰는 사람)
     page.evaluate("() => { $('lab-logs').open = true; }")
     page.wait_for_selector("#lab-logs-body .lab-rec-btn")
-    assert "개선 요청" in page.inner_text("#lab-logs-body")
+    assert "분석 완료" in page.inner_text("#lab-logs-body")
     page.click("#lab-logs-body .lab-rec-btn")
     page.wait_for_selector("#rec-list .rec-tbl")
     assert page.is_visible("#modal-ssh-rec")
@@ -800,6 +806,15 @@ def test_ssh_record_button_and_timeline(page):
     assert "ls /tmp/" in txt and "a.txt  b.log" in txt and "전체 화면" in txt and "Ctrl+C" in txt and "1분 5초" in txt
     assert "명령4개" in page.inner_text("#rec-info").replace(" ", "").replace("\n", "")
     assert page.get_attribute("#rec-dl-text", "href").endswith("/lab/logs/L1/record/file?fmt=text")
+    ana = page.inner_text("#rec-ana")                       # 작업 분석(2단계) 결과
+    assert "패키지 업데이트와 hosts 수정" in ana and "/etc/hosts" in ana and "hosts 에 무엇을" in ana and "다시 분석" in ana
+    page.click("#rec-ana .rec-ref >> text=#4")              # 명령 번호 → 표의 그 줄로
+    page.wait_for_function("() => $('rec-row-4').classList.contains('rec-hit')")
+    page.route(re.compile(r".*/record/analyze$"), lambda r: r.fulfill(json={"ok": True, "state": "대기"}))
+    page.route(re.compile(r".*/record/analysis$"), lambda r: r.fulfill(json={"state": "대기", "result": None, "limited_until": ""}))
+    page.click("#rec-ana button")
+    page.wait_for_function("() => $('rec-ana').innerText.includes('기다리는 중')")
+    page.unroute(re.compile(r".*/record/analyze$")); page.unroute(re.compile(r".*/record/analysis$"))
     page.unroute(re.compile(r".*/lab/logs$")); page.unroute(re.compile(r".*/lab/logs/L1/record$"))
     page.evaluate("() => closeModal('modal-ssh-rec')")
     _check(page, "SSH 작업 기록 창")

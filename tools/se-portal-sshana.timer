@@ -1,0 +1,11 @@
+# 테스트 VM SSH 작업 분석 — 1분마다 요청 대기열 확인 (요청이 없으면 바로 끝남). 설치는 .service 머리말 참고.
+[Unit]
+Description=SE Portal - SSH work analysis queue check (every minute)
+
+[Timer]
+OnCalendar=*:*:00
+AccuracySec=5s
+Persistent=false
+
+[Install]
+WantedBy=timers.target

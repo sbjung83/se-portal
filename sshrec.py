@@ -8,7 +8,8 @@
 - 읽기: timeline() 이 pyte(터미널 흉내)로 화면을 다시 그려 Enter 를 누른 순간의 줄 = 친 명령으로 읽는다.
   줄 맨 앞 프롬프트는 입력을 시작한 순간 커서 앞 글로 알아낸다(셸 프롬프트·프로그램 물음·비밀번호 물음 구분).
   vi·top 같은 전체 화면 프로그램 안에서 누른 Enter 는 명령으로 치지 않는다.
-- 2단계(개선·매뉴얼 — Claude)는 ssh_records.ask = '요청' 인 기록만 다룬다(SSH 창의 [개선·매뉴얼 요청] 버튼).
+- 2단계(작업 분석 — Claude)는 ssh_records.ask = '요청' 인 기록만 다룬다(SSH 창의 [개선·매뉴얼 요청] 버튼, 작업 기록 창의 [분석 요청]).
+  포털은 queue_analysis 로 요청 파일만 놓고, 분석은 root 서비스(tools/ssh_analyze.py)가 한다 — 아래 '2단계' 참고.
 """
 import codecs
 import json
@@ -246,8 +247,136 @@ def as_text(path: str) -> str:
     return "\n".join(out) + "\n"
 
 
+# ── 2단계: 작업 분석 (무엇을 했는지 판단) ───────────────────────────────────
+# 포털(appuser)은 분석할 글(명령 타임라인)을 ANA_DIR/queue/<id>.json 에 놓기만 하고,
+# root 서비스 se-portal-sshana(tools/ssh_analyze.py — 도구 없는 Claude Code)가 읽어 ANA_DIR/<id>.json 에 결과를 쓴다.
+# 진행 표시: <id>.running(root 가 분석 중), status.json(root — 사용 한도로 멈춘 때 limited_until).
+ANA_MAX_CHARS = 150_000             # Claude 에 보내는 글 한도 (넘으면 결과 줄을 줄여 맞춤)
+_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+
+def ana_dir() -> str:
+    return os.path.join(REC_DIR, "analysis")
+
+
+def _secs(s: float) -> str:
+    s = int(s)
+    return f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d}" if s >= 3600 else f"{s // 60:02d}:{s % 60:02d}"
+
+
+def transcript(path: str, head: str = "") -> str:
+    """분석에 보낼 글: 명령마다 '#번호 [+경과] 표시 명령 (걸린 시간)' + 결과. 번호 = timeline items 순번(1부터, 화면 표의 #)."""
+    items = timeline(path)["items"]
+
+    def render(h, t):
+        out = [head] if head else []
+        for n, it in enumerate(items, 1):
+            if it["kind"] == "cmd":
+                line = f"#{n} [+{_secs(it['t'])}] $ {it['cmd']}"
+            elif it["kind"] == "secret":
+                line = f"#{n} [+{_secs(it['t'])}] (물음 \"{it['prompt']}\" 에 비밀번호 입력 — 가림)"
+            else:
+                line = f"#{n} [+{_secs(it['t'])}] (물음 \"{it['prompt']}\" 에 답) {it['cmd'] or '(Enter)'}"
+            if it["dur"] >= 1:
+                line += f"   ({_secs(it['dur'])} 걸림)"
+            if it["full"]:
+                line += "   [전체 화면 프로그램 — 안에서 한 일은 기록에서 읽지 못함]"
+            if it["intr"]:
+                line += "   [Ctrl+C 로 중단]"
+            out.append(line)
+            lines = it["out"]
+            if h is not None and len(lines) > h + t:
+                lines = lines[:h] + [f"… ({len(lines) - h - t}줄 생략) …"] + (lines[-t:] if t else [])
+            out += ["    " + ln for ln in lines]
+        return "\n".join(out)
+
+    for h, t in ((None, 0), (12, 6), (4, 2), (1, 0), (0, 0)):   # 길면 결과를 점점 줄임 (명령은 모두 남김)
+        text = render(h, t)
+        if len(text) <= ANA_MAX_CHARS:
+            return text
+    return text[:ANA_MAX_CHARS] + "\n… (이후 생략 — 기록이 너무 김)"
+
+
+def _atomic_write(path: str, data: dict):
+    tmp = f"{path}.{os.getpid()}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False)
+    os.replace(tmp, path)
+
+
+def queue_analysis(log_id: str, rec_path: str, meta: dict) -> str:
+    """분석 요청 파일을 놓는다 → '' 또는 이유. 명령이 하나도 없으면 Claude 를 부르지 않고 바로 결과(빈 기록)를 씀."""
+    if not _ID.match(log_id):
+        return "잘못된 기록 번호"
+    path = abs_path(rec_path)
+    if not os.path.isfile(path):
+        return "작업 기록 파일이 없습니다"
+    q = os.path.join(ana_dir(), "queue")
+    os.makedirs(q, exist_ok=True)
+    res = os.path.join(ana_dir(), f"{log_id}.json")
+    if os.path.exists(res):
+        os.remove(res)                                     # 다시 분석 = 예전 결과 지움
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    head = (f"서버: {meta.get('server', '')}  OS: {meta.get('os') or '알 수 없음'}  계정: {meta.get('username', '')}\n"
+            f"접속: {meta.get('started', '')} ~ {meta.get('ended', '')}\n"
+            "(비밀번호 입력은 가렸고, 긴 결과는 앞뒤만 남김. #번호 = 명령 순번)\n")
+    if not timeline(path)["items"]:
+        _atomic_write(res, {"ok": False, "at": now, "error": "기록된 명령이 없어 분석하지 않았습니다"})
+        return ""
+    text = transcript(path, head)
+    _atomic_write(os.path.join(q, f"{log_id}.json"), {"log_id": log_id, "requested_at": now, "meta": meta, "text": text})
+    return ""
+
+
+def queue_for(db, r) -> str:
+    """ssh_records 줄 하나의 분석 요청 (접속 기록·테스트 VM 에서 머리 정보를 채움)."""
+    from database import LabAccessLog, TestVM
+    log = db.get(LabAccessLog, r.log_id)
+    vm = db.get(TestVM, r.vm_id) if r.vm_id else None
+    meta = {"server": (log.server_name if log else "") or (vm.name if vm else ""), "os": vm.os_name if vm else "",
+            "username": log.username if log else "", "started": r.started_at or "", "ended": log.ended_at if log else ""}
+    return queue_analysis(r.log_id, r.path, meta)
+
+
+def ana_state(log_id: str) -> dict:
+    """{'state': ''|'대기'|'분석 중'|'완료'|'실패', 'result': 결과 JSON|None, 'limited_until': ''}"""
+    d = ana_dir()
+    st = {"state": "", "result": None, "limited_until": ""}
+    if not _ID.match(log_id or ""):
+        return st
+    try:
+        with open(os.path.join(d, "status.json"), encoding="utf-8") as f:
+            lu = json.load(f).get("limited_until") or ""
+        if lu > datetime.now().strftime("%Y-%m-%d %H:%M:%S"):
+            st["limited_until"] = lu
+    except (OSError, ValueError, AttributeError):
+        pass
+    if os.path.exists(os.path.join(d, f"{log_id}.running")):
+        st["state"] = "분석 중"
+    elif os.path.exists(os.path.join(d, "queue", f"{log_id}.json")):
+        st["state"] = "대기"
+    else:
+        try:
+            with open(os.path.join(d, f"{log_id}.json"), encoding="utf-8") as f:
+                st["result"] = json.load(f)
+            st["state"] = "완료" if st["result"].get("ok") else "실패"
+        except (OSError, ValueError):
+            pass
+    return st
+
+
+def drop_analysis(log_id: str):
+    if not _ID.match(log_id or ""):
+        return
+    for p in (os.path.join(ana_dir(), "queue", f"{log_id}.json"), os.path.join(ana_dir(), f"{log_id}.json")):
+        try:
+            os.remove(p)
+        except OSError:
+            pass
+
+
 def prune(db, now: datetime = None) -> int:
-    """KEEP_DAYS 보다 오래된 기록(파일·ssh_records 줄)을 지운다. 지운 개수."""
+    """KEEP_DAYS 보다 오래된 기록(파일·분석 결과·ssh_records 줄)을 지운다. 지운 개수."""
     from database import SshRecord
     cut = ((now or datetime.now()) - timedelta(days=KEEP_DAYS)).strftime("%Y-%m-%d %H:%M:%S")
     n = 0
@@ -256,6 +385,7 @@ def prune(db, now: datetime = None) -> int:
             os.remove(abs_path(r.path))
         except (OSError, ValueError):
             pass
+        drop_analysis(r.log_id)
         db.delete(r)
         n += 1
     db.commit()

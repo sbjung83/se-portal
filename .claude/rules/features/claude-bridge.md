@@ -2,6 +2,7 @@
 paths:
   - "tools/claude_bridge.py"
   - "tools/code_review.py"
+  - "tools/ssh_analyze.py"
   - "tools/se-portal-*"
   - "tests/test_claude_bridge.py"
   - "tests/test_code_review.py"
@@ -16,6 +17,10 @@ paths:
 - **권한**(`claude_args`): `--permission-mode dontAsk`(목록에 없는 도구는 묻지 않고 거부) + `TRUST_ARGS`(`--setting-sources user --strict-mcp-config` — 저장소 `.claude/settings*.json`·`.mcp.json` 은 appuser 가 바꿀 수 있어 root 실행에서 읽지 않음, 정기 리뷰·`/usage` 도 같음. 그래서 저장소에 hook·허용 규칙을 넣어도 이 두 서비스에는 안 먹는다) + `--allowedTools` 읽기 `READ_TOOLS`(Read·Grep·Glob, git status/diff/log/show, ls, systemctl status/is-active, journalctl -u se-portal, df, free, ss) / 수정 `EDIT_TOOLS`(+ Edit·Write, pytest, git add/commit, node --check) + `--disallowedTools DENY_TOOLS`(git push, systemctl restart/stop, rm, sudo, data/·uploads/·/etc 쓰기). `--append-system-prompt SYSTEM_NOTE`(되물을 수 없으니 판단해 진행, 짧은 한국어 요약, 커밋은 요청 때만). 수정 작업은 pytest 로 저장소 코드를 실행할 수 있어 사실상 root 실행 — 버튼이 마지막 확인.
 - **결과**: 시작 글 → 그 스레드에 `result`(`chunks` 2900자씩, 4개 넘으면 `files_upload_v2`) + 끝줄(모드·걸린 시간·바뀐 파일(`changed_files` 전후 차이)·`fix_owner` 로 root 소유가 된 파일을 appuser 로 되돌린 수·막힌 도구 `permission_denials`).
 - **기록**: `/var/log/se-portal-claude.jsonl`(event = start/command/denied_user/denied_action/approve/cancel/done/restart/error, 요청 글·session·`api_usd_est` = API 로 했다면의 어림값 — 서버는 claude.ai 구독 로그인이라 청구되지 않고 구독 사용 한도를 씀). 시험 `tests/test_claude_bridge.py`(슬랙·claude 안 부름).
+
+## SSH 작업 분석 (`tools/ssh_analyze.py`)
+
+테스트 VM SSH 작업 기록의 2단계 — 같은 root 사본 폴더·venv(`claude_bridge` 의 `CLAUDE`·`TRUST_ARGS`·`FILE_OWNER` 를 씀, 슬랙 안 씀)로 **oneshot 서비스** `se-portal-sshana.service` + 타이머 `se-portal-sshana.timer`(매분, `StateDirectory` `/var/lib/se-portal-sshana` root 700 = Claude 실행 폴더·`run.lock`). 포털이 놓은 `data/ssh-records/analysis/queue/` 요청을 도구 없는 Claude(`--tools ""`)로 분석해 결과 파일을 씀. 규칙·파일 형식은 `lab.md` '2단계 작업 분석'. 한도면 30분 쉼(`limited_until`). 손으로 `… ssh_analyze.py --dry-run`.
 
 ## 정기 코드 리뷰 (`tools/code_review.py`)
 

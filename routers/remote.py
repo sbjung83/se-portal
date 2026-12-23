@@ -19,6 +19,7 @@ WebSocket 은 app.py 의 require_login 이 적용되지 않으므로 여기서 �
 테스트 VM SSH 는 늘 작업을 기록한다(sshrec — 입출력 파일 + ssh_records 줄, 창의 [개선·매뉴얼 요청] = ask).
 """
 import asyncio
+import logging
 import ipaddress
 import json
 import os
@@ -290,6 +291,7 @@ def _rec_start(info: dict, cols: int, rows: int):
 
 
 def _rec_end(log_id: str, rec):
+    """기록 마무리. [개선·매뉴얼 요청]을 눌러 둔 접속이면 작업 분석(2단계) 요청 파일을 놓는다(sshrec.queue_for)."""
     size = rec.close()
     db = database.SessionLocal()
     try:
@@ -297,6 +299,14 @@ def _rec_end(log_id: str, rec):
         if r:
             r.size, r.truncated = size, rec.full
             db.commit()
+            if r.ask == "요청":
+                try:
+                    why = sshrec.queue_for(db, r)
+                except Exception:
+                    logging.getLogger("uvicorn.error").exception("작업 분석 요청 실패 [%s]", log_id)
+                else:
+                    if why:
+                        logging.getLogger("uvicorn.error").warning("작업 분석 요청 안 됨 [%s]: %s", log_id, why)
     finally:
         db.close()
 
@@ -477,9 +487,9 @@ async def ssh_ws(ws: WebSocket, conn_id: str, cols: int = 120, rows: int = 32, a
             ft["sftp"].exit()
         if conn:
             conn.close()
-        if rec:
-            await asyncio.to_thread(_rec_end, info["log_id"], rec)
         await asyncio.to_thread(_finish, info["log_id"], result)
+        if rec:                                  # _finish 뒤 — 분석 요청에 끝난 시각이 들어가게
+            await asyncio.to_thread(_rec_end, info["log_id"], rec)
         try:
             await ws.close()
         except Exception:

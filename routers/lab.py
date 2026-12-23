@@ -198,7 +198,8 @@ def _log_dict(r: LabAccessLog, names: dict = None, recs: dict = None):
     if names is not None:
         d["engineer"] = names.get(r.engineer_id, "")
     rec = (recs or {}).get(r.id)
-    d["rec"] = {"size": rec.size or 0, "truncated": bool(rec.truncated), "ask": rec.ask or ""} if rec else None
+    d["rec"] = ({"size": rec.size or 0, "truncated": bool(rec.truncated), "ask": rec.ask or "",
+                 "ana": sshrec.ana_state(r.id)["state"] if rec.ask else ""} if rec else None)
     return d
 
 
@@ -233,7 +234,33 @@ def get_record(eng_id: str, log_id: str, db: Session = Depends(get_db)):
     log = db.query(LabAccessLog).filter(LabAccessLog.id == log_id).first()
     tl = sshrec.timeline(path)
     return {"log": _log_dict(log, recs={log_id: r}) if log else None, "items": tl["items"], "end": tl["end"],
-            "truncated": tl["truncated"] or bool(r.truncated), "start": tl["head"].get("timestamp") or 0}
+            "truncated": tl["truncated"] or bool(r.truncated), "start": tl["head"].get("timestamp") or 0,
+            "ana": sshrec.ana_state(log_id), "live": bool(log and log.result == "접속 중")}
+
+
+@router.get("/logs/{log_id}/record/analysis")
+def get_record_analysis(eng_id: str, log_id: str, db: Session = Depends(get_db)):
+    """분석 상태·결과만 (화면이 '대기·분석 중'일 때 몇 초마다 다시 읽음 — 타임라인은 다시 그리지 않음)."""
+    _record(eng_id, log_id, db)
+    return sshrec.ana_state(log_id)
+
+
+@router.post("/logs/{log_id}/record/analyze")
+def analyze_record(eng_id: str, log_id: str, db: Session = Depends(get_db)):
+    """작업 분석(2단계) 요청 — 창을 닫은 뒤에도, 실패했을 때 다시. 아직 접속 중이면 표시만 하고 끝날 때 요청(remote._rec_end)."""
+    r, _ = _record(eng_id, log_id, db)
+    st = sshrec.ana_state(log_id)["state"]
+    if st in ("대기", "분석 중"):
+        raise HTTPException(409, "이미 분석을 기다리거나 분석 중입니다")
+    r.ask, r.asked_at = "요청", datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    db.commit()
+    log = db.query(LabAccessLog).filter(LabAccessLog.id == log_id).first()
+    if log and log.result == "접속 중":
+        return {"ok": True, "state": "", "msg": "접속이 끝나면 분석을 시작합니다"}
+    why = sshrec.queue_for(db, r)
+    if why:
+        raise HTTPException(400, why)
+    return {"ok": True, "state": sshrec.ana_state(log_id)["state"]}
 
 
 @router.get("/logs/{log_id}/record/file")

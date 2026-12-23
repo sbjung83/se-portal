@@ -1,0 +1,17 @@
+# 테스트 VM SSH 작업 분석 (tools/ssh_analyze.py) — se-portal-sshana.timer 가 1분마다 부름. 도구 없는 Claude, 결과는 data/ssh-records/analysis/
+# 실행 파일은 root 소유 사본(/usr/local/lib/se-portal-claude/ ← tools/ssh_analyze.py·claude_bridge.py, 고친 뒤 다시 복사).
+# 설치: 이 파일과 .timer 를 /etc/systemd/system/ 에 복사 → systemctl daemon-reload → systemctl enable --now se-portal-sshana.timer
+[Unit]
+Description=SE Portal - SSH work analysis (Claude Code, no tools)
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/var/lib/se-portal-sshana
+StateDirectory=se-portal-sshana
+StateDirectoryMode=0700
+Environment=HOME=/root
+Environment=PATH=/root/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/local/lib/se-portal-claude/venv/bin/python -u /usr/local/lib/se-portal-claude/ssh_analyze.py
+TimeoutStartSec=2h
+Nice=10
