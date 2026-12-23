@@ -193,3 +193,79 @@ def test_run_steps_over_real_ssh():
     assert [got[i]["status"] for i in range(4)] == ["성공", "실패", "시간 초과", "성공"]
     assert got[1]["exit"] == 3 and "ran: 'echo hi'" in got[0]["out"] and "1초 안에" in got[2]["out"]
     assert sshverify.remote_cmd("a 'b'").startswith("sudo -n env ") and "</dev/null 2>&1" in sshverify.remote_cmd("x")
+
+
+def _ran(db, eng):
+    """명령까지 다 돌아 '판정 대기'인 상태."""
+    _setup(db, eng)
+    d = lab.verify_record(eng.id, LID, db=db)["verify"]
+    db.get(TestVM, d["vm_id"]).status = "사용 중"; db.commit()
+    sshverify.tick(db, runner=_fake_runner([("성공", "ok"), ("성공", "Complete!")]))
+    assert sshverify.state(LID)["state"] == "판정 대기"
+
+
+def test_rejudge_after_limit(db, eng):
+    """판정이 사용 한도로 실패 → [판정 다시]는 VM 을 새로 만들지 않고 지난 실행 결과로 판정만."""
+    _ran(db, eng)
+    sa.run_once(runner=lambda p, sc, c: {"ok": False, "data": None, "limited": True, "cost": 0, "error": "limit"})
+    v = sshverify.state(LID)
+    assert v["state"] == "실패" and "판정하지 못했습니다" in v["error"] and v["can_rejudge"]
+    vms = db.query(TestVM).count()
+    v = lab.rejudge_record(eng.id, LID, db=db)["verify"]
+    assert v["state"] == "판정 대기" and not v["can_rejudge"] and db.query(TestVM).count() == vms
+    q = json.load(open(os.path.join(sshrec.ana_dir(), "queue", LID + ".json"), encoding="utf-8"))
+    assert q["mode"] == "judge" and "[S2] 설치" in q["run_text"] and "Complete!" in q["run_text"]
+    with pytest.raises(HTTPException):                             # 기다리는 중엔 또 못 함
+        lab.rejudge_record(eng.id, LID, db=db)
+    os.remove(os.path.join(sa.ANA_DIR, "status.json"))             # 한도 쉼 풀기
+    sa.run_once(runner=lambda p, sc, c: {"ok": True, "data": JUDGE, "limited": False, "cost": 0})
+    assert sshverify.state(LID)["state"] == "완료"
+
+
+def test_judge_wait_has_way_out(db, eng):
+    """'판정 대기'가 영원히 막히지 않음: 요청이 사라지면 / 2시간 넘게 시작 안 되면 실패 + [판정 다시]. 한도로 쉬는 중이면 기다림."""
+    from datetime import datetime, timedelta
+    _ran(db, eng)
+    assert not lab.get_record_analysis(eng.id, LID, db=db)["verify"]["can_rejudge"]
+    late = datetime.now() + timedelta(seconds=sshverify.JUDGE_WAIT + 60)
+    v = sshverify.state(LID, now=late)
+    assert v["state"] == "실패" and "2시간" in v["error"] and v["can_rejudge"]
+    sshrec._atomic_write(os.path.join(sshrec.ana_dir(), "status.json"), {"limited_until": (late + timedelta(hours=1)).strftime("%Y-%m-%d %H:%M:%S")})
+    assert sshverify.state(LID, now=late)["state"] == "판정 대기"
+    os.remove(os.path.join(sshrec.ana_dir(), "queue", LID + ".json"))
+    v = sshverify.state(LID)
+    assert v["state"] == "실패" and "사라졌습니다" in v["error"] and v["can_rejudge"]
+    lab.analyze_record(eng.id, LID, part="plan", db=db)            # 이제 막히지 않음 (예전에는 409)
+
+
+def test_connect_fail_cannot_rejudge(db, eng):
+    _setup(db, eng)
+    d = lab.verify_record(eng.id, LID, db=db)["verify"]
+    db.get(TestVM, d["vm_id"]).status = "사용 중"; db.commit()
+
+    async def boom(*a):
+        raise OSError("연결 거부")
+    sshverify.tick(db, runner=boom)
+    v = sshverify.state(LID)
+    assert v["state"] == "실패" and not v["can_rejudge"]
+    with pytest.raises(HTTPException):
+        lab.rejudge_record(eng.id, LID, db=db)
+
+
+def test_restart_finishes_open_records(db, eng):
+    """포털 재시작: 열려 있던 SSH 작업 기록의 크기를 채우고, [개선·매뉴얼 요청]을 눌러 둔 접속은 분석을 요청."""
+    from routers import remote
+    ids = ["11111111-2222-4333-8444-77777777777" + c for c in "ab"]
+    for lid, ask in zip(ids, ("요청", "")):
+        rel = sshrec.rel_path(lid, "2026-12-23 11:00:00")
+        rc = sshrec.Recorder(sshrec.abs_path(rel), 80, 24)
+        rc.out(b"# "); rc.inp(b"uptime"); rc.out(b"uptime"); rc.inp(b"\r"); rc.out(b"\r\n up 3 days\r\n# ")
+        db.add(LabAccessLog(id=lid, engineer_id=eng.id, server_name="t-orig", kind="SSH", username="rocky",
+                            started_at="2026-12-23 11:00:00", result="접속 중"))
+        db.add(SshRecord(log_id=lid, engineer_id=eng.id, path=rel, started_at="2026-12-23 11:00:00", ask=ask))
+    db.commit()
+    remote.close_stale_logs()
+    db.expire_all()
+    a, b = (db.get(SshRecord, i) for i in ids)
+    assert a.size > 0 and b.size > 0 and db.get(LabAccessLog, ids[0]).result == "종료 (서비스 재시작)"
+    assert sshrec.ana_state(ids[0])["state"] == "대기" and sshrec.ana_state(ids[1])["state"] == ""

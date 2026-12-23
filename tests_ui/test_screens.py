@@ -845,6 +845,9 @@ def test_ssh_record_button_and_timeline(page):
     page.click("#rec-ana button >> text=테스트 VM 으로 확인")
     page.wait_for_function("() => $('rec-ana').innerText.includes('t-chk-abc123 에서 명령을 차례로 실행하는 중')")
     assert posted == ["POST"] and "테스트 VM 으로 확인" not in page.inner_text("#rec-ana")      # 도는 중엔 버튼 없음
+    failed = dict(tl["ana"], verify=dict(running["verify"], state="실패", error="판정하지 못했습니다: 한도", can_rejudge=True))
+    page.evaluate("a => _recAnaDraw('L1', a, false)", failed)      # 판정만 실패 → [판정 다시] + [다시 확인]
+    assert page.locator("#rec-ana button >> text=판정 다시").count() == 1 and "다시 확인" in page.inner_text("#rec-ana")
     page.unroute(re.compile(r".*/record/verify$")); page.unroute(re.compile(r".*/record/analysis$"))
     page.evaluate("() => closeModal('modal-ssh-rec')")
 

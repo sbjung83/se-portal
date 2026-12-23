@@ -250,7 +250,8 @@ function _recVerifyHtml(logId, r, a, st, live, tbl){
   const nn = t => String(t || '').replace(/^\s*\d+\s*[.)]\s*/, '');
   const p = r.plan, steps = v.steps || (p && p.steps) || [];
   const acts = busy || live || vbusy ? '' : (p ? `<button class="btn btn-sm" onclick="labRecAnalyze('${esc(logId)}', 'plan')">확인 계획 다시 만들기</button>` : '')
-    + (p && steps.length ? `<button class="btn btn-sm btn-primary" onclick="labRecVerify('${esc(logId)}')">${vst ? '다시 확인' : '테스트 VM 으로 확인'}</button>` : '');
+    + (v.can_rejudge ? `<button class="btn btn-sm btn-primary" onclick="labRecRejudge('${esc(logId)}')" title="지난 실행 결과로 판정만 다시 합니다 (VM 을 새로 만들지 않음)">판정 다시</button>` : '')
+    + (p && steps.length ? `<button class="btn btn-sm${v.can_rejudge ? '' : ' btn-primary'}" onclick="labRecVerify('${esc(logId)}')">${vst ? '다시 확인' : '테스트 VM 으로 확인'}</button>` : '');
   const txt = !p ? (busy ? '' : esc(r.plan_error || (r.improve.verdict === '지금 방법이 적절함' && !(r.improve.items || []).length ? '바꿀 것이 없어 확인하지 않습니다' : '아직 확인 계획이 없습니다')))
     : vst === 'VM 만드는 중' ? `확인용 VM ${esc(v.vm_name || '')} 을(를) 만드는 중 (보통 5~10분)`
     : vst === '실행 중' ? `${esc(v.vm_name || '')} 에서 명령을 차례로 실행하는 중`
@@ -312,6 +313,12 @@ async function labRecVerify(logId){
   try { await _apiSend('POST', `/api/engineers/${ENG_ID}/lab/logs/${encodeURIComponent(logId)}/record/verify`); }
   catch(e){ toast(e.message, 5000); return; }
   toast('확인용 테스트 VM 을 만드는 중입니다 — 다 되면 자동으로 실행합니다', 4000);
+  _recAnaDraw(logId, await _apiSend('GET', `/api/engineers/${ENG_ID}/lab/logs/${encodeURIComponent(logId)}/record/analysis`), false);
+}
+async function labRecRejudge(logId){
+  try { await _apiSend('POST', `/api/engineers/${ENG_ID}/lab/logs/${encodeURIComponent(logId)}/record/verify/judge`); }
+  catch(e){ toast(e.message, 5000); return; }
+  toast('지난 실행 결과로 판정을 다시 요청했습니다');
   _recAnaDraw(logId, await _apiSend('GET', `/api/engineers/${ENG_ID}/lab/logs/${encodeURIComponent(logId)}/record/analysis`), false);
 }
 async function labRecAnalyze(logId, part){

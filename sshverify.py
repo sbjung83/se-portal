@@ -54,21 +54,57 @@ def drop(log_id: str):
         pass
 
 
-def state(log_id: str, ana: dict = None) -> dict:
-    """화면용: 진행 파일 + 판정이 끝났는지(결과 파일의 judge_at). state ''|VM 만드는 중|실행 중|판정 대기|판정 중|완료|실패."""
+JUDGE_WAIT = 2 * 3600          # 판정 요청을 놓고 이만큼 지나도 시작 안 되면(분석 서비스 멈춤 등) 실패로 보여 줌
+
+
+def state(log_id: str, ana: dict = None, now: datetime = None) -> dict:
+    """화면용: 진행 파일 + 판정이 끝났는지(결과 파일의 judge_at). state ''|VM 만드는 중|실행 중|판정 대기|판정 중|완료|실패.
+    '판정 대기'는 파일에 남겨 두고 여기서만 바꿔 보여 준다 — 늦게라도 판정이 오면 '완료'. 판정 요청이 사라졌거나
+    JUDGE_WAIT 넘게 시작되지 않으면 '실패'(예전에는 영원히 '판정 대기'라 다른 요청이 모두 409 로 막혔음).
+    can_rejudge = 명령은 다 돌았고 판정만 못 한 것 → [판정 다시](rejudge, VM 을 새로 만들지 않음)."""
     d = load(log_id)
     if not d:
         return {}
     if d.get("state") == "판정 대기":
         a = ana or sshrec.ana_state(log_id)
         r = a.get("result") or {}
+        queued = d.get("judge_queued_at") or "~"
         if a.get("state") == "분석 중":
             d["state"] = "판정 중"
-        elif (r.get("judge_at") or "") >= (d.get("judge_queued_at") or "~") and r.get("judge"):
+        elif (r.get("judge_at") or "") >= queued and r.get("judge"):
             d["state"] = "완료"
         elif r.get("judge_error") and a.get("state") != "대기":
             d["state"], d["error"] = "실패", "판정하지 못했습니다: " + r["judge_error"]
+        elif a.get("state") != "대기":
+            d["state"], d["error"] = "실패", "판정 요청이 처리되지 못하고 사라졌습니다"
+        elif not a.get("limited_until"):
+            try:
+                late = ((now or datetime.now()) - datetime.strptime(queued, "%Y-%m-%d %H:%M:%S")).total_seconds() > JUDGE_WAIT
+            except ValueError:
+                late = False
+            if late:
+                d["state"] = "실패"
+                d["error"] = f"판정이 {JUDGE_WAIT // 3600}시간 넘게 시작되지 않았습니다 (분석 서비스 se-portal-sshana 확인 필요)"
+    d["can_rejudge"] = (d.get("state") == "실패" and bool(d.get("finished_at"))
+                        and not str(d.get("error") or "").startswith("확인용 VM 에 접속하지 못했습니다"))
     return d
+
+
+def rejudge(db, r) -> dict:
+    """[판정 다시] — 지난 실행 결과(진행 파일의 steps)로 판정만 다시 요청. 실패하면 ValueError(이유)."""
+    d = state(r.log_id)
+    if not d.get("can_rejudge"):
+        raise ValueError("다시 판정할 실행 결과가 없습니다")
+    if sshrec.ana_state(r.log_id)["state"] in ("대기", "분석 중"):
+        raise ValueError("분석이 아직 진행 중입니다")
+    why = sshrec.queue_for(db, r, mode="judge", extra={"run_text": run_text(d)})
+    if why:
+        raise ValueError(why)
+    d.pop("error", None)
+    d.pop("can_rejudge", None)
+    d["state"], d["judge_queued_at"] = "판정 대기", _now()
+    save(r.log_id, d)
+    return state(r.log_id)
 
 
 def busy(log_id: str) -> bool:

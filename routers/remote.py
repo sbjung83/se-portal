@@ -299,16 +299,22 @@ def _rec_end(log_id: str, rec):
         if r:
             r.size, r.truncated = size, rec.full
             db.commit()
-            if r.ask == "요청":
-                try:
-                    why = sshrec.queue_for(db, r)
-                except Exception:
-                    logging.getLogger("uvicorn.error").exception("작업 분석 요청 실패 [%s]", log_id)
-                else:
-                    if why:
-                        logging.getLogger("uvicorn.error").warning("작업 분석 요청 안 됨 [%s]: %s", log_id, why)
+            _rec_queue(db, r)
     finally:
         db.close()
+
+
+def _rec_queue(db, r):
+    """[개선·매뉴얼 요청]을 눌러 둔 기록이면 작업 분석 요청 — 실패해도 접속 마무리는 계속(로그만)."""
+    if r.ask != "요청":
+        return
+    try:
+        why = sshrec.queue_for(db, r)
+    except Exception:
+        logging.getLogger("uvicorn.error").exception("작업 분석 요청 실패 [%s]", r.log_id)
+    else:
+        if why:
+            logging.getLogger("uvicorn.error").warning("작업 분석 요청 안 됨 [%s]: %s", r.log_id, why)
 
 
 def _rec_ask(log_id: str, on: bool):
@@ -324,13 +330,26 @@ def _rec_ask(log_id: str, on: bool):
 
 
 def close_stale_logs():
-    """서비스가 내려가며 닫지 못한 기록 정리 (app.py 시작 시 호출)."""
+    """서비스가 내려가며 닫지 못한 기록 정리 (app.py 시작 시 호출).
+    SSH 작업 기록도 마무리한다 — 재시작 때는 _rec_end 가 돌지 못해 크기가 0 으로 남고, [개선·매뉴얼 요청]을 눌러 둔
+    접속의 분석이 시작되지 않았음. 기록 파일은 줄마다 바로 써서 거기까지는 온전하다."""
     db = database.SessionLocal()
     try:
-        for log in db.query(LabAccessLog).filter(LabAccessLog.result == "접속 중").all():
+        logs = db.query(LabAccessLog).filter(LabAccessLog.result == "접속 중").all()
+        for log in logs:
             log.ended_at = log.ended_at or _now()
             log.result = "종료 (서비스 재시작)"
         db.commit()
+        recs = db.query(SshRecord).filter(SshRecord.log_id.in_([x.id for x in logs])).all() if logs else []
+        for r in recs:
+            try:
+                r.size = os.path.getsize(sshrec.abs_path(r.path))
+            except (OSError, ValueError):
+                continue                                   # 기록 파일이 없음 — 분석할 것도 없음
+            r.truncated = r.size >= sshrec.MAX_BYTES
+            db.commit()
+            if not sshrec.ana_state(r.log_id)["state"]:
+                _rec_queue(db, r)
     finally:
         db.close()
 

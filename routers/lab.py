@@ -264,6 +264,17 @@ def verify_record(eng_id: str, log_id: str, db: Session = Depends(get_db)):
     return {"ok": True, "verify": d}
 
 
+@router.post("/logs/{log_id}/record/verify/judge")
+def rejudge_record(eng_id: str, log_id: str, db: Session = Depends(get_db)):
+    """[판정 다시] — 명령은 다 돌았는데 판정만 못 했을 때(사용 한도·오류·요청 사라짐). 지난 실행 결과로 판정만 다시(VM 새로 안 만듦)."""
+    r, _ = _record(eng_id, log_id, db)
+    try:
+        d = sshverify.rejudge(db, r)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True, "verify": d}
+
+
 @router.post("/logs/{log_id}/record/analyze")
 def analyze_record(eng_id: str, log_id: str, part: str = "all", db: Session = Depends(get_db)):
     """작업 분석 요청(2단계 분석 → 3단계 개선안) — 창을 닫은 뒤에도, 실패했을 때 다시. 아직 접속 중이면 표시만 하고 끝날 때 요청.
