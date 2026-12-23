@@ -17,6 +17,10 @@ import ssh_analyze as sa  # noqa: E402
 
 LID = "11111111-2222-4333-8444-555555555555"
 PROMPT = "[root@t-r ~]# "
+IMP = {"verdict": "개선할 점 있음", "overview": "설치 전 확인을 넣는다.",
+       "items": [{"title": "설치 전 저장소 확인", "category": "확인·검증", "now": "바로 설치", "cmds": [1], "better": "dnf info 로 먼저",
+                  "commands": "dnf info httpd", "why": "실패를 줄임", "risk": "", "verify": "dnf info httpd → Available", "confidence": "높음"}],
+       "flow": [{"title": "확인", "commands": "dnf info httpd", "check": "Available"}]}
 GOOD = {"title": "httpd 설치", "summary": "웹서버를 설치하고 켰다.", "result": "성공", "result_reason": "#2 active",
         "steps": [{"title": "설치", "detail": "dnf", "cmds": [1], "status": "성공"}],
         "changes": [{"kind": "패키지", "target": "httpd", "detail": "설치", "cmds": [1]}], "problems": [], "unclear": []}
@@ -62,14 +66,29 @@ def test_request_then_root_analyzes(db, eng):
     assert e.value.status_code == 409
 
     seen = []
-    r = sa.run_once(runner=lambda text, cwd: seen.append(text) or {"ok": True, "data": GOOD, "limited": False, "cost": 0.03})
-    assert r["done"] == 1 and sa.PROMPT not in seen[0] and "dnf -y install httpd" in seen[0]
+
+    def runner(prompt, schema, cwd):                              # 2단계 → 3단계 순서로 불림
+        seen.append((prompt, schema))
+        return {"ok": True, "data": GOOD if schema is sa.SCHEMA else IMP, "limited": False, "cost": 0.03}
+    r = sa.run_once(runner=runner)
+    assert r["done"] == 1 and [x[1] for x in seen] == [sa.SCHEMA, sa.IMPROVE_SCHEMA]
+    assert seen[0][0].startswith(sa.PROMPT) and "dnf -y install httpd" in seen[0][0]
+    assert "httpd 설치" in seen[1][0] and "dnf -y install httpd" in seen[1][0]        # 개선안에는 분석 결과와 기록을 함께
     assert not os.path.exists(os.path.join(sshrec.ana_dir(), "queue", LID + ".json"))
     st = lab.get_record(eng.id, LID, db=db)["ana"]
-    assert st["state"] == "완료" and st["result"]["data"]["title"] == "httpd 설치"
+    assert st["state"] == "완료" and st["result"]["data"]["title"] == "httpd 설치" and st["result"]["improve"]["items"][0]["commands"] == "dnf info httpd"
+    assert st["result"]["api_usd_est"] == 0.06
+
+    # 개선안만 다시: 분석은 그대로 보이고(대기 중에도) 3단계만 불림
+    assert lab.analyze_record(eng.id, LID, part="improve", db=db)["state"] == "대기"
+    st = sshrec.ana_state(LID)
+    assert st["state"] == "대기" and st["result"]["data"]["title"] == "httpd 설치"
+    seen.clear()
+    sa.run_once(runner=runner)
+    assert [x[1] for x in seen] == [sa.IMPROVE_SCHEMA] and sshrec.ana_state(LID)["result"]["improve"]["verdict"] == "개선할 점 있음"
     assert next(x for x in lab.list_logs(eng.id, db=db) if x["id"] == LID)["rec"]["ana"] == "완료"
     lab.analyze_record(eng.id, LID, db=db)                       # 다시 분석
-    assert sshrec.ana_state(LID) == {"state": "대기", "result": None, "limited_until": ""}
+    assert sshrec.ana_state(LID) == {"state": "대기", "step": "", "result": None, "limited_until": ""}
     with pytest.raises(HTTPException):                           # 남의 기록
         lab.analyze_record("someone", LID, db=db)
 
@@ -89,14 +108,36 @@ def test_limit_pauses_and_keeps_request(db, eng):
     _record(db, eng)
     lab.analyze_record(eng.id, LID, db=db)
     now = lambda: datetime(2026, 12, 23, 12, 0, 0)
-    r = sa.run_once(runner=lambda t, c: {"ok": False, "error": "You've hit your limit", "limited": True, "cost": 0}, now=now)
+    r = sa.run_once(runner=lambda p, sc, c: {"ok": False, "error": "You've hit your limit", "limited": True, "cost": 0}, now=now)
     assert r["limited"] and sshrec.ana_state(LID)["state"] == "대기"
     called = []
-    r = sa.run_once(runner=lambda t, c: called.append(1), now=lambda: datetime(2026, 12, 23, 12, 10, 0))
+    r = sa.run_once(runner=lambda p, sc, c: called.append(1), now=lambda: datetime(2026, 12, 23, 12, 10, 0))
     assert "사용 한도" in r["skipped"] and not called
-    r = sa.run_once(runner=lambda t, c: {"ok": False, "error": "분석 시간 초과", "limited": False, "cost": 0},
+    r = sa.run_once(runner=lambda p, sc, c: {"ok": False, "error": "분석 시간 초과", "limited": False, "cost": 0},
                     now=lambda: datetime(2026, 12, 23, 12, 31, 0))
     assert r["failed"] == 1 and sshrec.ana_state(LID)["result"]["error"] == "분석 시간 초과"
+
+
+def test_improve_limit_keeps_analysis(db, eng):
+    """3단계에서만 한도 → 분석 결과는 저장·요청은 지움·한도 쉼, 화면은 [개선안 다시 만들기] 안내. 분석 전엔 개선안만 요청 못 함."""
+    _record(db, eng)
+    with pytest.raises(HTTPException) as e:
+        lab.analyze_record(eng.id, LID, part="improve", db=db)
+    assert e.value.status_code == 400
+    lab.analyze_record(eng.id, LID, db=db)
+    r = sa.run_once(runner=lambda p, sc, c: {"ok": True, "data": GOOD, "limited": False, "cost": 0} if sc is sa.SCHEMA
+                    else {"ok": False, "error": "hit your limit", "limited": True, "cost": 0})
+    st = sshrec.ana_state(LID)
+    assert r["limited"] and r["done"] == 1 and st["state"] == "완료" and st["limited_until"]
+    assert "improve" not in st["result"] and "다시 만들기" in st["result"]["improve_error"]
+
+
+def test_running_step_shown(db, eng):
+    _record(db, eng)
+    lab.analyze_record(eng.id, LID, db=db)
+    steps = []
+    sa.run_once(runner=lambda p, sc, c: steps.append(sshrec.ana_state(LID)["step"]) or {"ok": True, "data": GOOD if sc is sa.SCHEMA else IMP, "limited": False, "cost": 0})
+    assert steps == ["분석", "개선안"] and sshrec.ana_state(LID)["step"] == ""
 
 
 def test_root_side_refuses_links(tmp_path):
@@ -107,17 +148,17 @@ def test_root_side_refuses_links(tmp_path):
     (real / "queue").mkdir(parents=True)
     os.makedirs(os.path.dirname(sa.ANA_DIR), exist_ok=True)
     os.symlink(real, sa.ANA_DIR)
-    assert "열 수 없음" in sa.run_once(runner=lambda t, c: pytest.fail("불리면 안 됨"))["skipped"]
+    assert "열 수 없음" in sa.run_once(runner=lambda p, sc, c: pytest.fail("불리면 안 됨"))["skipped"]
     os.remove(sa.ANA_DIR)
     os.makedirs(os.path.join(sa.ANA_DIR, "queue"))
     os.symlink(secret, os.path.join(sa.ANA_DIR, "queue", LID + ".json"))
-    r = sa.run_once(runner=lambda t, c: pytest.fail("불리면 안 됨"))
+    r = sa.run_once(runner=lambda p, sc, c: pytest.fail("불리면 안 됨"))
     assert r["failed"] == 1
     res = json.load(open(os.path.join(sa.ANA_DIR, LID + ".json"), encoding="utf-8"))
     assert not res["ok"] and "root 만" not in json.dumps(res, ensure_ascii=False)
     os.makedirs(os.path.join(sa.ANA_DIR, "queue"), exist_ok=True)
     open(os.path.join(sa.ANA_DIR, "queue", "notes.json"), "w").write("{}")   # uuid 이름이 아니면 무시
-    assert sa.run_once(runner=lambda t, c: pytest.fail("불리면 안 됨")) == {"done": 0, "failed": 0, "limited": False, "skipped": ""}
+    assert sa.run_once(runner=lambda p, sc, c: pytest.fail("불리면 안 됨")) == {"done": 0, "failed": 0, "limited": False, "skipped": ""}
 
 
 def test_parse_claude_output():
@@ -126,8 +167,9 @@ def test_parse_claude_output():
     lim = sa.parse(json.dumps({"is_error": True, "result": "Claude AI usage limit reached|1798000000"}), 1)
     assert not lim["ok"] and lim["limited"]
     assert not sa.parse("garbage", 1)["ok"]
-    args = sa.claude_args()
-    assert args[args.index("--tools") + 1] == "" and "--json-schema" in args and "--setting-sources" in args
+    args = sa.claude_args(sa.IMPROVE_SCHEMA)
+    assert args[args.index("--tools") + 1] == "" and "--setting-sources" in args
+    assert json.loads(args[args.index("--json-schema") + 1]) == sa.IMPROVE_SCHEMA
     assert "--allowedTools" not in args
 
 

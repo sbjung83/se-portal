@@ -168,7 +168,9 @@ async function openSshRecord(logId){
       <td class="mono">${x.dur >= 1 ? _recDur(x.dur) : '-'}</td>
     </tr>`).join('')}</tbody></table>`;
 }
-// 작업 분석 (2단계 — root 서비스 se-portal-sshana 가 Claude 로, 결과는 sshrec.ana_state). '대기·분석 중'이면 10초마다 다시 읽음
+// 작업 분석 (2단계 분석 → 3단계 더 나은 방법 — root 서비스 se-portal-sshana 가 Claude 로, 결과는 sshrec.ana_state).
+// '대기·분석 중'이면 10초마다 다시 읽음. 개선안만 다시 만드는 동안에도 분석 결과는 그대로 보임(a.result).
+const _REC_CONF_CLS = {'높음': 'b-green', '보통': 'b-gray', '낮음': 'b-amber'};
 function _recAnaDraw(logId, a, live){
   clearTimeout(_recPoll);
   const el = $('rec-ana');
@@ -176,12 +178,13 @@ function _recAnaDraw(logId, a, live){
   const ref = ns => (ns || []).map(n => `<a class="rec-ref" onclick="_recGo(${+n})">#${+n}</a>`).join(' ');
   const btn = (st === '' || st === '완료' || st === '실패') && !live
     ? `<button class="btn btn-sm" onclick="labRecAnalyze('${esc(logId)}')">${st ? '다시 분석' : '분석 요청'}</button>` : '';
-  const stTxt = st === '대기' ? (a.limited_until ? `Claude 사용 한도로 잠시 멈춤 — ${esc(a.limited_until.slice(11, 16))} 이후 이어서 분석합니다` : '분석을 기다리는 중 (1분 안에 시작)')
-    : st === '분석 중' ? '분석 중… (보통 1~3분, 창을 닫아도 계속됩니다)'
+  const stTxt = st === '대기' ? (a.limited_until ? `Claude 사용 한도로 잠시 멈춤 — ${esc(a.limited_until.slice(11, 16))} 이후 이어서 분석합니다`
+                                : r.ok ? '개선안을 다시 만들려고 기다리는 중 (1분 안에 시작)' : '분석을 기다리는 중 (1분 안에 시작)')
+    : st === '분석 중' ? (a.step === '개선안' ? '더 나은 방법을 찾는 중… (보통 1~3분, 창을 닫아도 계속됩니다)' : '무엇을 했는지 분석 중… (보통 1~3분, 창을 닫아도 계속됩니다)')
     : st === '실패' ? `분석하지 못했습니다: ${esc(r.error || '')}`
     : st === '' ? (live ? '접속 중 — 창을 닫으면 분석할 수 있습니다' : '이 작업이 무엇이었는지 Claude 가 정리합니다(명령·결과만 보냄, 비밀번호는 가려져 있음)') : '';
   let body = '';
-  if(st === '완료'){
+  if(r.ok && r.data){
     // cols = [[제목, 폭('' = 나머지)], …]
     const tbl = (cols, rows) => rows.length ? `<table class="dev-tbl rec-ana-tbl"><colgroup>${cols.map(c => `<col${c[1] ? ` style="width:${c[1]}"` : ''}>`).join('')}</colgroup>
       <thead><tr>${cols.map(c => `<th>${c[0]}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table>` : '';
@@ -194,7 +197,8 @@ function _recAnaDraw(logId, a, live){
       ${(x.problems || []).length ? '<div class="rec-ana-h">문제·재시도</div>' : ''}
       ${tbl([['문제', '30%'], ['원인', ''], ['처리', '26%'], ['명령', '96px']], (x.problems || []).map(p => `<tr><td>${esc(p.what)}</td><td>${esc(p.cause)}</td><td>${esc(p.handled)}</td><td class="rec-refs">${ref(p.cmds)}</td></tr>`))}
       ${(x.unclear || []).length ? `<div class="rec-ana-h">기록만으로는 알 수 없는 것</div><ul class="rec-ana-ul">${x.unclear.map(u => `<li>${esc(u)}</li>`).join('')}</ul>` : ''}
-      <div class="rec-ana-foot dev-muted">${esc(r.at || '')} 분석 · ${r.secs ? _recDur(r.secs) : ''} 걸림 · Claude 가 기록만 보고 판단한 것이라 틀릴 수 있습니다</div>`;
+      <div class="rec-ana-foot dev-muted">${esc(r.at || '')} 분석 · ${r.secs ? _recDur(r.secs) : ''} 걸림 · Claude 가 기록만 보고 판단한 것이라 틀릴 수 있습니다</div>`
+      + _recImproveHtml(logId, r, st, live, ref, tbl);
   }
   el.innerHTML = `<div class="rec-ana-head"><b>작업 분석</b>${st ? `<span class="badge ${_REC_ANA_CLS[st]}">${esc(st)}</span>` : ''}
       <span class="rec-ana-st">${stTxt}</span><span class="sp"></span>${btn}</div>${body}`;
@@ -203,9 +207,35 @@ function _recAnaDraw(logId, a, live){
     try { _recAnaDraw(logId, await _apiSend('GET', `/api/engineers/${ENG_ID}/lab/logs/${encodeURIComponent(logId)}/record/analysis`), false); } catch(e){}
   }, 10000);
 }
-async function labRecAnalyze(logId){
+// 3단계: 더 나은 방법 (제안 — 4단계에서 테스트 VM 으로 확인하기 전)
+function _recImproveHtml(logId, r, st, live, ref, tbl){
+  const busy = st === '대기' || st === '분석 중';
+  const again = !busy && !live ? `<button class="btn btn-sm" onclick="labRecAnalyze('${esc(logId)}', 'improve')">개선안 다시 만들기</button>` : '';
+  const head = (badge, txt) => `<div class="rec-ana-head rec-imp-head"><b>더 나은 방법</b>${badge}<span class="rec-ana-st">${txt}</span><span class="sp"></span>${again}</div>`;
+  if(!r.improve){
+    if(busy) return head('', '');
+    return head('<span class="badge b-red">못 만듦</span>', esc(r.improve_error || '아직 개선안이 없습니다 (예전 분석)'));
+  }
+  const m = r.improve, pre = t => t ? `<pre class="rec-imp-cmd">${esc(t)}</pre>` : '';
+  const nn = t => String(t || '').replace(/^\s*\d+\s*[.)]\s*/, '');      // Claude 가 제목에 붙인 번호는 떼고 화면 번호만
+  const items = (m.items || []).map((it, i) => `<tr>
+      <td><b>${i + 1}. ${esc(nn(it.title))}</b><div class="rec-imp-tags"><span class="badge b-gray">${esc(it.category)}</span><span class="badge ${_REC_CONF_CLS[it.confidence] || 'b-gray'}" title="Claude 가 스스로 매긴 확신 정도">확신 ${esc(it.confidence)}</span></div></td>
+      <td><div class="rec-imp-now"><em>지금</em> ${esc(it.now)} <span class="rec-refs">${ref(it.cmds)}</span></div>
+        <div><em class="rec-imp-k">바꾸면</em> ${esc(it.better)}</div>${pre(it.commands)}
+        <div class="rec-imp-why"><em class="rec-imp-k">좋은 점</em> ${esc(it.why)}</div>
+        ${it.risk ? `<div class="rec-imp-risk"><em class="rec-imp-k">주의</em> ${esc(it.risk)}</div>` : ''}</td>
+      <td class="rec-imp-verify">${esc(it.verify)}</td></tr>`);
+  const flow = (m.flow || []).map((f, i) => `<tr><td><b>${i + 1}. ${esc(nn(f.title))}</b></td><td>${pre(f.commands)}</td><td>${esc(f.check)}</td></tr>`);
+  return head(`<span class="badge ${m.verdict === '개선할 점 있음' ? 'b-blue' : 'b-green'}">${esc(m.verdict)}</span><span class="badge b-amber" title="4단계에서 테스트 VM 으로 실제로 돌려 확인하기 전입니다">제안 · 테스트 VM 확인 전</span>`, '')
+    + `<p class="rec-ana-sum">${esc(m.overview || '')}</p>`
+    + tbl([['개선', '24%'], ['지금 → 더 나은 방법', ''], ['테스트 VM 에서 확인하는 법', '24%']], items)
+    + (flow.length ? `<details class="rec-imp-flow"><summary>개선을 반영한 전체 작업 순서 (${flow.length}단계) — 작업계획서의 바탕</summary>
+        ${tbl([['순서', '22%'], ['명령', ''], ['확인', '26%']], flow)}</details>` : '')
+    + `<div class="rec-ana-foot dev-muted">${esc(r.improve_at || '')} · ${r.improve_secs ? _recDur(r.improve_secs) : ''} 걸림 · 실제로 돌려 보기 전 제안이라 OS·버전에 따라 다를 수 있습니다</div>`;
+}
+async function labRecAnalyze(logId, part){
   let r;
-  try { r = await _apiSend('POST', `/api/engineers/${ENG_ID}/lab/logs/${encodeURIComponent(logId)}/record/analyze`); }
+  try { r = await _apiSend('POST', `/api/engineers/${ENG_ID}/lab/logs/${encodeURIComponent(logId)}/record/analyze${part ? '?part=' + part : ''}`); }
   catch(e){ toast(e.message); return; }
   if(r.msg) toast(r.msg);
   _recAnaDraw(logId, await _apiSend('GET', `/api/engineers/${ENG_ID}/lab/logs/${encodeURIComponent(logId)}/record/analysis`), false);

@@ -786,7 +786,12 @@ def test_ssh_record_button_and_timeline(page):
             "title": "패키지 업데이트와 hosts 수정", "summary": "dnf 로 업데이트하고 hosts 를 고쳤다.", "result": "성공", "result_reason": "#3 Complete",
             "steps": [{"title": "업데이트", "detail": "dnf -y update", "cmds": [3], "status": "성공"}],
             "changes": [{"kind": "설정 파일", "target": "/etc/hosts", "detail": "vi 로 수정 — 내용은 기록에서 읽지 못함", "cmds": [4]}],
-            "problems": [], "unclear": ["hosts 에 무엇을 넣었는지"]}}}}
+            "problems": [], "unclear": ["hosts 에 무엇을 넣었는지"]},
+            "improve_at": "2026-12-23 10:23:00", "improve_secs": 60, "improve": {
+                "verdict": "개선할 점 있음", "overview": "고치기 전에 백업을 남긴다.",
+                "items": [{"title": "hosts 백업 후 수정", "category": "안전성", "now": "vi 로 바로 수정", "cmds": [4], "better": "cp 로 백업",
+                           "commands": "cp -a /etc/hosts /etc/hosts.bak", "why": "되돌릴 수 있음", "risk": "", "verify": "ls /etc/hosts.bak", "confidence": "높음"}],
+                "flow": [{"title": "백업", "commands": "cp -a /etc/hosts /etc/hosts.bak", "check": "ls"}]}}}}
     log["rec"]["ana"] = "완료"
     page.route(re.compile(r".*/lab/logs$"), lambda r: r.fulfill(json=[log]))
     page.route(re.compile(r".*/lab/logs/L1/record$"), lambda r: r.fulfill(json=tl))
@@ -808,11 +813,14 @@ def test_ssh_record_button_and_timeline(page):
     assert page.get_attribute("#rec-dl-text", "href").endswith("/lab/logs/L1/record/file?fmt=text")
     ana = page.inner_text("#rec-ana")                       # 작업 분석(2단계) 결과
     assert "패키지 업데이트와 hosts 수정" in ana and "/etc/hosts" in ana and "hosts 에 무엇을" in ana and "다시 분석" in ana
+    assert "더 나은 방법" in ana and "hosts 백업 후 수정" in ana and "cp -a /etc/hosts /etc/hosts.bak" in ana and "테스트 VM 확인 전" in ana
+    page.click("#rec-ana .rec-imp-flow summary")
+    assert page.is_visible("#rec-ana .rec-imp-flow table")
     page.click("#rec-ana .rec-ref >> text=#4")              # 명령 번호 → 표의 그 줄로
     page.wait_for_function("() => $('rec-row-4').classList.contains('rec-hit')")
     page.route(re.compile(r".*/record/analyze$"), lambda r: r.fulfill(json={"ok": True, "state": "대기"}))
     page.route(re.compile(r".*/record/analysis$"), lambda r: r.fulfill(json={"state": "대기", "result": None, "limited_until": ""}))
-    page.click("#rec-ana button")
+    page.click("#rec-ana .rec-ana-head:first-child button")      # [다시 분석]
     page.wait_for_function("() => $('rec-ana').innerText.includes('기다리는 중')")
     page.unroute(re.compile(r".*/record/analyze$")); page.unroute(re.compile(r".*/record/analysis$"))
     page.unroute(re.compile(r".*/lab/logs$")); page.unroute(re.compile(r".*/lab/logs/L1/record$"))

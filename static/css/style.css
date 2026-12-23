@@ -2169,6 +2169,17 @@ td,.wk-time,.dash-range,.dp-pct{font-variant-numeric:tabular-nums}
 .rec-no{color:var(--slate-500)}
 .rec-tbl tr.rec-hit td{animation:recHit 2s ease}
 @keyframes recHit{0%,40%{background:var(--blue-100)}100%{background:transparent}}
+/* 3단계 더 나은 방법 (작업 기록 창 — 15-lab.js _recImproveHtml) */
+.rec-imp-head{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
+.rec-imp-tags{display:flex;gap:4px;flex-wrap:wrap;margin-top:4px}
+.rec-imp-now{color:var(--slate-600);margin-bottom:4px}
+.rec-imp-now em,.rec-imp-k{font-style:normal;font-weight:600;color:var(--slate-700);margin-right:4px}
+.rec-imp-cmd{margin:4px 0;padding:6px 8px;background:var(--slate-50);border:1px solid var(--line);font-family:'SF Mono','Fira Code',monospace;font-size:11.5px;line-height:1.45;white-space:pre-wrap;word-break:break-all;color:var(--slate-800)}
+.rec-imp-why{margin-top:4px}
+.rec-imp-risk{margin-top:2px;color:var(--amber-700)}
+.rec-imp-verify{font-size:12.5px;color:var(--slate-700)}
+.rec-imp-flow{margin-top:8px}
+.rec-imp-flow summary{cursor:pointer;font-weight:600;font-size:12.5px;color:var(--slate-700)}
 .cl-panel,.cl-toolbar,.cl-sum,.pj-summary,#dash-metrics,.sm-months,.sh-month,.sh-head,.dv-panel,.dv-cats,.lic-card,
 .pj-gantt,.pj-logs,.pj-upbar,.pj-info,.pjo-card,.pjf .pjf-sec,.san-bar,.dh-info,.idoc-body,.tn-body,.kb-week,.dev-wrap,
 #page-dashboard .dash-list,.card,.dash-card,#page-dashboard .dash-card,.ov-card{border-radius:0;border-color:var(--line-strong);box-shadow:none}

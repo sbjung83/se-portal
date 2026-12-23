@@ -246,8 +246,9 @@ def get_record_analysis(eng_id: str, log_id: str, db: Session = Depends(get_db))
 
 
 @router.post("/logs/{log_id}/record/analyze")
-def analyze_record(eng_id: str, log_id: str, db: Session = Depends(get_db)):
-    """작업 분석(2단계) 요청 — 창을 닫은 뒤에도, 실패했을 때 다시. 아직 접속 중이면 표시만 하고 끝날 때 요청(remote._rec_end)."""
+def analyze_record(eng_id: str, log_id: str, part: str = "all", db: Session = Depends(get_db)):
+    """작업 분석 요청(2단계 분석 → 3단계 개선안) — 창을 닫은 뒤에도, 실패했을 때 다시. 아직 접속 중이면 표시만 하고 끝날 때 요청.
+    part=improve = 분석은 그대로 두고 개선안만 다시."""
     r, _ = _record(eng_id, log_id, db)
     st = sshrec.ana_state(log_id)["state"]
     if st in ("대기", "분석 중"):
@@ -257,7 +258,7 @@ def analyze_record(eng_id: str, log_id: str, db: Session = Depends(get_db)):
     log = db.query(LabAccessLog).filter(LabAccessLog.id == log_id).first()
     if log and log.result == "접속 중":
         return {"ok": True, "state": "", "msg": "접속이 끝나면 분석을 시작합니다"}
-    why = sshrec.queue_for(db, r)
+    why = sshrec.queue_for(db, r, only_improve=(part == "improve"))
     if why:
         raise HTTPException(400, why)
     return {"ok": True, "state": sshrec.ana_state(log_id)["state"]}
