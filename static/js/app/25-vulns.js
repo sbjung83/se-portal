@@ -122,6 +122,9 @@ function openVuln(id){
 }
 async function saveVuln(){
   const a = _vulCur; if(!a) return;
+  // '미확인'은 확인 기록을 지우는 것이라 메모도 함께 없어진다 — 예전에는 말없이 지워짐
+  if(!$('vu-status').value && $('vu-memo').value.trim()
+     && !confirm('확인 상태가 \'미확인\'이면 메모는 저장되지 않고 지워집니다.\n메모를 남기려면 상태를 고른 뒤 저장하세요.\n\n메모 없이 미확인으로 저장할까요?')) return;
   try {
     await _apiSend('PUT', `/api/engineers/${ENG_ID}/vulns/${encodeURIComponent(a.id)}/check`, {status: $('vu-status').value, memo: $('vu-memo').value});
     closeModal('modal-vuln'); toast('저장했습니다'); renderVulns();
@@ -193,10 +196,13 @@ async function vulPopRest(){
   if($('page-dashboard').classList.contains('active')) loadTodos();
 }
 async function vulPopOpen(id){
-  if(!_vul || !_vul.items.some(a => a.id === id)){
-    try { _vul = await _apiSend('GET', `/api/engineers/${ENG_ID}/vulns?days=365`); } catch(e){ toast(e.message); return; }
+  // To Do 의 '조치 필요'는 기간 제한이 없어 1년 넘은 권고도 온다 — 1년 안에 없으면 최대 기간(10년)으로 한 번 더
+  for(const days of [365, 3650]){
+    if(_vul && _vul.items.some(a => a.id === id)) break;
+    try { _vul = await _apiSend('GET', `/api/engineers/${ENG_ID}/vulns?days=${days}`); } catch(e){ toast(e.message); return; }
     _vul.items.forEach(a => { a._devs = _vulDevs(a); });
   }
+  if(!_vul.items.some(a => a.id === id)){ toast('보안 권고를 찾을 수 없습니다'); return; }
   openVuln(id);                       // 확인 상태 창이 팝업 위에 열림, 저장하면 팝업 목록도 다시 읽음
 }
 function vulPopGo(){

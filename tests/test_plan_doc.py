@@ -95,3 +95,16 @@ def test_excel_points_to_attached_doc(db, eng, make_site):
     ws = _build_work_plan_workbook(p, "엔지니어", []).active
     text = "\n".join(str(c.value) for row in ws.iter_rows() for c in row if c.value is not None)
     assert "숨긴 줄" in text and "작업계획서_v2.docx" not in text
+
+
+def test_excel_keeps_lines_starting_with_equals(db, eng, make_site):
+    """'=' 로 시작하는 줄(CLI 출력 '=====' 등)은 계산식이 아닌 글자로 — 계산식이면 엑셀이 복구 안내 후 빈칸으로 만들었음."""
+    import io
+    from openpyxl import load_workbook
+    p = database.new_workplan(db, eng.id, "패치", "2026-12-16T10:00", site="가나병원", id="wp-eq",
+                              mop_content='[{"task":"=== 확인 ===","detail":"=SUM(A1)","time":"","worker":""}]')
+    db.commit()
+    buf = io.BytesIO(); _build_work_plan_workbook(p, "엔지니어", []).save(buf)
+    ws = load_workbook(io.BytesIO(buf.getvalue())).active
+    cells = [c for row in ws.iter_rows() for c in row if isinstance(c.value, str) and c.value.startswith("=")]
+    assert {c.value for c in cells} >= {"=== 확인 ===", "=SUM(A1)"} and all(c.data_type == "s" for c in cells)

@@ -24,7 +24,7 @@ import support
 import secure_store
 from database import get_db, NotifySetting, Engineer, Site, Device, Schedule, WorkPlan, Incident, Issue, VulnIssue, last_day
 from routers.technotes import support_only
-from routers.remote import blocked_target
+from routers.remote import blocked_target, resolve_target
 
 router = APIRouter(prefix="/api/engineers/{eng_id}/notify", tags=["notify"])
 
@@ -267,12 +267,18 @@ def send(url: str, title: str, sections: list, mention: str = ""):
     u = urlparse(url)
     if u.scheme != "https" or not u.hostname:
         raise HTTPException(400, detail="웹훅 주소는 https:// 로 시작해야 합니다")
-    why = blocked_target(u.hostname)
+    # 이름을 한 번만 풀어 검사한 IP 로 접속(Host·SNI·인증서 확인은 원래 이름) — 예전에는 검사와 전송이 따로 이름을 풀어
+    # 그 사이 DNS 답을 바꾸면(재바인딩) 막아 둔 서버 내부 주소로 보낼 수 있었음 (remote.resolve_target 과 같은 방식)
+    ip, why = resolve_target(u.hostname)
     if why:
         raise HTTPException(400, detail=why)
+    hp = f"[{ip}]" if ":" in ip else ip
+    pinned = u._replace(netloc=f"{hp}:{u.port}" if u.port else hp).geturl()
     try:
-        r = httpx.post(url, json=_render(title, sections, hook_kind(url), mention), timeout=15,
-                       headers={"User-Agent": "SE-Portal-Notify/1.0"})
+        with httpx.Client(timeout=15) as cl:          # httpx.post 는 extensions 를 못 받음 → Client.request
+            r = cl.request("POST", pinned, json=_render(title, sections, hook_kind(url), mention),
+                           headers={"User-Agent": "SE-Portal-Notify/1.0", "Host": u.netloc.rsplit("@", 1)[-1]},
+                           extensions={"sni_hostname": u.hostname})
     except httpx.HTTPError as e:
         raise HTTPException(400, detail=f"웹훅으로 보내지 못했습니다: {type(e).__name__}")
     if r.status_code >= 300:

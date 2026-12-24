@@ -170,17 +170,22 @@ class NasDav:
     def _url(self, parts):
         return self.base + "/" + "/".join(quote(p) for p in self.dir + list(parts))
 
+    def _req(self, method, url, **kw):
+        """NAS 에 닿지 못한 오류(httpx — 연결 거부·시간 초과·DNS)도 RuntimeError 로 — 예전에는 처리되지 않아 '서버 오류' 500."""
+        try: return self.cl.request(method, url, **kw)
+        except httpx.HTTPError as e: raise RuntimeError(f"NAS 에 접속하지 못했습니다 ({type(e).__name__}) — NAS 주소·전원 확인")
+
     def _ok(self, r, what):
         if r.status_code == 401: raise RuntimeError("NAS 로그인 실패 (아이디·앱 비밀번호 확인)")
         if r.status_code >= 400: raise RuntimeError(f"NAS {what} 실패 ({r.status_code})")
         return r
 
     def check(self):
-        self._ok(self.cl.request("PROPFIND", self.base + "/", headers={"Depth": "0"}), "접속")
+        self._ok(self._req("PROPFIND", self.base + "/", headers={"Depth": "0"}), "접속")
 
     def tree(self, parts):
         """parts 폴더 아래 모든 파일 [{parts(그 폴더 기준), size, modified}] — 폴더가 없으면 빈 목록."""
-        r = self.cl.request("PROPFIND", self._url(parts) + "/", headers={"Depth": "infinity"})
+        r = self._req("PROPFIND", self._url(parts) + "/", headers={"Depth": "infinity"})
         if r.status_code == 404: return []
         self._ok(r, "목록 읽기")
         pre = unquote(self.root_path) + "/" + "/".join(self.dir + list(parts)) + "/"   # Nextcloud 는 %ec 처럼 소문자로 줌 → 풀어서 비교
@@ -199,19 +204,27 @@ class NasDav:
         return out
 
     def get(self, parts) -> bytes:
-        return self._ok(self.cl.get(self._url(parts)), "파일 읽기").content
+        return self._ok(self._req("GET", self._url(parts)), "파일 읽기").content
 
     def put(self, parts, data: bytes) -> str:
         for i in range(1, len(self.dir) + len(parts)):            # 폴더를 차례로 만든다 (있으면 405)
             full = (self.dir + list(parts))[:i]
-            r = self.cl.request("MKCOL", self.base + "/" + "/".join(quote(p) for p in full))
+            r = self._req("MKCOL", self.base + "/" + "/".join(quote(p) for p in full))
             if r.status_code not in (201, 405): self._ok(r, "폴더 만들기"); raise RuntimeError(f"NAS 폴더 만들기 실패 ({r.status_code})")
-        self._ok(self.cl.put(self._url(parts), content=data), "저장")
+        self._ok(self._req("PUT", self._url(parts), content=data), "저장")
         return "/".join(self.dir + list(parts))
 
     def delete(self, parts):
-        r = self.cl.request("DELETE", self._url(parts))
+        r = self._req("DELETE", self._url(parts))
         if r.status_code != 404: self._ok(r, "삭제")
+
+    def move(self, src, dst) -> bool:
+        """폴더·파일 옮기기(WebDAV MOVE, 덮어쓰지 않음). 원래 것이 없으면 False."""
+        r = self._req("MOVE", self._url(src), headers={"Destination": self._url(dst), "Overwrite": "F"})
+        if r.status_code == 404: return False
+        if r.status_code == 412: raise RuntimeError("NAS 에 새 이름의 폴더가 이미 있습니다")
+        self._ok(r, "폴더 이름 바꾸기")
+        return True
 
     def close(self): self.cl.close()
 
@@ -233,6 +246,20 @@ def open_share(st: ScanSetting, db: Session = None):
 def open_nas(st: ScanSetting):
     if not st or not (st.nas_url and st.nas_user and st.nas_password): return None
     return NasDav(st.nas_url, st.nas_user, secure_store.decrypt(st.nas_password), st.nas_dir)
+
+
+def rename_site_dir(db, eng_id: str, old: str, new: str) -> str:
+    """사이트 이름이 바뀌면 NAS 의 사이트 폴더도 옮긴다(폴더 이름 = site_dir(사이트 이름) — 안 옮기면 점검표 탭이
+    새 이름 폴더를 읽어 그동안 모은 점검표가 사라진 것처럼 보였음). 못 옮기면 안내 글(이름 바꾸기는 그대로)."""
+    a, b = site_dir(old), site_dir(new)
+    if a == b: return ""
+    nas = open_nas(_setting(db, eng_id))
+    if not nas: return ""
+    try:
+        nas.move([a], [b]); return ""
+    except RuntimeError as e:
+        return f"NAS 점검표 폴더 '{a}' 를 '{b}' 로 옮기지 못했습니다 ({e}) — NAS 에서 폴더 이름을 직접 바꿔 주세요"
+    finally: nas.close()
 
 
 # ── NAS 점검표 다루기 ───────────────────────────────────

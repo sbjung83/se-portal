@@ -97,7 +97,7 @@ def test_request_then_root_analyzes(db, eng):
     assert [x[1] for x in seen] == [sa.PLAN_SCHEMA] and sshrec.ana_state(LID)["result"]["improve"]["items"]
     assert next(x for x in lab.list_logs(eng.id, db=db) if x["id"] == LID)["rec"]["ana"] == "완료"
     lab.analyze_record(eng.id, LID, db=db)                       # 다시 분석
-    assert sshrec.ana_state(LID) == {"state": "대기", "step": "", "result": None, "limited_until": ""}
+    assert sshrec.ana_state(LID) == {"state": "대기", "step": "", "since": "", "result": None, "limited_until": ""}
     with pytest.raises(HTTPException):                           # 남의 기록
         lab.analyze_record("someone", LID, db=db)
 

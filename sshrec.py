@@ -364,7 +364,7 @@ def ana_state(log_id: str) -> dict:
     """{'state': ''|'대기'|'분석 중'|'완료'|'실패', 'step': 도는 단계('분석'|'개선안'), 'result': 결과 JSON|None, 'limited_until': ''}
     result 는 대기·분석 중에도 있으면 준다(개선안만 다시 만드는 동안 분석 결과를 계속 보여 줌)."""
     d = ana_dir()
-    st = {"state": "", "step": "", "result": None, "limited_until": ""}
+    st = {"state": "", "step": "", "since": "", "result": None, "limited_until": ""}
     if not _ID.match(log_id or ""):
         return st
     try:
@@ -382,7 +382,8 @@ def ana_state(log_id: str) -> dict:
         st["result"] = None
     try:
         with open(os.path.join(d, f"{log_id}.running"), encoding="utf-8") as f:
-            st["step"] = str(json.load(f).get("step") or "")
+            run = json.load(f)
+        st["step"], st["since"] = str(run.get("step") or ""), str(run.get("since") or "")   # since = 그 단계 시작 시각
         st["state"] = "분석 중"
     except (OSError, ValueError, AttributeError):
         if os.path.exists(os.path.join(d, "queue", f"{log_id}.json")):
@@ -398,7 +399,8 @@ def verify_path(log_id: str) -> str:
 def drop_analysis(log_id: str):
     if not _ID.match(log_id or ""):
         return
-    for p in (os.path.join(ana_dir(), "queue", f"{log_id}.json"), os.path.join(ana_dir(), f"{log_id}.json"), verify_path(log_id)):
+    for p in (os.path.join(ana_dir(), "queue", f"{log_id}.json"), os.path.join(ana_dir(), f"{log_id}.json"), verify_path(log_id),
+              os.path.join(ana_dir(), f"{log_id}.notified")):
         try:
             os.remove(p)
         except OSError:

@@ -2,7 +2,7 @@
 NAS 가 유일한 저장소 — 포털 DB 에는 점검표 줄이 생기지 않는다."""
 import io, json, types
 from datetime import datetime, timedelta
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 import pytest
 from fastapi import HTTPException
@@ -211,3 +211,40 @@ def test_nas_tree_parses_nextcloud_xml(monkeypatch):
     nas = types.SimpleNamespace(tree=lambda parts: got)
     files = cs.site_files(nas, "가나 병원")
     assert files[0]["path"] == "2026/12월/가나_12_점검표.pdf" and files[0]["period"] == "2026-12"
+
+
+def test_nas_unreachable_is_explained(db, eng, make_site, monkeypatch):
+    """NAS 에 닿지 못하면(httpx 오류) 이유를 알려 줌 — 예전에는 처리되지 않아 '서버 오류' 500."""
+    import httpx
+    from fastapi import HTTPException
+    n = cs.NasDav("http://nas.example:8080", "user1", "pw", "점검표")
+    def boom(*a, **k): raise httpx.ConnectError("refused")
+    monkeypatch.setattr(n.cl, "request", boom)
+    monkeypatch.setattr(cs, "open_nas", lambda st: n)
+    s = make_site("가나병원")
+    with pytest.raises(HTTPException) as ei:
+        cs.get_check(eng.id, s.id, "2026/12월/a.pdf", db=db)
+    assert ei.value.status_code == 502 and "접속하지 못했습니다" in ei.value.detail
+    assert "접속하지 못했습니다" in cs.list_checks(eng.id, s.id, db=db)["error"]
+
+
+def test_site_rename_moves_nas_folder(db, eng, make_site, monkeypatch):
+    """사이트 이름을 바꾸면 NAS 사이트 폴더도 MOVE — 못 옮기면 nas_warning (이름 바꾸기는 그대로)."""
+    from routers import sites
+    n = cs.NasDav("http://nas.example:8080", "user1", "pw", "점검표")
+    calls, code = [], {"v": 201}
+    def req(method, url, **kw):
+        calls.append((method, unquote(url), unquote(kw.get("headers", {}).get("Destination", ""))))
+        return types.SimpleNamespace(status_code=code["v"])
+    monkeypatch.setattr(n.cl, "request", req)
+    monkeypatch.setattr(cs, "open_nas", lambda st: n)
+    s = make_site("가나병원")
+    r = sites.update_site(eng.id, s.id, sites.SiteUpdate(name="가나병원 본원"), db)
+    assert r["name"] == "가나병원 본원" and not r["nas_warning"]
+    assert calls == [("MOVE", "http://nas.example:8080/remote.php/dav/files/user1/점검표/가나병원",
+                      "http://nas.example:8080/remote.php/dav/files/user1/점검표/가나병원 본원")]
+    code["v"] = 412
+    r = sites.update_site(eng.id, s.id, sites.SiteUpdate(name="가나"), db)
+    assert r["name"] == "가나" and "이미 있습니다" in r["nas_warning"]
+    calls.clear()
+    assert "nas_warning" not in sites.update_site(eng.id, s.id, sites.SiteUpdate(memo="x"), db) and not calls

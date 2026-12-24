@@ -165,10 +165,15 @@ def update_site(eng_id: str, site_id: str, data: SiteUpdate, db: Session = Depen
         dup = db.query(Site).filter(Site.engineer_id == eng_id, Site.name == upd["name"], Site.id != site_id).first()
         if dup:
             raise HTTPException(400, detail="같은 이름의 사이트가 이미 있습니다")
+    old_name = site.name
     for k, v in upd.items():
         setattr(site, k, v)
     db.commit()
-    return _site_dict(site)
+    out = _site_dict(site)
+    if site.name != old_name:                    # NAS 점검표 폴더도 새 이름으로 (routers/checkscan.py)
+        from routers import checkscan
+        out["nas_warning"] = checkscan.rename_site_dir(db, eng_id, old_name, site.name)
+    return out
 
 @router.get("/{site_id}/summary")
 def site_delete_summary(eng_id: str, site_id: str, db: Session = Depends(get_db)):

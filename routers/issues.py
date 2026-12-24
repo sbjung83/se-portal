@@ -49,6 +49,7 @@ def create_issue(eng_id: str, data: IssueIn, db: Session = Depends(get_db)):
     return _iss_dict(iss, db)
 
 class IssueUpdate(BaseModel):
+    site_id:  Optional[str] = None      # 수정 창에서 사이트를 바꿈 — 예전에는 칸이 없어 말없이 무시되고 '저장됨'으로 보였음
     title:    Optional[str] = None
     body:     Optional[str] = None
     severity: Optional[str] = None
@@ -58,6 +59,9 @@ class IssueUpdate(BaseModel):
 def update_issue(eng_id: str, iss_id: str, data: IssueUpdate, db: Session = Depends(get_db)):
     iss = db.query(Issue).filter(Issue.id == iss_id, Issue.engineer_id == eng_id).first()
     if not iss: raise HTTPException(404)
+    if data.site_id and data.site_id != iss.site_id and \
+            not db.query(Site).filter(Site.id == data.site_id, Site.engineer_id == eng_id).first():
+        raise HTTPException(400, detail="사이트를 찾을 수 없습니다")     # 등록과 같이 본인 사이트만
     for k, v in _check(data.dict(exclude_none=True)).items():
         setattr(iss, k, v)
     db.commit()

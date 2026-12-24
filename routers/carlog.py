@@ -111,12 +111,18 @@ def _trips(eng_id: str, ym: str, db: Session) -> list:
 
 
 def _prev_end(eng_id: str, ym: str, db: Session) -> Optional[int]:
-    """바로 앞 달(기록이 있는 가장 가까운 달)의 마지막 도착 km."""
-    m = (db.query(CarMonth).filter(CarMonth.engineer_id == eng_id, CarMonth.ym < ym, CarMonth.start_km.isnot(None))
-         .order_by(CarMonth.ym.desc()).first())
-    if not m:
-        return None
-    return m.start_km + sum(t.km or 0 for t in _trips(eng_id, m.ym, db))
+    """바로 앞 달(기록이 있는 가장 가까운 달)의 마지막 도착 km. 앞 달의 첫 km 가 비었으면(자동 계산 없이 거리만 넣은 달)
+    더 앞 달의 첫 km 에서 그 사이 모든 달의 거리를 이어 붙인다 — 예전에는 첫 km 가 저장된 달만 찾아 사이 달의 거리를 빠뜨렸음."""
+    starts = {m.ym: m.start_km for m in db.query(CarMonth).filter(CarMonth.engineer_id == eng_id, CarMonth.ym < ym).all()}
+    kms = {}
+    for t in db.query(CarTrip).filter(CarTrip.engineer_id == eng_id, CarTrip.trip_date < ym).all():
+        kms[t.trip_date[:7]] = kms.get(t.trip_date[:7], 0) + (t.km or 0)
+    total = 0
+    for m in sorted(set(kms) | {k for k, v in starts.items() if v is not None}, reverse=True):
+        total += kms.get(m, 0)
+        if starts.get(m) is not None:
+            return starts[m] + total
+    return None
 
 
 def _import(eng_id: str, ym: str, db: Session) -> int:

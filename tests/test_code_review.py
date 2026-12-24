@@ -99,3 +99,26 @@ def test_run_lock(tmp_path, monkeypatch):
     again = cr.run_lock()
     assert again is not None
     again.close()
+
+
+def test_full_review_moves_on_after_failed_area(monkeypatch):
+    """한 영역이 실패해도 다음 영역으로 — 예전에는 차례를 안 넘겨 같은 영역을 최대 14번 다시 돌림. 다음 주는 실패한 영역부터."""
+    from datetime import datetime, timedelta
+    state = {"full_idx": 2}
+    seen = []
+    monkeypatch.setattr(cr, "load_state", lambda *a: state)
+    monkeypatch.setattr(cr, "save_state", lambda s, *a: None)
+    monkeypatch.setattr(cr, "read_usage", lambda: {"session": 1, "week": 1, "session_reset": None,
+                                                   "week_reset": datetime.now() + timedelta(days=3)})
+    monkeypatch.setattr(cr, "full_step", lambda u, now: "go")
+    monkeypatch.setattr(cr, "slack_say", lambda *a, **k: "t")
+    monkeypatch.setattr(cr, "write_log", lambda **k: None)
+    monkeypatch.setattr(cr, "remember", lambda *a: None)
+    def one(kind, area, today, thread=None, tag=""):
+        seen.append(area[0])
+        ok = area[0] != cr.AREA_KEYS[3]                                  # 네 번째 영역만 실패
+        return {"ok": ok, "limited": False, "report": "요약: 높음 0 · 보통 0 · 낮음 0"}
+    monkeypatch.setattr(cr, "review_one", one)
+    cr.full_review(False)
+    assert len(seen) == len(cr.AREAS) and len(set(seen)) == len(cr.AREAS)   # 모든 영역을 한 번씩
+    assert state["full_idx"] == 3                                           # 다음 주는 실패한 영역부터

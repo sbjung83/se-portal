@@ -44,3 +44,15 @@ def test_distribute_chuncheon_by_site_location(db, eng, make_site):
     with pytest.raises(HTTPException) as e:                # 5줄로는 최대 120×3 + 300×2 = 960km
         carlog.distribute(eng.id, carlog.DistributeIn(month="2026-11", start_km=10000, end_km=11000), db)
     assert "620~960km" in e.value.detail and "더 넣" in e.value.detail
+
+
+def test_prev_end_through_month_without_start_km(db, eng):
+    """[자동 계산] 없이 거리만 넣은 달(첫 km 없음)도 이어 붙인다 — 예전에는 그 달을 건너뛰어 10월 끝 km 를 12월이 받았음."""
+    from database import CarMonth
+    db.add(CarMonth(id="m10", engineer_id=eng.id, ym="2026-10", start_km=10000))
+    for i, (d, km) in enumerate([("2026-10-05", 100), ("2026-11-03", 70), ("2026-11-20", 30)]):
+        db.add(CarTrip(id=f"p{i}", engineer_id=eng.id, trip_date=d, purpose="가나병원", km=km, created_at=d + " 00:00:00"))
+    db.commit()
+    assert carlog._prev_end(eng.id, "2026-12", db) == 10200      # 10월 10000+100 → 11월 +100
+    assert carlog._prev_end(eng.id, "2026-11", db) == 10100
+    assert carlog._prev_end(eng.id, "2026-10", db) is None

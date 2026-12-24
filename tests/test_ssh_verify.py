@@ -110,7 +110,10 @@ def test_verify_flow_vm_run_judge(db, eng):
     q = json.load(open(os.path.join(sshrec.ana_dir(), "queue", LID + ".json"), encoding="utf-8"))
     assert q["mode"] == "manual" and q["prev"]["judge"] == JUDGE
     seen.clear()
-    sa.run_once(runner=lambda p, sc, c: seen.append((p, sc)) or {"ok": True, "data": MAN, "limited": False, "cost": 0.1})
+    during = []          # 매뉴얼을 만드는 동안에도 확인은 '완료' (예전에는 '판정 중'으로 되돌아가 결과 표가 사라졌음)
+    sa.run_once(runner=lambda p, sc, c: during.append(sshverify.state(LID)["state"]) or seen.append((p, sc))
+                or {"ok": True, "data": MAN, "limited": False, "cost": 0.1})
+    assert during == ["완료"]
     assert [x[1] for x in seen] == [sa.MANUAL_SCHEMA] and "S1 Available" in seen[0][0] and "OS: Rocky Linux 9" in seen[0][0]
     a = lab.get_record_analysis(eng.id, LID, db=db)
     assert a["result"]["manual"] == MAN and a["result"]["judge"] == JUDGE and a["verify"]["state"] == "완료"
@@ -269,3 +272,46 @@ def test_restart_finishes_open_records(db, eng):
     a, b = (db.get(SshRecord, i) for i in ids)
     assert a.size > 0 and b.size > 0 and db.get(LabAccessLog, ids[0]).result == "종료 (서비스 재시작)"
     assert sshrec.ana_state(ids[0])["state"] == "대기" and sshrec.ana_state(ids[1])["state"] == ""
+
+
+def test_progress_and_done_notice(db, eng):
+    """진행 한 줄(접속 기록 배지)과 끝날 때만 슬랙 DM — 같은 결과로 두 번 안 보냄, 도는 중엔 안 보냄, 예전 결과는 조용히 기록만."""
+    from datetime import datetime, timedelta
+    _setup(db, eng)
+    log = db.get(LabAccessLog, LID)
+    a = lab._ana(LID)
+    assert a["prog"] == {"text": "확인 계획 나옴", "cls": "b-green", "busy": False}
+    assert lab._log_dict(log, recs={LID: db.get(SshRecord, LID)})["rec"]["prog"]["text"] == "확인 계획 나옴"
+    assert sshverify.progress({}, live=True, ask=True)["text"] == "창을 닫으면 분석 시작"
+    assert sshverify.progress({}, live=True, ask=False) == {}
+    run = {"state": "분석 중", "step": "개선안", "since": "2026-12-24 08:00:00"}
+    assert sshverify.progress(run, now=datetime(2026, 12, 24, 8, 3))["text"] == "분석 중 · 더 나은 방법 (3분째)"
+    assert sshverify.progress({"state": "", "verify": {"state": "실행 중", "steps": [{"status": "성공"}, {"status": "실행 중"}]}})["text"] == "확인 실행 중 1/2"
+
+    sent = []
+    send = lambda db_, eid, text: sent.append((eid, text)) or True
+    assert sshverify.notify_tick(db, send=send) == 1                  # 막 끝난 결과 → 한 번
+    assert sent[0][0] == eng.id and "확인 계획 나옴" in sent[0][1] and "httpd 설치" in sent[0][1] and "확인 계획 2단계" in sent[0][1]
+    assert sshverify.notify_tick(db, send=send) == 0                  # 같은 결과로 다시 안 보냄
+
+    lab.verify_record(eng.id, LID, db=db)                             # 확인 시작(도는 중) → 안 보냄
+    assert sshverify.notify_tick(db, send=send) == 0 and len(sent) == 1
+    d = sshverify.load(LID); d["state"], d["error"] = "실패", "확인용 VM 을 만들지 못했습니다"; sshverify.save(LID, d)
+    assert sshverify.notify_tick(db, send=send) == 1 and "확인 실패" in sent[-1][1] and "만들지 못했습니다" in sent[-1][1]
+
+    assert sshverify.notify_tick(db, send=lambda *x: None) == 0       # 봇 미연결이면 기록 안 하고 다음에 다시
+    os.remove(os.path.join(sshrec.ana_dir(), LID + ".notified"))      # 알림 기록이 없는데 결과가 오래됨(기능 넣기 전) → 안 보냄
+    assert sshverify.notify_tick(db, send=send, now=datetime.now() + timedelta(hours=1)) == 0
+    assert os.path.exists(os.path.join(sshrec.ana_dir(), LID + ".notified"))
+
+
+def test_dm_engineer(db, eng):
+    import slackbot
+    from database import User
+    class Web:
+        def __init__(s): s.sent = []
+        def chat_postMessage(s, **k): s.sent.append(k)
+    w = Web()
+    assert slackbot.dm_engineer(db, eng.id, "x", web=w) is False      # 슬랙 멤버 ID 없음
+    db.add(User(id="u1", username="u1", password="x", engineer_id=eng.id, approved=True, slack_id="U123")); db.commit()
+    assert slackbot.dm_engineer(db, eng.id, "끝", web=w) is True and w.sent == [{"channel": "U123", "text": "끝"}]

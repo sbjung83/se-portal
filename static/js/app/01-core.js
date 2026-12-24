@@ -137,8 +137,10 @@ async function doLogin(){
   $('login-err').style.color='';
   if(!username||!password){$('login-err').textContent='아이디와 비밀번호를 입력해주세요';return}
   let r;
+  // api.post 는 서버가 거절(4xx)해도 오류를 던진다 — 비밀번호 틀림·잠김·승인 대기 이유를 그대로 보여 줌.
+  // 응답 자체가 없을 때(fetch 실패 TypeError)만 연결 안내
   try { r=await api.post('/api/auth/login',{username,password}); }
-  catch(e){ $('login-err').textContent='서버에 연결하지 못했습니다'; return }
+  catch(e){ $('login-err').textContent=e instanceof TypeError?'서버에 연결하지 못했습니다':(e.message||'로그인 실패'); return }
   if(r.ok){ENG_ID=r.engineer_id;ENG_NAME=r.engineer_name;IS_ADMIN=!!r.is_admin;IS_LEAD=!!r.is_lead;$('login-pw').value='';$('login-err').textContent='';initApp()}
   else $('login-err').textContent=(typeof r.detail==='string'&&r.detail)||'로그인 실패';
 }
@@ -149,7 +151,9 @@ async function doRegister(){
   if(!username||!password||!engineer_name||!dept||!position||!email){$('reg-err').textContent='모든 항목을 입력해주세요';return}
   if(password.length<8){$('reg-err').textContent='비밀번호는 8자 이상이어야 합니다';return}
   if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)){$('reg-err').textContent='이메일 형식이 올바르지 않습니다';return}
-  const r=await api.post('/api/auth/register',{username,password,engineer_name,dept,position,email});
+  let r;   // 거절(이미 있는 아이디 등)도 오류로 온다 — 예전에는 잡지 않아 화면에 아무 반응이 없었음
+  try { r=await api.post('/api/auth/register',{username,password,engineer_name,dept,position,email}); }
+  catch(e){ $('reg-err').textContent=e instanceof TypeError?'서버에 연결하지 못했습니다':(e.message||'가입 실패'); return }
   if(r.ok){$('reg-pw').value='';$('login-err').style.color='#15803d';$('login-err').textContent=r.message||'가입 완료! 로그인해주세요';switchAuth('login')}
   else $('reg-err').textContent=(typeof r.detail==='string'&&r.detail)||'가입 실패';
 }

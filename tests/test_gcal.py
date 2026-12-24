@@ -239,6 +239,13 @@ def test_companion_unknown_or_own_site(db, eng, linked, other):
     assert (s.site_id, s.lead) == (linked.id, "")
 
 
+def test_named_colleague_without_site_waits(db, eng, linked, other):
+    """함께 적은 사람 사이트에 없으면(계정 없는 사람·오타) 전체에서 찾지 않고 확인 대기 — 예전에는 제3의 엔지니어
+    (홍길동) '대신 점검'으로 등록돼 그 사람의 점검 누락이 가려졌음. 문서 규칙: 다른 사람이 없을 때만 전체에서."""
+    run(db, eng, ev("e1", "[점검] 다라병원 - 김철수, 테스터", "2026-12-02"))
+    assert Schedule.query(db).count() == 0 and db.query(CalendarEvent).one().state == "확인 대기"
+
+
 def test_companion_entry_save(db, eng, linked):
     from fastapi import HTTPException
     from routers.entries import EntryIn, _save, get_entry
@@ -357,3 +364,25 @@ def test_detach_incident_moves_files(db, eng, linked):
     inc = detach_incident(db, Incident.query(db).one())
     db.commit()
     assert {f.entry_id for f in db.query(EntryFile).all()} == {inc.id}
+
+
+def test_recurring_edit_keeps_portal_entry(db, eng, linked):
+    """반복 일정을 구글에서 고쳐 회차 키가 바뀌어도(모든 일정 날짜 이동 / 이 일정 및 향후 일정 = 새 UID) 포털 건을 이어 감
+    — 예전에는 빈 건을 새로 만들고 메모를 적어 둔 원래 건을 지웠음."""
+    T = "[점검] 가나병원 - 테스터"
+    run(db, eng, ev("abc@google.com|2026-12-02", T, "2026-12-02"), ev("abc@google.com|2027-01-06", T, "2027-01-06"))
+    s1 = Schedule.query(db).filter(Schedule.sched_date == "2026-12-02").one()
+    s1.memo = "UPS 배터리 확인"; db.commit()
+    keep = s1.id
+    # '모든 일정' — 반복 날짜를 하루 뒤로 (원래 날짜 키가 바뀜)
+    r = run(db, eng, ev("abc@google.com|2026-12-03", T, "2026-12-03"), ev("abc@google.com|2027-01-07", T, "2027-01-07"))
+    assert r["added"] == 0 and r["removed"] == 0 and Schedule.query(db).count() == 2
+    s1 = Schedule.query(db).filter(Schedule.id == keep).one()
+    assert (s1.sched_date, s1.memo) == ("2026-12-03", "UPS 배터리 확인")
+    # '이 일정 및 향후 일정' — 1월부터 새 UID
+    r = run(db, eng, ev("abc@google.com|2026-12-03", T, "2026-12-03"),
+            ev("abc_R20270107T010000@google.com|2027-01-07", T, "2027-01-07"))
+    assert r["added"] == 0 and r["removed"] == 0 and Schedule.query(db).count() == 2
+    # 다른 고객사·다른 묶음은 잇지 않음
+    r = run(db, eng, ev("abc@google.com|2026-12-03", T, "2026-12-03"), ev("zzz@google.com|2027-01-07", T, "2027-01-07"))
+    assert r["removed"] == 1

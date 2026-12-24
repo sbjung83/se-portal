@@ -116,14 +116,15 @@ def companion_site(db, eng, customer: str, workers: str):
     없으면 다른 엔지니어 전체 사이트에서 한 곳만 맞을 때 그 사이트(대신 점검). → (사이트, 주 담당 Engineer) 또는 None."""
     me = _norm(eng.name)
     others = db.query(Engineer).filter(Engineer.id != eng.id).all()
-    for name in [w.strip() for w in (workers or "").split(",") if w.strip()]:
-        if _norm(name) == me:
-            continue
+    names = [w.strip() for w in (workers or "").split(",") if w.strip() and _norm(w) != me]
+    for name in names:
         for o in others:
             if _norm(o.name) == _norm(name):
                 site = match_site(customer, db.query(Site).filter(Site.engineer_id == o.id).all())
                 if site:
                     return site, o
+    if names:       # 함께 적은 사람이 있는데 그 사람 사이트에 없음(오타·사이트 미등록·계정 없는 사람) → 확인 대기.
+        return None  # 예전에는 전체에서 찾아 엉뚱한 제3의 엔지니어 '대신 점검'으로 등록, 그 사람의 점검 누락이 가려졌음
     site = match_site(customer, db.query(Site).filter(Site.engineer_id != eng.id).all())   # 여러 사이트가 맞으면 None
     if site:
         owner = next((o for o in others if o.id == site.engineer_id), None)
@@ -481,6 +482,41 @@ def _sync_desc(db, row: CalendarEvent, obj, old_desc: str, new_desc: str) -> boo
     return done
 
 
+def _series(key: str) -> str:
+    """반복 일정 묶음 이름 = UID ('이 일정 및 향후 일정'으로 고치면 구글이 붙이는 _R<날짜> 를 뗌)."""
+    return re.sub(r"_R\d{8}(T\d{6}Z?)?(?=@|$)", "", key.split("|", 1)[0])
+
+
+def _rekey_moved(rows: dict, evs, me: str):
+    """반복 일정을 구글에서 고치면 회차의 키가 바뀐다 — '모든 일정'으로 반복 날짜를 옮기면 원래 날짜가, '이 일정 및
+    향후 일정'이면 UID 가 바뀜. 그대로 두면 새 일정으로 빈 건을 만들고 원래 건(메모·작업자·MOP 등)은 '지워진 일정'으로
+    지웠다. → 같은 묶음 안에서 사라진 키의 기록을 새 키로 옮겨 같은 일정으로 잇는다(고객사가 같고 날짜가 가장 가까운 것,
+    31일 안, 하나씩). 그다음 동기화 본문이 날짜 이동으로 반영한다."""
+    cur = {ev["key"] for ev in evs}
+    orphans = [r for k, r in rows.items() if "|" in k and k not in cur]
+    if not orphans:
+        return
+    for ev in sorted(evs, key=lambda e: e["date"]):
+        k = ev["key"]
+        if "|" not in k or k in rows:
+            continue
+        parsed = parse_title(ev["summary"])
+        if not parsed or me not in [_norm(x) for x in parsed[2]]:
+            continue
+        cands = [r for r in orphans if _series(r.event_key) == _series(k) and _norm(r.customer) == _norm(parsed[1])]
+        def gap(r):
+            try: return abs((date.fromisoformat(r.event_date) - date.fromisoformat(ev["date"])).days)
+            except (TypeError, ValueError): return 999
+        cands = [r for r in cands if gap(r) <= 31]
+        if not cands:
+            continue
+        r = min(cands, key=gap)
+        orphans.remove(r)
+        rows.pop(r.event_key, None)
+        r.event_key = k
+        rows[k] = r
+
+
 def sync_engineer(db: Session, eng_id: str, events=None) -> dict:
     """한 엔지니어의 캘린더를 읽어 반영하고 결과 요약을 돌려준다. events 를 넘기면 주소를 읽지 않는다(시험용)."""
     eng = db.query(Engineer).filter(Engineer.id == eng_id).first()
@@ -501,6 +537,7 @@ def sync_engineer(db: Session, eng_id: str, events=None) -> dict:
         if r.need_review is None:
             _legacy_review(db, r)
     me, seen = _norm(eng.name), set()
+    _rekey_moved(rows, evs, me)
     n = {"added": 0, "linked": 0, "waiting": 0, "updated": 0, "removed": 0}
     def count(row):
         n["waiting" if row.state != ST_DONE else "linked" if row.adopted else "added"] += 1

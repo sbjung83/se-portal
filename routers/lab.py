@@ -199,8 +199,13 @@ def _log_dict(r: LabAccessLog, names: dict = None, recs: dict = None):
     if names is not None:
         d["engineer"] = names.get(r.engineer_id, "")
     rec = (recs or {}).get(r.id)
-    d["rec"] = ({"size": rec.size or 0, "truncated": bool(rec.truncated), "ask": rec.ask or "",
-                 "ana": sshrec.ana_state(r.id)["state"] if rec.ask else ""} if rec else None)
+    if rec:
+        a = _ana(r.id)
+        d["rec"] = {"size": rec.size or 0, "truncated": bool(rec.truncated), "ask": rec.ask or "", "ana": a["state"],
+                    # 진행 한 줄(접속 기록 배지 — 분석 대기·단계·확인 실행 n/m·완료·실패, busy 면 화면이 다시 읽음)
+                    "prog": sshverify.progress(a, live=r.result == "접속 중", ask=bool(rec.ask))}
+    else:
+        d["rec"] = None
     return d
 
 
@@ -243,6 +248,7 @@ def _ana(log_id: str) -> dict:
     """분석 상태 + 4단계 확인 진행(sshverify.state)."""
     a = sshrec.ana_state(log_id)
     a["verify"] = sshverify.state(log_id, a)
+    a["prog"] = sshverify.progress(a)
     return a
 
 
@@ -250,7 +256,10 @@ def _ana(log_id: str) -> dict:
 def get_record_analysis(eng_id: str, log_id: str, db: Session = Depends(get_db)):
     """분석 상태·결과만 (화면이 '대기·분석 중'일 때 몇 초마다 다시 읽음 — 타임라인은 다시 그리지 않음)."""
     _record(eng_id, log_id, db)
-    return _ana(log_id)
+    log = db.query(LabAccessLog).filter(LabAccessLog.id == log_id).first()
+    a = _ana(log_id)
+    a["live"] = bool(log and log.result == "접속 중")      # 창을 닫으면 화면이 알아채고 '분석 대기'로 바뀌게
+    return a
 
 
 @router.post("/logs/{log_id}/record/verify")

@@ -35,9 +35,17 @@ CHUNK = 2900                   # 슬랙 메시지 한 개에 넣는 글자 수
 MAX_CHUNKS = 4                 # 이보다 길면 파일로 올림
 FILE_OWNER = "appuser"         # 수정 작업 뒤 root 소유가 된 파일을 돌려놓을 주인
 
-_GIT_READ = ("status", "diff", "log", "show", "config --get", "config core.hooksPath")
-READ_TOOLS = ["Read", "Grep", "Glob",
-              *(f"Bash(git {c}:*)" for c in _GIT_READ), *(f"Bash(git -C {ROOT} {c}:*)" for c in _GIT_READ),
+# root 는 저장소에서 git 을 직접 돌리지 않는다 — appuser 가 바꿀 수 있는 .git/config(core.fsmonitor·diff.external·filter 등)가
+# root 로 실행되고, git log/show/diff --output=파일 로 아무 곳에나 root 로 쓸 수 있었음. 읽기 git 은 appuser 로 낮춰 도는
+# root 소유 래퍼(tools/git-ro.sh 의 사본, 읽기 하위 명령만)만 허용한다. 저장소 사본이 없는 곳(시험·CI)은 그냥 git.
+GIT_RO = os.environ.get("GIT_RO", "/usr/local/lib/se-portal-claude/git-ro")
+
+
+def git_cmd() -> list:
+    return [GIT_RO] if os.path.exists(GIT_RO) else ["git", "-C", ROOT]
+
+
+READ_TOOLS = ["Read", "Grep", "Glob", f"Bash({GIT_RO}:*)",
               "Bash(ls:*)", "Bash(systemctl status:*)", "Bash(systemctl is-active:*)",
               "Bash(journalctl -u se-portal:*)", "Bash(df:*)", "Bash(free:*)", "Bash(ss -ltnp:*)"]
 EDIT_TOOLS = READ_TOOLS + ["Edit", "Write",
@@ -55,7 +63,9 @@ TRUST_ARGS = ["--setting-sources", "user", "--strict-mcp-config"]
 SYSTEM_NOTE = ("이 요청은 슬랙 /claude 로 왔다. 사용자에게 되물을 수 없으니 합리적으로 판단해 끝까지 진행하고, "
                "마지막 답은 슬랙에서 읽기 좋게 짧은 한국어로 요약한다(바꾼 파일·시험 결과·남은 일). "
                "커밋은 요청받았을 때만, push·서비스 재시작·운영 데이터 수정은 하지 않는다(필요하면 그렇다고 적는다). "
-               "도구는 허용 목록과 명령 앞부분이 맞아야 실행되므로 Bash 명령은 하나씩 따로 실행한다(; && | 로 잇지 않는다).")
+               "도구는 허용 목록과 명령 앞부분이 맞아야 실행되므로 Bash 명령은 하나씩 따로 실행한다(; && | 로 잇지 않는다). "
+               f"git 을 볼 때는 `{GIT_RO} log …`·`{GIT_RO} diff …` 처럼 git-ro 를 쓴다(그냥 git log 등은 막혀 있음, "
+               "git add·git commit 은 수정 모드에서 그냥 git).")
 MODE_NOTE = {False: " 지금은 *읽기 모드*다: 파일 수정·git add/commit 은 막혀 있으니 시도하지 말고, 해야 할 수정·커밋 내용을 정리해 "
                     "'수정 권한이 필요합니다'라고 끝에 적는다(사용자가 버튼으로 수정 모드로 이어 간다).",
              True: " 지금은 *수정 모드*다: 코드 수정·pytest·git add/commit 을 할 수 있다."}
@@ -135,7 +145,7 @@ def summarize(out: str, code: int) -> dict:
 
 
 def changed_files(root: str = ROOT) -> set:
-    r = subprocess.run(["git", "-C", root, "status", "--porcelain", "--untracked-files=all"], capture_output=True, text=True)
+    r = subprocess.run([*git_cmd(), "status", "--porcelain", "--untracked-files=all"], capture_output=True, text=True)
     return {ln[3:].split(" -> ")[-1].strip('"') for ln in r.stdout.splitlines() if len(ln) > 3}
 
 
@@ -274,10 +284,10 @@ class Bridge:
                 return
             _state["job"] = {**c, "started": time.time()}
         mode = "수정" if c["edit"] else "읽기"
-        head = self.say(f"▶ {mode} 작업 시작{' (이어서)' if c['resume'] else ''}: {c['prompt'][:300]}")
-        before = changed_files() if c["edit"] else set()
-        t0 = time.time()
-        try:
+        head, t0 = None, time.time()
+        try:        # 시작 알림·git 도 try 안 — 밖에 있으면 슬랙이 실패할 때 finally 가 안 돌아 job 이 남고, 이후 모든 작업이 '진행 중'으로 막혔음
+            head = self.say(f"▶ {mode} 작업 시작{' (이어서)' if c['resume'] else ''}: {c['prompt'][:300]}")
+            before = changed_files() if c["edit"] else set()
             p = subprocess.Popen(claude_args(c["prompt"], c["edit"], _state["last_session"] if c["resume"] else ""),
                                  cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
             _state["proc"] = p
@@ -315,8 +325,11 @@ class Bridge:
                       sec=int(time.time() - t0), denied=s["denied"], api_usd_est=s["cost"])   # API 로 했다면의 어림값 — 구독 로그인이라 청구 아님
         except Exception as e:                              # noqa: BLE001
             log.exception("작업 실패")
-            self.say(f"작업 실패: {type(e).__name__}: {e}", head)
             write_log(event="error", error=f"{type(e).__name__}: {e}")
+            try:
+                self.say(f"작업 실패: {type(e).__name__}: {e}", head)
+            except Exception:                               # noqa: BLE001  슬랙 자체가 실패한 경우 — 기록만
+                log.exception("실패 알림도 보내지 못함")
         finally:
             _state.update(job=None, proc=None)
 

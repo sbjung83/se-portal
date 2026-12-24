@@ -796,6 +796,7 @@ def test_ssh_record_button_and_timeline(page):
                            "commands": "cp -a /etc/hosts /etc/hosts.bak", "why": "되돌릴 수 있음", "risk": "", "verify": "ls /etc/hosts.bak", "confidence": "높음"}],
                 "flow": [{"title": "백업", "commands": "cp -a /etc/hosts /etc/hosts.bak", "check": "ls"}]}}}}
     log["rec"]["ana"] = "완료"
+    log["rec"]["prog"] = {"text": "개선안 나옴", "cls": "b-green", "busy": False}   # 진행 한 줄(sshverify.progress)
     page.route(re.compile(r".*/lab/logs$"), lambda r: r.fulfill(json=[log]))
     page.route(re.compile(r".*/lab/logs/L1/record$"), lambda r: r.fulfill(json=tl))
     page.goto(base + "/")
@@ -806,7 +807,7 @@ def test_ssh_record_button_and_timeline(page):
     page.wait_for_selector("#lab-logs")              # 등록한 서버가 0대여도 접속 기록은 보임(테스트 VM 만 쓰는 사람)
     page.evaluate("() => { $('lab-logs').open = true; }")
     page.wait_for_selector("#lab-logs-body .lab-rec-btn")
-    assert "분석 완료" in page.inner_text("#lab-logs-body")
+    assert "개선안 나옴" in page.inner_text("#lab-logs-body")
     page.click("#lab-logs-body .lab-rec-btn")
     page.wait_for_selector("#rec-list .rec-tbl")
     assert page.is_visible("#modal-ssh-rec")
@@ -815,6 +816,8 @@ def test_ssh_record_button_and_timeline(page):
     assert "명령4개" in page.inner_text("#rec-info").replace(" ", "").replace("\n", "")
     assert page.get_attribute("#rec-dl-text", "href").endswith("/lab/logs/L1/record/file?fmt=text")
     ana = page.inner_text("#rec-ana")                       # 작업 분석(2단계) 결과
+    steps = page.inner_text("#rec-ana .rec-steps")          # 단계 줄: 끝난 것 ✓, 아직 ○
+    assert "✓ 무엇을 했는지" in steps and "✓ 더 나은 방법" in steps and "○ 매뉴얼" in steps
     assert "패키지 업데이트와 hosts 수정" in ana and "/etc/hosts" in ana and "hosts 에 무엇을" in ana and "다시 분석" in ana
     assert "더 나은 방법" in ana and "hosts 백업 후 수정" in ana and "cp -a /etc/hosts /etc/hosts.bak" in ana and "테스트 VM 확인 전" in ana
     page.click("#rec-ana .rec-imp-flow summary")
@@ -823,7 +826,7 @@ def test_ssh_record_button_and_timeline(page):
     page.wait_for_function("() => $('rec-row-4').classList.contains('rec-hit')")
     page.route(re.compile(r".*/record/analyze$"), lambda r: r.fulfill(json={"ok": True, "state": "대기"}))
     page.route(re.compile(r".*/record/analysis$"), lambda r: r.fulfill(json={"state": "대기", "result": None, "limited_until": ""}))
-    page.click("#rec-ana .rec-ana-head:first-child button")      # [다시 분석]
+    page.click("#rec-ana .rec-ana-head:not(.rec-imp-head) button")      # [다시 분석]
     page.wait_for_function("() => $('rec-ana').innerText.includes('기다리는 중')")
     page.unroute(re.compile(r".*/record/analyze$")); page.unroute(re.compile(r".*/record/analysis$"))
     page.evaluate("() => closeModal('modal-ssh-rec')")
@@ -897,3 +900,28 @@ def test_service_multi_day_and_customer_name(page):
     page.evaluate("() => drawSchedMgmt()")
     assert page.locator("#sm-content tbody tr", has_text="퍼콜 점검").count() == 1
     _check(page, "여러 날 일정·고객사 이름")
+
+
+def test_login_and_register_show_server_reason(server, page):
+    """로그인·가입이 거절되면 서버가 준 이유를 보여 줌 — 예전에는 로그인은 늘 '서버에 연결하지 못했습니다',
+    가입은 아무 반응이 없었음 (api.post 가 4xx 에서 오류를 던짐)."""
+    base, info = server
+    ctx = page.context.browser.new_context(locale="ko-KR")       # 로그인 안 한 새 창 (같은 브라우저)
+    try:
+        pg = ctx.new_page()
+        pg.goto(base + "/")
+        pg.wait_for_selector("#login-user", state="visible")
+        pg.fill("#login-user", "uitest"); pg.fill("#login-pw", "틀린-비밀번호")
+        pg.evaluate("doLogin()")
+        pg.wait_for_function("document.getElementById('login-err').textContent.length > 0")
+        err = pg.inner_text("#login-err")
+        assert err and "연결하지 못했습니다" not in err, err
+        pg.evaluate("switchAuth('register')")
+        for k, v in (("reg-user", "uitest"), ("reg-pw", "uitest-pass-2"), ("reg-eng", "다른이름"), ("reg-dept", "팀"),
+                     ("reg-position", "대리"), ("reg-email", "x@example.com")):
+            pg.fill("#" + k, v)
+        pg.evaluate("doRegister()")
+        pg.wait_for_function("document.getElementById('reg-err').textContent.length > 0")
+        assert "아이디" in pg.inner_text("#reg-err"), pg.inner_text("#reg-err")
+    finally:
+        ctx.close()

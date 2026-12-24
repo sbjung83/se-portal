@@ -135,3 +135,22 @@ def test_read_job_denied_edit_offers_button(monkeypatch):
     assert br.action("U1", "claude_ok_run", jid) == "시작합니다."
     import time; time.sleep(0.05)
     assert started[0]["edit"] and started[0]["resume"] and cb._state["last_session"] == "s9"
+
+
+def test_slack_failure_at_start_does_not_lock(monkeypatch):
+    """시작 알림에서 슬랙이 실패해도 작업 잠금이 풀린다 — 예전에는 이후 모든 /claude 가 '다른 작업이 진행 중'."""
+    class Down(FakeWeb):
+        def chat_postMessage(self, *a, **k): raise RuntimeError("slack down")
+    monkeypatch.setattr(cb.subprocess, "Popen", lambda *a, **k: (_ for _ in ()).throw(AssertionError("실행하면 안 됨")))
+    br = cb.Bridge(Down(), "U1")
+    br.run_job(cb.parse("상태 알려줘"))
+    assert cb._state["job"] is None
+
+
+def test_read_git_goes_through_git_ro():
+    """읽기 모드 git 은 appuser 로 낮춰 도는 git-ro 래퍼만 — 그냥 git log/show(--output=파일 로 root 쓰기)·git config 쓰기는 허용 안 함."""
+    from tools import code_review as cr
+    for tools in (cb.READ_TOOLS, cr.READ_TOOLS):
+        assert f"Bash({cb.GIT_RO}:*)" in tools
+        assert not [t for t in tools if t.startswith("Bash(git ")]
+    assert not [t for t in cb.EDIT_TOOLS if "config" in t]

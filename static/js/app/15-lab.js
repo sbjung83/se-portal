@@ -123,9 +123,15 @@ async function labLoadLogs(){
       <td class="lab-name">${esc(r.server_name)}</td><td>${r.kind === '비밀번호 보기' ? '<span class="badge b-amber">비밀번호 보기</span>' : esc(r.kind)}</td><td class="mono">${esc(r.target)}</td>
       <td class="mono">${esc(r.username)}</td><td class="mono">${esc(r.client_ip || '-')}</td>
       <td class="${r.result.startsWith('실패') ? 'lab-log-bad' : r.result === '접속 중' ? 'lab-log-on' : ''}">${esc(r.result)}${r.rec
-        ? ` <button class="btn btn-sm lab-rec-btn" onclick="openSshRecord('${esc(r.id)}')" title="이 접속에서 한 작업(명령·결과) 보기">작업 기록</button>${r.rec.ask ? `<span class="badge ${_REC_ANA_CLS[r.rec.ana] || 'b-blue'}" title="SSH 창의 [개선·매뉴얼 요청] 또는 작업 기록 창의 [분석 요청]">${r.rec.ana ? '분석 ' + esc(r.rec.ana) : '개선 요청'}</span>` : ''}` : ''}</td>
+        ? ` <button class="btn btn-sm lab-rec-btn" onclick="openSshRecord('${esc(r.id)}')" title="이 접속에서 한 작업(명령·결과) 보기">작업 기록</button>${(r.rec.prog || {}).text ? `<span class="badge ${r.rec.prog.cls} lab-rec-prog" title="작업 분석 진행 — [작업 기록]에서 자세히">${esc(r.rec.prog.text)}</span>` : ''}` : ''}</td>
     </tr>`).join('')}</tbody></table>`;
+  // 작업 분석이 도는 줄이 있으면 20초마다 다시 읽어 배지를 바꿈(접속 기록을 펼쳐 둔 동안만)
+  clearTimeout(_labLogPoll);
+  if(rows.some(r => r.rec && (r.rec.prog || {}).busy)) _labLogPoll = setTimeout(() => {
+    if($('lab-logs') && $('lab-logs').open && $('page-lab').classList.contains('active')) labLoadLogs();
+  }, 20000);
 }
+let _labLogPoll = 0;
 // ── 테스트 VM SSH 작업 기록 (sshrec — 명령 타임라인, 본인 것만) ──────────────
 let _recId = '', _recPoll = 0;
 const _REC_ANA_CLS = {'대기': 'b-gray', '분석 중': 'b-blue', '완료': 'b-green', '실패': 'b-red'};
@@ -180,7 +186,7 @@ function _recAnaDraw(logId, a, live){
     ? `<button class="btn btn-sm" onclick="labRecAnalyze('${esc(logId)}')">${st ? '다시 분석' : '분석 요청'}</button>` : '';
   const stTxt = st === '대기' ? (a.limited_until ? `Claude 사용 한도로 잠시 멈춤 — ${esc(a.limited_until.slice(11, 16))} 이후 이어서 분석합니다`
                                 : r.ok ? '다음 단계를 기다리는 중 (1분 안에 시작)' : '분석을 기다리는 중 (1분 안에 시작)')
-    : st === '분석 중' ? ({'개선안': '더 나은 방법을 찾는 중…', '확인 계획': '테스트 VM 확인 계획을 만드는 중…', '확인 판정': '테스트 VM 확인 결과를 판정하는 중…', '매뉴얼': '매뉴얼을 쓰는 중…'}[a.step] || '무엇을 했는지 분석 중…') + ' (보통 1~3분, 창을 닫아도 계속됩니다)'
+    : st === '분석 중' ? _recSince(a) + ({'개선안': '더 나은 방법을 찾는 중…', '확인 계획': '테스트 VM 확인 계획을 만드는 중…', '확인 판정': '테스트 VM 확인 결과를 판정하는 중…', '매뉴얼': '매뉴얼을 쓰는 중…'}[a.step] || '무엇을 했는지 분석 중…') + ' (보통 1~3분, 창을 닫아도 계속됩니다)'
     : st === '실패' ? `분석하지 못했습니다: ${esc(r.error || '')}`
     : st === '' ? (live ? '접속 중 — 창을 닫으면 분석할 수 있습니다' : '이 작업이 무엇이었는지 Claude 가 정리합니다(명령·결과만 보냄, 비밀번호는 가려져 있음)') : '';
   let body = '';
@@ -202,15 +208,32 @@ function _recAnaDraw(logId, a, live){
       + _recVerifyHtml(logId, r, a, st, live, tbl)
       + _recManualHtml(logId, r, a, st, live);
   }
-  el.innerHTML = `<div class="rec-ana-head"><b>작업 분석</b>${st ? `<span class="badge ${_REC_ANA_CLS[st]}">${esc(st)}</span>` : ''}
+  el.innerHTML = _recStepsHtml(a, live) + `<div class="rec-ana-head"><b>작업 분석</b>${st ? `<span class="badge ${_REC_ANA_CLS[st]}">${esc(st)}</span>` : ''}
       <span class="rec-ana-st">${stTxt}</span><span class="sp"></span>${btn}</div>${body}`;
   const mb = el.querySelector('.rec-man-body');
   if(mb) _tnRender(mb, (r.manual || {}).body || '');               // 기술 노트와 같은 그리기(허용 목록으로 거름)
   const vst = (a.verify || {}).state;
-  if(st === '대기' || st === '분석 중' || _REC_V_BUSY.includes(vst)) _recPoll = setTimeout(async () => {
+  // 접속 중이면 창을 닫는 것을 알아채도록 같이 다시 읽음
+  if(live || st === '대기' || st === '분석 중' || _REC_V_BUSY.includes(vst)) _recPoll = setTimeout(async () => {
     if(_recId !== logId || !$('modal-ssh-rec').classList.contains('open')) return;
-    try { _recAnaDraw(logId, await _apiSend('GET', `/api/engineers/${ENG_ID}/lab/logs/${encodeURIComponent(logId)}/record/analysis`), false); } catch(e){}
+    try { const n = await _apiSend('GET', `/api/engineers/${ENG_ID}/lab/logs/${encodeURIComponent(logId)}/record/analysis`); _recAnaDraw(logId, n, !!n.live); } catch(e){}
   }, 10000);
+}
+// 진행 단계 줄: 기록 → 무엇을 했는지 → 더 나은 방법 → 확인 계획 → 테스트 VM 확인 → 매뉴얼 (끝남 ✓ · 지금 ● · 실패 ✕)
+const _recSince = a => { if(!a.since) return ''; const m = Math.floor((Date.now() - new Date(a.since.replace(' ', 'T'))) / 60000); return m >= 1 ? `${m}분째 · ` : ''; };
+function _recStepsHtml(a, live){
+  const r = a.result || {}, v = a.verify || {}, st = a.state, vst = v.state || '';
+  if(!live && !st && !vst) return '';
+  const now = st === '분석 중' ? a.step : st === '대기' && !r.ok ? '분석' : '';
+  const items = [['기록', '기록', live ? 'on' : 'done'],
+    ['분석', '무엇을 했는지', r.ok ? 'done' : r.error ? 'fail' : ''],
+    ['개선안', '더 나은 방법', r.improve ? 'done' : r.improve_error ? 'fail' : ''],
+    ['확인 계획', '확인 계획', r.plan ? 'done' : r.plan_error ? 'fail' : ''],
+    ['확인 판정', '테스트 VM 확인', vst === '완료' ? 'done' : vst === '실패' ? 'fail' : _REC_V_BUSY.includes(vst) || vst === '판정 중' ? 'on' : ''],
+    ['매뉴얼', '매뉴얼', r.manual ? 'done' : r.manual_error ? 'fail' : '']];
+  for(const it of items) if(it[0] === now) it[2] = 'on';
+  const mark = {done: '✓', on: '●', fail: '✕', '': '○'};
+  return `<div class="rec-steps">${items.map(([, name, s]) => `<span class="rec-step rec-step-${s || 'todo'}">${mark[s]} ${name}</span>`).join('<span class="rec-step-arrow">›</span>')}</div>`;
 }
 // 3단계: 더 나은 방법 (제안 — 4단계에서 테스트 VM 으로 확인하기 전)
 function _recImproveHtml(logId, r, st, live, ref, tbl){

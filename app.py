@@ -141,6 +141,7 @@ async def _sshverify_loop():
     import sshverify
     while True:
         await _bg("SSH 작업 확인 실행", sshverify.tick)
+        await _bg("SSH 작업 분석 알림", sshverify.notify_tick)    # 분석·확인·매뉴얼이 끝나면 슬랙 DM
         await asyncio.sleep(15)
 
 async def _notify_loop():

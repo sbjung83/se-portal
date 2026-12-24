@@ -2151,6 +2151,12 @@ td,.wk-time,.dash-range,.dp-pct{font-variant-numeric:tabular-nums}
 /* 작업 분석 (2단계) — 작업 기록 창 위쪽 */
 .rec-ana{border:1px solid var(--line-strong);background:var(--card-bg);padding:10px 12px;margin-bottom:12px;font-size:13px;color:var(--slate-800)}
 .rec-ana:empty{display:none}
+.rec-steps{display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding-bottom:8px;margin-bottom:8px;border-bottom:1px solid var(--line);font-size:12.5px}
+.rec-step{padding:2px 8px;border:1px solid var(--line);color:var(--slate-500);white-space:nowrap}
+.rec-step-done{color:var(--green-700,#15803d);border-color:var(--green-400)}
+.rec-step-on{color:var(--blue-700,#1d4ed8);border-color:var(--blue-500);font-weight:600}
+.rec-step-fail{color:var(--red-600);border-color:var(--red-400)}
+.rec-step-arrow{color:var(--slate-400)}
 .rec-ana-head{display:flex;align-items:center;gap:8px}
 .rec-ana-head .sp{flex:1}
 .rec-ana-st{color:var(--slate-600);font-size:12.5px}

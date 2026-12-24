@@ -562,6 +562,8 @@ def _build_work_plan_workbook(plan, engineer_name: str, doc_files: Optional[list
             ws.merge_cells(rng)
         tl = ws[rng.split(':')[0]]
         tl.value = value
+        if isinstance(value, str) and value.startswith("="):
+            tl.data_type = "s"      # '=' 로 시작하는 줄(CLI 출력 등)을 계산식이 아닌 글자로 — 계산식이면 엑셀이 복구 안내 후 빈칸
         tl.font = font
         tl.alignment = align
         return tl

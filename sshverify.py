@@ -69,10 +69,10 @@ def state(log_id: str, ana: dict = None, now: datetime = None) -> dict:
         a = ana or sshrec.ana_state(log_id)
         r = a.get("result") or {}
         queued = d.get("judge_queued_at") or "~"
-        if a.get("state") == "분석 중":
+        if (r.get("judge_at") or "") >= queued and r.get("judge"):
+            d["state"] = "완료"                     # 판정이 끝났으면 그 뒤 매뉴얼을 만드는 중(분석 중)이어도 완료
+        elif a.get("state") == "분석 중":
             d["state"] = "판정 중"
-        elif (r.get("judge_at") or "") >= queued and r.get("judge"):
-            d["state"] = "완료"
         elif r.get("judge_error") and a.get("state") != "대기":
             d["state"], d["error"] = "실패", "판정하지 못했습니다: " + r["judge_error"]
         elif a.get("state") != "대기":
@@ -283,3 +283,161 @@ def tick(db=None, runner=None) -> int:
     finally:
         if own:
             db.close()
+
+
+# ── 진행 상황 한 줄 · 끝날 때 슬랙 DM (사용자 결정: 끝날 때만, 시작 알림은 안 보냄) ──────────────
+STEP_NAMES = {"분석": "무엇을 했는지", "개선안": "더 나은 방법", "확인 계획": "확인 계획", "확인 판정": "확인 판정", "매뉴얼": "매뉴얼"}
+
+
+def _mins(since: str, now: datetime = None) -> str:
+    try:
+        m = int(((now or datetime.now()) - datetime.strptime(since, "%Y-%m-%d %H:%M:%S")).total_seconds() // 60)
+    except (TypeError, ValueError):
+        return ""
+    return f" ({m}분째)" if m >= 1 else ""
+
+
+def progress(a: dict, live: bool = False, ask: bool = False, now: datetime = None) -> dict:
+    """접속 기록 배지용 한 줄 {text, cls, busy}. a = 분석 상태 + verify(routers/lab._ana). 아무 일도 없으면 {}."""
+    r, v = a.get("result") or {}, a.get("verify") or {}
+    st, vst = a.get("state") or "", v.get("state") or ""
+    if live:
+        return {"text": "창을 닫으면 분석 시작", "cls": "b-gray", "busy": True} if ask else {}
+    if vst == "VM 만드는 중":
+        return {"text": "확인용 VM 만드는 중", "cls": "b-blue", "busy": True}
+    if vst == "실행 중":
+        steps = v.get("steps") or []
+        done = sum(1 for s in steps if s.get("status") not in (None, "", "대기", "실행 중"))
+        return {"text": f"확인 실행 중 {done}/{len(steps)}", "cls": "b-blue", "busy": True}
+    if st == "분석 중":
+        return {"text": f"분석 중 · {STEP_NAMES.get(a.get('step'), a.get('step') or '')}{_mins(a.get('since'), now)}", "cls": "b-blue", "busy": True}
+    if st == "대기" or vst == "판정 대기":
+        lu = a.get("limited_until") or ""
+        return {"text": f"사용 한도로 쉬는 중 (~{lu[11:16]})" if lu else "분석 대기 (1분 안에 시작)", "cls": "b-gray", "busy": True}
+    if vst == "실패":
+        return {"text": "확인 실패", "cls": "b-red", "busy": False}
+    if st == "실패":
+        return {"text": "분석 실패", "cls": "b-red", "busy": False}
+    if not r:
+        return {"text": "개선 요청", "cls": "b-blue", "busy": False} if ask else {}
+    for key, done, fail in (("manual", "매뉴얼 완료", "매뉴얼 실패"), ("judge", "확인 완료", "판정 실패"),
+                            ("plan", "확인 계획 나옴", "확인 계획 실패"), ("improve", "개선안 나옴", "개선안 실패")):
+        if r.get(key):
+            return {"text": done, "cls": "b-green", "busy": False}
+        if r.get(key + "_error"):
+            return {"text": fail, "cls": "b-red", "busy": False}
+    return {"text": "분석 완료", "cls": "b-green", "busy": False}
+
+
+def _notice(a: dict):
+    """쉬는 상태(도는 중 아님)일 때 (서명, 알림 글 본문) — 서명이 바뀌면 새로 끝난 것. 도는 중이면 None."""
+    p = progress(a)
+    if not p or p.get("busy"):
+        return None
+    r, v = a.get("result") or {}, a.get("verify") or {}
+    sig = json.dumps([r.get("at"), r.get("ok"), *[(r.get(k + "_at"), bool(r.get(k + "_error"))) for k in ("improve", "plan", "judge", "manual")],
+                      v.get("state"), v.get("finished_at"), v.get("error")], ensure_ascii=False)
+    x, lines = r.get("data") or {}, []
+    if p["text"] == "확인 실패":
+        lines.append(v.get("error") or "")
+    elif p["text"] == "분석 실패":
+        lines.append(r.get("error") or "")
+    elif p["text"].endswith("실패"):
+        lines.append(next((r[k] for k in ("manual_error", "judge_error", "plan_error", "improve_error") if r.get(k)), ""))
+    elif r.get("manual"):
+        lines.append(f"매뉴얼: {(r['manual'] or {}).get('title', '')} — [기술 노트로 남기기]로 저장할 수 있습니다")
+    elif r.get("judge"):
+        items = (r["judge"] or {}).get("items") or []
+        ok = sum(1 for i in items if i.get("status") == "확인됨")
+        lines.append(f"테스트 VM 확인: {len(items)}개 중 {ok}개 확인됨 — [매뉴얼 만들기]를 누를 수 있습니다")
+    else:
+        if x.get("title"):
+            lines.append(f"한 일: {x['title']} ({x.get('result', '')})")
+        imp = r.get("improve") or {}
+        if imp:
+            lines.append(f"더 나은 방법: {imp.get('verdict', '')}" + (f" · 제안 {len(imp.get('items') or [])}개" if imp.get("items") else ""))
+        if (r.get("plan") or {}).get("steps"):
+            lines.append(f"확인 계획 {len(r['plan']['steps'])}단계 — [테스트 VM 으로 확인]을 누르면 실행합니다")
+    return sig, p["text"], [ln for ln in lines if ln]
+
+
+NOTIFY_DAYS = 2          # 최근 이만큼 안에 바뀐 분석만 알림 대상
+NOTIFY_QUIET = 30 * 60   # 알림 기록이 없는데 결과가 이보다 오래됐으면(기능을 넣기 전 결과) 보내지 않고 기록만
+
+
+def notify_tick(db=None, send=None, now: datetime = None) -> int:
+    """주기 작업: 분석·확인·매뉴얼이 새로 끝나거나 실패하면 그 엔지니어에게 슬랙 DM. 보낸 수.
+    보낸 것은 analysis/<id>.notified(서명)에 남겨 같은 결과로 두 번 보내지 않는다(포털 appuser 가 씀)."""
+    from database import SessionLocal, SshRecord, LabAccessLog
+    send = send or _slack_dm
+    now = now or datetime.now()
+    d = sshrec.ana_dir()
+    try:
+        names = os.listdir(d)
+    except OSError:
+        return 0
+    cut = now.timestamp() - NOTIFY_DAYS * 86400
+    ids = set()
+    for n in names:
+        lid = n.split(".", 1)[0]
+        if n.endswith((".json", ".verify.json")) and sshrec._ID.match(lid):
+            try:
+                if os.path.getmtime(os.path.join(d, n)) >= cut:
+                    ids.add(lid)
+            except OSError:
+                pass
+    own = db is None
+    db = db or SessionLocal()
+    sent = 0
+    try:
+        for lid in sorted(ids):
+            rec = db.query(SshRecord).filter(SshRecord.log_id == lid).first()
+            if not rec:
+                continue
+            a = sshrec.ana_state(lid)
+            a["verify"] = state(lid, a, now)
+            got = _notice(a)
+            if not got:
+                continue
+            sig, head, lines = got
+            path = os.path.join(d, f"{lid}.notified")
+            try:
+                with open(path, encoding="utf-8") as f:
+                    old = f.read()
+            except OSError:
+                old = None
+            if old == sig:
+                continue
+            if old is None:
+                newest = max((os.path.getmtime(os.path.join(d, n)) for n in (f"{lid}.json", f"{lid}.verify.json")
+                              if os.path.exists(os.path.join(d, n))), default=0)
+                if now.timestamp() - newest > NOTIFY_QUIET:
+                    _write(path, sig)               # 이 기능을 넣기 전에 끝난 것 — 조용히 기록만
+                    continue
+            log = db.get(LabAccessLog, lid)
+            text = (f"{'⚠' if head.endswith('실패') else '✅'} SSH 작업 분석 — {head}\n"
+                    f"{(log.server_name if log else '') or ''} · {(log.started_at if log else '')[5:16]} 접속\n"
+                    + "".join(f"• {ln}\n" for ln in lines)
+                    + "포털 › 테스트 서버·VM › 접속 기록 › [작업 기록]")
+            res = send(db, rec.engineer_id, text)
+            if res is None:                         # 슬랙 봇이 아직 연결 안 됨 — 다음에 다시
+                continue
+            _write(path, sig)                       # 보냄 또는 슬랙 연결이 없는 사람(보낼 수 없음)
+            sent += bool(res)
+    finally:
+        if own:
+            db.close()
+    return sent
+
+
+def _write(path: str, text: str):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def _slack_dm(db, eng_id: str, text: str):
+    """테스트 VM 봇으로 DM. True = 보냄, False = 슬랙 멤버 ID 가 없는 사람, None = 봇이 아직 연결 안 됨."""
+    import slackbot
+    return slackbot.dm_engineer(db, eng_id, text)

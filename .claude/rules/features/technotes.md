@@ -30,4 +30,4 @@ paths:
 
 ## 작업계획서 엑셀 (기술지원 다운로드 — 코드는 이 파일 `routers/technotes.py`)
 
-작업계획서(`_build_work_plan_workbook`)는 A4 가로·가로 1페이지 맞춤, 열 너비 `_XL_WIDTHS`(작업 내용 B=38, 작업 상세 C=78, 소요시간 D=12), MOP 작업 상세는 `f_cli`(Consolas). 칸은 모두 세로 가운데. 맑은 고딕 글은 `_fit`(주간보고서 `_hang_text`, 폭 `_avail` = 열 너비×7+5px, 8% 여유)로 직접 줄을 나눠 행 높이 = 줄 수×15+6, CLI 칸만 나누지 않고 `_line_count(mono=True)`로 어림. 입력 창 MOP 열 비율은 `app.js` `MOP_COLS`(작업 내용 28%·작업 상세 42%), 세부 작업계획의 사전 준비·확인·롤백은 `textarea.ta-grow`(내용 길이만큼 늘어남, `mopGrow`).
+작업계획서(`_build_work_plan_workbook`)는 A4 가로·가로 1페이지 맞춤, 열 너비 `_XL_WIDTHS`(작업 내용 B=38, 작업 상세 C=78, 소요시간 D=12), MOP 작업 상세는 `f_cli`(Consolas). 칸은 모두 세로 가운데. 맑은 고딕 글은 `_fit`(주간보고서 `_hang_text`, 폭 `_avail` = 열 너비×7+5px, 8% 여유)로 직접 줄을 나눠 행 높이 = 줄 수×15+6, CLI 칸만 나누지 않고 `_line_count(mono=True)`로 어림. 입력 창 MOP 열 비율은 `app.js` `MOP_COLS`(작업 내용 28%·작업 상세 42%), 세부 작업계획의 사전 준비·확인·롤백은 `textarea.ta-grow`(내용 길이만큼 늘어남, `mopGrow`). `put` 은 '=' 로 시작하는 글(CLI 출력 '=====' 등)을 `data_type='s'` 로 — openpyxl 이 계산식으로 저장해 엑셀이 복구 안내 후 빈칸으로 만들었음(`test_excel_keeps_lines_starting_with_equals`).

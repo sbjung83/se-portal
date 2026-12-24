@@ -138,14 +138,16 @@ async function saveSite(){
                 contract_start:$('s-cstart').value, contract_end:$('s-cend').value};
   if(body.contract_start && body.contract_end && body.contract_start > body.contract_end){ toast('계약 종료일이 시작일보다 빠릅니다'); return; }
   if(id) body.archived = $('s-archived').checked;
+  let res;
   try {
-    if(id) await _apiSend('PATCH', `/api/engineers/${ENG_ID}/sites/${id}`, body);
+    if(id) res = await _apiSend('PATCH', `/api/engineers/${ENG_ID}/sites/${id}`, body);
     else   await _apiSend('POST',  `/api/engineers/${ENG_ID}/sites`, body);
   } catch(e){ toast(e.message); return; }
   closeModal('modal-add-site');
   await renderSites();
   if(id && id === currentSiteId && $('modal-site-detail').classList.contains('open')){ _drawSiteHead(); loadOverview(); }
-  toast(id ? '사이트 정보 수정됨' : '사이트 추가됨');
+  if(res && res.nas_warning) toast(res.nas_warning, 8000);     // 이름을 바꿨는데 NAS 점검표 폴더를 못 옮김
+  else toast(id ? '사이트 정보 수정됨' : '사이트 추가됨');
 }
 async function deleteSite(id){
   let sm;

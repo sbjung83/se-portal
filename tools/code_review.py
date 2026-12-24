@@ -49,11 +49,10 @@ AREAS = [
 ]
 AREA_KEYS = [a[0] for a in AREAS]
 
-_GIT = ("log", "diff", "show", "status", "ls-files")
-READ_TOOLS = ["Read", "Grep", "Glob", "Bash(ls:*)",
-              *(f"Bash(git {c}:*)" for c in _GIT), *(f"Bash(git -C {ROOT} {c}:*)" for c in _GIT)]
+# git 은 appuser 로 낮춰 도는 래퍼만(이유는 claude_bridge.GIT_RO) — 그냥 git 은 허용하지 않음
+READ_TOOLS = ["Read", "Grep", "Glob", "Bash(ls:*)", f"Bash({cb.GIT_RO}:*)"]
 DENY_TOOLS = ["Edit", "Write", "NotebookEdit", "Bash(rm:*)", "Bash(sudo:*)", "Bash(git push:*)", "Bash(git commit:*)",
-              "Bash(git add:*)", "Bash(git checkout:*)", "Bash(git reset:*)", "Bash(systemctl:*)"]
+              "Bash(git add:*)", "Bash(git checkout:*)", "Bash(git reset:*)", "Bash(systemctl:*)", "Bash(git config:*)"]
 
 FORMAT = """보고서 형식(이 형식 그대로, 마크다운):
 # 코드 리뷰 — {title} ({day})
@@ -74,8 +73,8 @@ RULES = """너는 SE Portal(FastAPI + SQLite + 바닐라 JS SPA) 정기 코드 �
 - 찾을 것: 실제로 생길 수 있는 버그, 권한 확인 누락(남의 eng_id·관리자 전용), 보안(경로 조작·명령 실행·SQL 조립·화면에 사용자 글을 innerHTML 로 그대로 넣기·비밀번호/토큰 노출), 데이터 손실, 처리 안 된 예외로 500, 기능 문서(.claude/rules/features)와 다른 동작.
 - 찾지 말 것: 코드 모양·이름·리팩터링·성능 추측·'있으면 좋을' 기능. 확신이 낮으면 빼라 — 헛짚은 항목은 관리자의 시간을 버린다.
 - 각 항목은 코드에서 직접 확인한 근거(파일:줄)와 구체적인 상황이 있어야 한다.
-- 너는 읽기 전용이다: 파일 수정·테스트 실행·git 쓰기는 막혀 있으니 시도하지 말라. Bash 는 허용된 git/ls 명령을 하나씩 따로 실행한다.
-- 마지막 답은 보고서 본문만 쓴다(앞뒤 인사·설명 없이)."""
+- 너는 읽기 전용이다: 파일 수정·테스트 실행·git 쓰기는 막혀 있으니 시도하지 말라. Bash 는 허용된 명령을 하나씩 따로 실행한다(; && | 로 잇지 않음). git 은 `@GIT_RO@ log …`·`@GIT_RO@ diff …`·`@GIT_RO@ show …` 처럼 git-ro 로만 본다(그냥 git 은 막힘).
+- 마지막 답은 보고서 본문만 쓴다(앞뒤 인사·설명 없이).""".replace("@GIT_RO@", cb.GIT_RO)
 
 
 # ── 순수 도움 함수 (시험 대상) ─────────────────────────
@@ -121,7 +120,7 @@ def build_prompt(kind: str, target, day: str) -> str:
     first, last = target[0][0], target[-1][0]
     lst = "\n".join(f"- {sha[:8]} {subj}" for sha, subj in target)
     body = (f"이번 리뷰 범위는 지난 리뷰 뒤 새로 커밋된 변경분이다 ({len(target)}개 커밋):\n{lst}\n"
-            f"`git -C {ROOT} diff {first}~1 {last}` 로 바뀐 내용을 보고(크면 `git show <sha>` 로 하나씩), "
+            f"`{cb.GIT_RO} diff {first}~1 {last}` 로 바뀐 내용을 보고(크면 `{cb.GIT_RO} show <sha>` 로 하나씩), "
             "바뀐 코드가 기존 코드와 맞물리는 곳까지 읽어 이 변경이 새로 만든 문제만 찾는다.")
     return RULES + "\n\n" + body + "\n\n" + FORMAT.format(title=f"변경분 {len(target)}개 커밋", day=day)
 
@@ -206,7 +205,7 @@ def full_step(u: dict, now: datetime):
 
 # ── 실행 ─────────────────────────────────────────
 def git(*args) -> str:
-    return subprocess.run(["git", "-C", ROOT, *args], capture_output=True, text=True, check=True).stdout.strip()
+    return subprocess.run([*cb.git_cmd(), *args], capture_output=True, text=True, check=True).stdout.strip()
 
 
 def new_commits(since: str) -> list:
@@ -335,8 +334,8 @@ def full_review(dry_run: bool = False) -> int:
         slack_say(f"*수요일 전체 코드 리뷰* — 시작 안 함: {step[1]} ({info})")
         return 0
     thread = slack_say(f"*수요일 전체 코드 리뷰* 시작 — {info}\n{AREAS[start][1]} 부터 차례로, 영역마다 사용량을 다시 봅니다. 결과는 이 스레드에.")
-    done, reason = [], "모든 영역 끝"
-    for _ in range(len(AREAS)):
+    done, failed, reason = [], [], "모든 영역 끝"
+    for k in range(len(AREAS)):
         while True:
             step = full_step(read_usage(), datetime.now())
             if step == "go" or step[0] == "stop":
@@ -346,19 +345,24 @@ def full_review(dry_run: bool = False) -> int:
         if step != "go":
             reason = step[1]
             break
-        area = AREAS[int(state.get("full_idx", 0)) % len(AREAS)]
+        i = (start + k) % len(AREAS)
+        area = AREAS[i]
         r = review_one("area", area, today, thread, tag="full")
         if r["limited"]:
             reason = "사용 한도에 걸림"
             break
         if r["ok"]:
-            state["full_idx"] = (int(state.get("full_idx", 0)) + 1) % len(AREAS)
+            if not failed:                  # 다음 주 시작 = 처음 실패한 영역 (실패가 없으면 마지막 성공 다음)
+                state["full_idx"] = (i + 1) % len(AREAS)
             remember(state, today, "full", r)
             done.append(f"• {area[1]}: {headline(r['report'])}")
+        else:                               # 다음 영역으로 — 예전에는 차례를 안 넘겨 같은 영역을 최대 14번 다시 돌렸음
+            failed.append(area[1])
         save_state(state)
     u = read_usage()
     nxt = AREAS[int(state.get("full_idx", 0)) % len(AREAS)][1]
     summary = (f"*전체 리뷰 끝* — {len(done)}개 영역 ({reason})\n" + "\n".join(done) +
+               (f"\n실패: {', '.join(failed)} (다음 전체 리뷰에서 다시)" if failed else "") +
                f"\n지금 사용량: 5시간 {u['session']}% · 주간 {u['week']}%\n다음 전체 리뷰는 '{nxt}' 부터.")
     slack_say(summary, thread)
     write_log(event="full_done", areas=len(done), reason=reason)

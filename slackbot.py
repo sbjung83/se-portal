@@ -838,6 +838,26 @@ def notify_expire(events: list, web=None, db=None) -> int:
     return n
 
 
+def dm_engineer(db, eng_id: str, text: str, web=None):
+    """엔지니어에게 테스트 VM 봇으로 DM (SSH 작업 분석 완료 알림 — sshverify.notify_tick).
+    True = 보냄, False = 보낼 수 없음(슬랙 멤버 ID 없음·보내기 실패), None = 봇이 아직 연결 안 됨(다음에 다시)."""
+    if web is None:
+        c = _run["client"]
+        if not c:
+            return None
+        web = c.web_client
+    u = db.query(User).filter(User.engineer_id == eng_id, User.approved == True,   # noqa: E712
+                              User.slack_id != "", User.slack_id.isnot(None)).first()
+    if not u:
+        return False
+    try:
+        web.chat_postMessage(channel=u.slack_id, text=text)
+        return True
+    except Exception as e:                      # noqa: BLE001
+        log.warning("작업 분석 알림 보내기 실패 %s: %s", eng_id, e)
+        return False
+
+
 # ── 연결 (Socket Mode) ────────────────────────────
 def _listener(client, req):
     from slack_sdk.socket_mode.response import SocketModeResponse

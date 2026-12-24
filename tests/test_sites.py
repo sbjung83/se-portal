@@ -113,3 +113,8 @@ def test_issue_needs_own_site_and_valid_values(db, eng, make_site):
     with pytest.raises(HTTPException):
         issues.update_issue(eng.id, r["id"], issues.IssueUpdate(status="닫힘"), db)
     assert issues.update_issue(eng.id, r["id"], issues.IssueUpdate(status="완료"), db)["status"] == "완료"
+    other = make_site("다라병원")                                   # 수정 창에서 사이트 바꾸기 (예전엔 말없이 무시)
+    assert issues.update_issue(eng.id, r["id"], issues.IssueUpdate(site_id=other.id), db)["site_name"] == "다라병원"
+    for sid in ("없는-사이트", theirs.id):
+        with pytest.raises(HTTPException):
+            issues.update_issue(eng.id, r["id"], issues.IssueUpdate(site_id=sid), db)
