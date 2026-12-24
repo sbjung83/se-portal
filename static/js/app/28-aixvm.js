@@ -97,13 +97,13 @@ async function saveAxAdd(){
   if(!body.name){ toast('이름을 입력하세요'); return; }
   if(!body.pool){ toast('스토리지 풀을 고르세요'); return; }
   if([...body.data_disks, ...body.shared_disks].some(g => !Number.isInteger(g) || g < 1)){ toast('디스크 크기는 1 이상의 GB 숫자로 넣으세요'); return; }
-  const btn = $('ax-add-save'); btn.disabled = true;
+  _tvBusy('ax-add-save', true);
   try {
     const r = await _apiSend('POST', `/api/engineers/${ENG_ID}/testvms/aix`, body);
     toast(r.wait ? `${r.set.map(x => x.name).join(', ')} 요청 받음 — ${r.wait}` : `${r.set.map(x => x.name).join(', ')} 만들기 시작 — 10분 안팎 걸립니다`, r.wait ? 7000 : 0);
   }
-  catch(e){ toast(e.message); btn.disabled = false; return; }
-  btn.disabled = false;
+  catch(e){ toast(e.message); return; }
+  finally { _tvBusy('ax-add-save', false); }
   closeModal('modal-ax-add');
   tvLoad();
 }

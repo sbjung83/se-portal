@@ -11,6 +11,7 @@
 """
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -555,6 +556,23 @@ def test_testvm_tab_and_windows(page):
     assert page.is_visible("#tv-shared-row") and page.locator("#tv-shared tr").count() == 1
     page.evaluate("() => tvAddDisk('data')")
     assert "data1" in page.inner_text("#tv-data")
+    # [만들기] — 서버가 빈 IP·자원을 확인하는 동안(응답을 붙잡아 둠) '요청 중…' + 취소 막힘, 응답이 오면 창이 닫히고 버튼이 돌아옴
+    held = []
+    page.route(re.compile(r".*/testvms$"), lambda r: held.append(r) if r.request.method == "POST" else r.continue_())
+    page.fill("#tv-name", "busy")
+    page.click("#tv-add-save")
+    for _ in range(50):
+        if held:
+            break
+        page.wait_for_timeout(100)
+    assert held and page.inner_text("#tv-add-save") == "요청 중…" and page.is_disabled("#tv-add-save")
+    assert page.is_disabled("#modal-tv-add .form-actions .btn:not(.btn-primary)")
+    held[0].fulfill(json={"name": "t-busy-1", "ip": "10.10.10.70", "set": [{"name": "t-busy-1", "ip": "10.10.10.70"}], "wait": ""})
+    page.wait_for_selector("#modal-tv-add", state="hidden")
+    page.unroute(re.compile(r".*/testvms$"))
+    assert page.inner_text("#tv-add-save") == "만들기" and not page.is_disabled("#tv-add-save")
+    page.evaluate("() => openTvAdd()")
+    _settle(page)
     page.evaluate("() => closeModal('modal-tv-add')")
     page.evaluate("() => openTvSettings()")
     _settle(page)

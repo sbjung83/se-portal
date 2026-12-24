@@ -326,6 +326,14 @@ function _tvDiskDraw(){
   });
 }
 function _tvGbs(k){ return [...$('tv-' + k).querySelectorAll('.tvd-gb')].map(i => Number(i.value)); }
+// 만들기 요청 중 표시 — 서버가 빈 IP(ping)·남은 자원을 확인하느라 1~몇 초 걸려, 버튼만 흐려지면 멈춘 것처럼 보였음.
+// 버튼 글자를 바꾸고 같은 창의 취소도 잠시 막는다 (AIX 만들기 창 28-aixvm.js 도 씀)
+function _tvBusy(btnId, on){
+  const btn = $(btnId);
+  btn.disabled = on;
+  btn.textContent = on ? '요청 중…' : '만들기';
+  btn.closest('.form-actions').querySelectorAll('.btn:not(.btn-primary)').forEach(b => { b.disabled = on; });
+}
 async function saveTvAdd(){
   const count = Number($('tv-count').value);
   const body = {name: $('tv-name').value.trim(), os_key: $('tv-os').value, size: $('tv-size').value, memo: $('tv-memo').value.trim(),
@@ -333,14 +341,14 @@ async function saveTvAdd(){
     shared_disks: count > 1 ? _tvGbs('shared') : [], vip: count > 1 && $('tv-vip').checked};
   if(!body.name){ toast('이름을 입력하세요'); return; }
   if([...body.data_disks, ...body.shared_disks].some(g => !Number.isInteger(g) || g < 1)){ toast('디스크 크기는 1 이상의 GB 숫자로 넣으세요'); return; }
-  const btn = $('tv-add-save'); btn.disabled = true;
+  _tvBusy('tv-add-save', true);
   try {
     const r = await _apiSend('POST', `/api/engineers/${ENG_ID}/testvms`, body);
     const what = r.set ? `세트 ${r.set.map(x => `${x.name} ${x.ip}`).join(', ')}` : `${r.name} (IP ${r.ip})`;
     toast(r.wait ? `${what} 요청 받음 — ${r.wait}` : `${what} 만들기 시작`, r.wait ? 7000 : 0);
   }
-  catch(e){ toast(e.message); btn.disabled = false; return; }
-  btn.disabled = false;
+  catch(e){ toast(e.message); return; }
+  finally { _tvBusy('tv-add-save', false); }
   closeModal('modal-tv-add');
   tvLoad();
 }
