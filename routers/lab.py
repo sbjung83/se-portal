@@ -286,7 +286,7 @@ def rejudge_record(eng_id: str, log_id: str, db: Session = Depends(get_db)):
 
 @router.post("/logs/{log_id}/record/analyze")
 def analyze_record(eng_id: str, log_id: str, part: str = "all", db: Session = Depends(get_db)):
-    """작업 분석 요청(2단계 분석 → 3단계 개선안) — 창을 닫은 뒤에도, 실패했을 때 다시. 아직 접속 중이면 표시만 하고 끝날 때 요청.
+    """작업 분석 요청(2단계 분석 → 3단계 개선안) — 창을 닫은 뒤에도, 실패했을 때 다시. 아직 접속 중이면 지금까지의 기록으로 바로.
     part=improve = 분석은 그대로 두고 개선안부터(→ 확인 계획) 다시, part=plan = 확인 계획만 다시,
     part=manual = 5단계 매뉴얼(기술 노트 초안) — 테스트 VM 확인 판정이 있어야."""
     r, _ = _record(eng_id, log_id, db)
@@ -295,9 +295,6 @@ def analyze_record(eng_id: str, log_id: str, part: str = "all", db: Session = De
         raise HTTPException(409, "이미 분석을 기다리거나 분석 중입니다")
     r.ask, r.asked_at = "요청", datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     db.commit()
-    log = db.query(LabAccessLog).filter(LabAccessLog.id == log_id).first()
-    if log and log.result == "접속 중":
-        return {"ok": True, "state": "", "msg": "접속이 끝나면 분석을 시작합니다"}
     if sshverify.busy(log_id):
         raise HTTPException(409, "테스트 VM 확인이 진행 중입니다 — 끝난 뒤 다시 해 주세요")
     if part in ("improve", "plan"):

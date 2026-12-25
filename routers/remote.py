@@ -305,8 +305,9 @@ def _rec_end(log_id: str, rec):
 
 
 def _rec_queue(db, r):
-    """[개선·매뉴얼 요청]을 눌러 둔 기록이면 작업 분석 요청 — 실패해도 접속 마무리는 계속(로그만)."""
-    if r.ask != "요청":
+    """[개선·매뉴얼 요청]을 눌렀는데 아직 분석 요청이 안 된 기록이면(누를 때 실패 등) 접속이 끝날 때 다시 요청
+    — 실패해도 접속 마무리는 계속(로그만). 누를 때 이미 요청했으면(대기·분석 중·결과 있음) 그대로 둔다."""
+    if r.ask != "요청" or sshrec.ana_state(r.log_id)["state"]:
         return
     try:
         why = sshrec.queue_for(db, r)
@@ -317,14 +318,23 @@ def _rec_queue(db, r):
             logging.getLogger("uvicorn.error").warning("작업 분석 요청 안 됨 [%s]: %s", r.log_id, why)
 
 
-def _rec_ask(log_id: str, on: bool):
-    """[개선·매뉴얼 요청] 누름/취소 — 창을 닫기 전에 바로 저장(닫는 순간을 기다리지 않음)."""
+def _rec_ask(log_id: str) -> str:
+    """[개선·매뉴얼 요청] — 창을 닫지 않아도 누른 순간까지의 기록으로 바로 분석을 요청한다(기록 파일은 줄마다 바로 써서
+    거기까지 온전함, 요청 파일에 그때의 명령·결과를 담음 → 그 뒤에 친 명령은 안 들어감). → '' 또는 안 된 이유."""
     db = database.SessionLocal()
     try:
         r = db.query(SshRecord).filter(SshRecord.log_id == log_id).first()
-        if r:
-            r.ask, r.asked_at = ("요청", _now()) if on else ("", "")
-            db.commit()
+        if not r:
+            return "작업 기록을 찾을 수 없습니다"
+        if sshrec.ana_state(log_id)["state"] in ("대기", "분석 중"):
+            return "이미 분석을 기다리거나 분석 중입니다"
+        r.ask, r.asked_at = "요청", _now()
+        db.commit()
+        try:
+            return sshrec.queue_for(db, r)
+        except Exception:
+            logging.getLogger("uvicorn.error").exception("작업 분석 요청 실패 [%s]", log_id)
+            return "분석 요청에 실패했습니다 — 창을 닫으면 다시 요청합니다"
     finally:
         db.close()
 
@@ -478,10 +488,9 @@ async def ssh_ws(ws: WebSocket, conn_id: str, cols: int = 120, rows: int = 32, a
                     proc.change_terminal_size(c, r)
                     if rec:
                         rec.resize(c, r)
-                elif m.get("t") == "ask" and rec:     # [개선·매뉴얼 요청] 누름/취소
-                    on = bool(m.get("on"))
-                    await asyncio.to_thread(_rec_ask, info["log_id"], on)
-                    await ws.send_text(json.dumps({"t": "ask", "on": on}))
+                elif m.get("t") == "ask" and rec:     # [개선·매뉴얼 요청] — 바로 분석 시작(누른 순간까지)
+                    why = await asyncio.to_thread(_rec_ask, info["log_id"])
+                    await ws.send_text(json.dumps({"t": "ask", "on": not why, "msg": why}, ensure_ascii=False))
 
         watcher = asyncio.create_task(_watch(info["sid"], state))
         tasks = [asyncio.create_task(pump_out()), asyncio.create_task(pump_in()), watcher]

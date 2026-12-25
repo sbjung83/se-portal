@@ -782,7 +782,7 @@ def test_ssh_record_button_and_timeline(page):
             got.append(m)
             o = json.loads(m)
             if o.get("t") == "ask":
-                route.send(json.dumps({"t": "ask", "on": o["on"]}))
+                route.send(json.dumps({"t": "ask", "on": True, "msg": ""}))
         route.on_message(on)
     page.route_web_socket(re.compile(r".*/ssh.*"), ws)
     page.goto(base + "/remote?c=x&k=ssh&n=t-rocky&t=root@t-rocky")
@@ -790,7 +790,7 @@ def test_ssh_record_button_and_timeline(page):
     assert page.inner_text("#rec") == "● 기록 중" and page.is_visible("#b-ask")
     page.click("#b-ask")
     page.wait_for_function("() => document.getElementById('b-ask').classList.contains('on')")
-    assert '"t":"ask"' in "".join(got) and "요청함" in page.inner_text("#b-ask")
+    assert '"t":"ask"' in "".join(got) and "요청함" in page.inner_text("#b-ask") and page.is_disabled("#b-ask")   # 바로 분석 — 한 번만
     _check(page, "SSH 작업 기록 버튼")
 
     # 포털 접속 기록 → 작업 기록 창

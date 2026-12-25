@@ -182,13 +182,13 @@ function _recAnaDraw(logId, a, live){
   const el = $('rec-ana');
   const st = a.state, r = a.result || {}, x = r.data || {};
   const ref = ns => (ns || []).map(n => `<a class="rec-ref" onclick="_recGo(${+n})">#${+n}</a>`).join(' ');
-  const btn = (st === '' || st === '완료' || st === '실패') && !live
+  const btn = st === '' || st === '완료' || st === '실패'          // 접속 중에도 — 누른 순간까지의 기록으로 분석
     ? `<button class="btn btn-sm" onclick="labRecAnalyze('${esc(logId)}')">${st ? '다시 분석' : '분석 요청'}</button>` : '';
   const stTxt = st === '대기' ? (a.limited_until ? `Claude 사용 한도로 잠시 멈춤 — ${esc(a.limited_until.slice(11, 16))} 이후 이어서 분석합니다`
                                 : r.ok ? '다음 단계를 기다리는 중 (1분 안에 시작)' : '분석을 기다리는 중 (1분 안에 시작)')
     : st === '분석 중' ? _recSince(a) + ({'개선안': '더 나은 방법을 찾는 중…', '확인 계획': '테스트 VM 확인 계획을 만드는 중…', '확인 판정': '테스트 VM 확인 결과를 판정하는 중…', '매뉴얼': '매뉴얼을 쓰는 중…'}[a.step] || '무엇을 했는지 분석 중…') + ' (보통 1~3분, 창을 닫아도 계속됩니다)'
     : st === '실패' ? `분석하지 못했습니다: ${esc(r.error || '')}`
-    : st === '' ? (live ? '접속 중 — 창을 닫으면 분석할 수 있습니다' : '이 작업이 무엇이었는지 Claude 가 정리합니다(명령·결과만 보냄, 비밀번호는 가려져 있음)') : '';
+    : st === '' ? (live ? '접속 중 — [분석 요청]을 누르면 지금까지 한 작업을 바로 분석합니다(창을 닫지 않아도 됨)' : '이 작업이 무엇이었는지 Claude 가 정리합니다(명령·결과만 보냄, 비밀번호는 가려져 있음)') : '';
   let body = '';
   if(r.ok && r.data){
     // cols = [[제목, 폭('' = 나머지)], …]
@@ -238,7 +238,7 @@ function _recStepsHtml(a, live){
 // 3단계: 더 나은 방법 (제안 — 4단계에서 테스트 VM 으로 확인하기 전)
 function _recImproveHtml(logId, r, st, live, ref, tbl){
   const busy = st === '대기' || st === '분석 중';
-  const again = !busy && !live ? `<button class="btn btn-sm" onclick="labRecAnalyze('${esc(logId)}', 'improve')">개선안 다시 만들기</button>` : '';
+  const again = !busy ? `<button class="btn btn-sm" onclick="labRecAnalyze('${esc(logId)}', 'improve')">개선안 다시 만들기</button>` : '';
   const head = (badge, txt) => `<div class="rec-ana-head rec-imp-head"><b>더 나은 방법</b>${badge}<span class="rec-ana-st">${txt}</span><span class="sp"></span>${again}</div>`;
   if(!r.improve){
     if(busy) return head('', '');
@@ -272,11 +272,11 @@ function _recVerifyHtml(logId, r, a, st, live, tbl){
   const pre = t => t ? `<pre class="rec-imp-cmd">${esc(t)}</pre>` : '';
   const nn = t => String(t || '').replace(/^\s*\d+\s*[.)]\s*/, '');
   const p = r.plan, steps = v.steps || (p && p.steps) || [];
-  const acts = busy || live || vbusy ? '' : (p ? `<button class="btn btn-sm" onclick="labRecAnalyze('${esc(logId)}', 'plan')">확인 계획 다시 만들기</button>` : '')
+  const acts = busy || vbusy ? '' : (p ? `<button class="btn btn-sm" onclick="labRecAnalyze('${esc(logId)}', 'plan')">확인 계획 다시 만들기</button>` : '')
     + (v.can_rejudge ? `<button class="btn btn-sm btn-primary" onclick="labRecRejudge('${esc(logId)}')" title="지난 실행 결과로 판정만 다시 합니다 (VM 을 새로 만들지 않음)">판정 다시</button>` : '')
     + (p && steps.length ? `<button class="btn btn-sm${v.can_rejudge ? '' : ' btn-primary'}" onclick="labRecVerify('${esc(logId)}')">${vst ? '다시 확인' : '테스트 VM 으로 확인'}</button>` : '');
   const txt = !p ? (busy ? '' : esc(r.plan_error || (r.improve.verdict === '지금 방법이 적절함' && !(r.improve.items || []).length ? '바꿀 것이 없어 확인하지 않습니다' : '아직 확인 계획이 없습니다')))
-    : vst === 'VM 만드는 중' ? `확인용 VM ${esc(v.vm_name || '')} 을(를) 만드는 중 (보통 5~10분)`
+    : vst === 'VM 만드는 중' ? `확인용 VM ${esc(v.vm_name || '')} 을(를) 만드는 중 (${v.platform === 'powervc' ? 'AIX 는 10분 안팎, 소프트웨어 설치가 있으면 더 걸림' : '보통 5~10분'})`
     : vst === '실행 중' ? `${esc(v.vm_name || '')} 에서 명령을 차례로 실행하는 중`
     : vst === '판정 대기' || vst === '판정 중' ? '실행 결과를 Claude 가 판정하는 중'
     : vst === '실패' ? esc(v.error || '')
@@ -306,7 +306,7 @@ function _recManualHtml(logId, r, a, st, live){
   if(!r.judge || (a.verify || {}).state !== '완료') return '';
   const busy = st === '대기' || st === '분석 중', m = r.manual;
   const bad = (r.judge.items || []).filter(x => x.status !== '확인됨').length;
-  const acts = busy || live ? '' : `<button class="btn btn-sm${m ? '' : ' btn-primary'}" onclick="labRecManual('${esc(logId)}', ${bad})">${m ? '매뉴얼 다시 만들기' : '매뉴얼 만들기'}</button>`
+  const acts = busy ? '' : `<button class="btn btn-sm${m ? '' : ' btn-primary'}" onclick="labRecManual('${esc(logId)}', ${bad})">${m ? '매뉴얼 다시 만들기' : '매뉴얼 만들기'}</button>`
     + (m ? `<button class="btn btn-sm btn-primary" onclick="labRecToNote()">기술 노트로 남기기</button>` : '');
   const txt = m ? '' : busy ? '' : r.manual_error ? `<span class="badge b-red">못 만듦</span> ${esc(r.manual_error)}`
     : '분석·개선안·테스트 VM 확인 결과로 다른 사람이 따라 할 수 있는 매뉴얼을 씁니다' + (bad ? ` (확인 안 된 항목 ${bad}개는 문서에 표시)` : '');
@@ -349,7 +349,8 @@ async function labRecAnalyze(logId, part){
   try { r = await _apiSend('POST', `/api/engineers/${ENG_ID}/lab/logs/${encodeURIComponent(logId)}/record/analyze${part ? '?part=' + part : ''}`); }
   catch(e){ toast(e.message); return; }
   if(r.msg) toast(r.msg);
-  _recAnaDraw(logId, await _apiSend('GET', `/api/engineers/${ENG_ID}/lab/logs/${encodeURIComponent(logId)}/record/analysis`), false);
+  const n = await _apiSend('GET', `/api/engineers/${ENG_ID}/lab/logs/${encodeURIComponent(logId)}/record/analysis`);
+  _recAnaDraw(logId, n, !!n.live);
   if($('lab-logs') && $('lab-logs').open) labLoadLogs();
 }
 function _recGo(n){

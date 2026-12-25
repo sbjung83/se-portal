@@ -321,9 +321,26 @@ def run_claude(prompt: str, schema: dict, cwd: str) -> dict:
     return parse(p.stdout, p.returncode)
 
 
+AIX_NOTE = """AIX 일 때 (위 규칙에 더해):
+- 확인용 VM 은 아래 '새 테스트 VM' 설명처럼 만들어진다(같은 소프트웨어·데이터 디스크까지). 그 상태를 전제로 쓰고, 다른 것은 만들지 않는다.
+- 명령은 root 로 바로 실행된다(sudo 를 쓰지 않는다). AIX 명령으로 쓴다(lsvg·lspv·lslv·chfs·chps·lsdev·lsattr·chdev·errpt·lssrc·startsrc·
+  installp·lslpp 등). GNU 전용 옵션(grep -P/-o, sed -i, date -d, find -printf, readlink -f)과 Linux 명령(systemctl, ip, dnf)은 없다.
+  파일 수정은 cp 로 백업한 뒤 `sed … > 새파일 && mv` 나 cat <<'EOF' 로.
+- 원래 작업에서 쓴 hdisk·VG 이름은 확인용 VM 과 다를 수 있다 — lspv 로 찾아서 변수에 담아 쓴다. rootvg 를 줄이거나 지우는 명령은 쓰지 않는다.
+- 재부팅(shutdown -Fr)·bosboot 후 재시작이 필요한 확인은 단계로 만들지 않고, 재시작 전까지 볼 수 있는 것(설정 값·ODM)만 확인한다.
+
+"""
+
+
+def env_text(m: dict) -> str:
+    """새 테스트 VM 설명 (포털이 sshrec.verify_env 로 넣음 — 예전 요청에는 없어 OS 만)."""
+    return m.get("verify_env") or f"OS: {m.get('os') or '알 수 없음'} (원래 작업한 VM 과 같은 템플릿)"
+
+
 def plan_prompt(req: dict, out: dict) -> str:
     m = req.get("meta") or {}
-    return (PLAN_PROMPT + f"=== 새 테스트 VM ===\nOS: {m.get('os') or '알 수 없음'} (원래 작업한 VM 과 같은 템플릿)\n\n"
+    aix = m.get("platform") == "powervc" or str(m.get("os") or "").startswith("AIX")
+    return (PLAN_PROMPT + (AIX_NOTE if aix else "") + f"=== 새 테스트 VM ===\n{env_text(m)}\n\n"
             + "=== 분석 ===\n" + json.dumps(out["data"], ensure_ascii=False, indent=1)
             + "\n\n=== 개선안 ===\n" + json.dumps(out["improve"], ensure_ascii=False, indent=1)
             + "\n\n=== 기록 ===\n" + req["text"])
@@ -337,7 +354,11 @@ def judge_prompt(req: dict, out: dict) -> str:
 
 def manual_prompt(req: dict, out: dict) -> str:
     m = req.get("meta") or {}
-    return (MANUAL_PROMPT + f"=== 환경 ===\nOS: {m.get('os') or '알 수 없음'}\n확인 판정 날짜: {str(out.get('judge_at') or '')[:10]}\n\n"
+    aix = m.get("platform") == "powervc" or str(m.get("os") or "").startswith("AIX")
+    note = ("AIX 매뉴얼: 명령은 root 로 실행하는 것으로 쓰고(sudo 를 붙이지 않음) 코드 상자는 ```sh, hdisk·VG 이름은 <hdisk> 같은 자리 표시로.\n"
+            if aix else "")
+    return (MANUAL_PROMPT + note + f"=== 환경 ===\nOS: {m.get('os') or '알 수 없음'}\n확인한 VM: {env_text(m)}\n"
+            f"확인 판정 날짜: {str(out.get('judge_at') or '')[:10]}\n\n"
             + "=== 분석 ===\n" + json.dumps(out["data"], ensure_ascii=False, indent=1)
             + "\n\n=== 개선안 ===\n" + json.dumps(out["improve"], ensure_ascii=False, indent=1)
             + "\n\n=== 테스트 VM 확인 판정 ===\n" + json.dumps(out["judge"], ensure_ascii=False, indent=1)

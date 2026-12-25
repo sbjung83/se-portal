@@ -102,10 +102,12 @@ def test_request_then_root_analyzes(db, eng):
         lab.analyze_record("someone", LID, db=db)
 
 
-def test_live_session_waits_and_empty_record_skips_claude(db, eng):
+def test_live_session_analyzes_now_and_empty_record_skips_claude(db, eng):
     _record(db, eng, ended=False)
-    assert "끝나면" in lab.analyze_record(eng.id, LID, db=db)["msg"]
-    assert sshrec.ana_state(LID)["state"] == ""                   # 끝날 때 remote._rec_end 가 요청
+    assert lab.analyze_record(eng.id, LID, db=db)["state"] == "대기"   # 접속 중이어도 지금까지의 기록으로 바로
+    req = json.load(open(os.path.join(sshrec.ana_dir(), "queue", LID + ".json"), encoding="utf-8"))
+    assert "(접속 중 요청)" in req["meta"]["ended"] and "dnf -y install httpd" in req["text"]
+    os.remove(os.path.join(sshrec.ana_dir(), "queue", LID + ".json"))
     os.remove(sshrec.abs_path(db.get(SshRecord, LID).path))
     _cast(db.get(SshRecord, LID).path, cmds=False)
     assert sshrec.queue_for(db, db.get(SshRecord, LID)) == ""

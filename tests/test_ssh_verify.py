@@ -133,18 +133,68 @@ def test_verify_refusals(db, eng):
     with pytest.raises(HTTPException) as e:
         lab.verify_record(eng.id, LID, db=db)
     assert "확인 계획이 없습니다" in e.value.detail
-    _setup_aix = db.get(TestVM, "vm0"); _setup_aix.platform = "powervc"; db.commit()
+    rdp = db.get(TestVM, "vm0"); rdp.conn = "RDP"; db.commit()           # Windows(RDP) 작업은 확인 못 함
     sshrec._atomic_write(os.path.join(sshrec.ana_dir(), LID + ".json"), {"ok": True, "data": {}, "improve": {}, "plan": PLAN})
     with pytest.raises(HTTPException) as e:
         lab.verify_record(eng.id, LID, db=db)
-    assert "Linux" in e.value.detail
-    _setup_aix.platform = "proxmox"; db.commit()
+    assert "SSH 로 접속하는" in e.value.detail
+    rdp.conn = "SSH"; db.commit()
     c = testvm.load_settings(db); c["per_user"] = 1; testvm.save_settings(db, c)     # 원래 VM 1대로 한도 참
     with pytest.raises(HTTPException) as e:
         lab.verify_record(eng.id, LID, db=db)
     assert "까지입니다" in e.value.detail and sshverify.state(LID) == {}
     with pytest.raises(HTTPException):
         lab.verify_record("someone", LID, db=db)
+
+
+def test_verify_aix(db, eng):
+    """AIX(PowerVC) 작업: 같은 이미지·풀·크기·소프트웨어·데이터 디스크로 AIX 확인용 VM 한 대(세트는 안 만듦),
+    명령은 root 로 bash/ksh93(sudo 없음), 확인 계획·매뉴얼 프롬프트에 AIX 규칙과 확인용 VM 설명."""
+    db.add_all([LabServer(id="pvcs", engineer_id=eng.id, group_name="IBM Power", name="PowerVC"),
+                LabAccount(id="pvc1", server_id="pvcs", username="root", password=secure_store.encrypt("x")),
+                LabServer(id="nims", engineer_id=eng.id, group_name="IBM Power", name="NIM"),
+                LabAccount(id="nim1", server_id="nims", username="root", password=secure_store.encrypt("y"))])
+    c = testvm.load_settings(db)
+    p = c["powervc"]
+    p.update(enabled=True, account_id="pvc1", cert="PEM",
+             images=[{"key": "aix72512", "name": "AIX 7.2 TL5 SP12", "pools": {"SourcePool": "img-src"}, "enabled": True}],
+             nim={"account_id": "nim1", "host": "10.0.0.9", "master": "nim", "master_ip": "10.0.0.9"})
+    p["software"][0]["lpp_source"] = "powerha_7_2_7"
+    sw = p["software"][0]["key"]
+    testvm.save_settings(db, c)
+    _setup(db, eng)
+    vm = db.get(TestVM, "vm0")
+    vm.platform, vm.os_key, vm.os_name, vm.pool, vm.username = "powervc", "aix72512", "AIX 7.2 TL5 SP12", "SourcePool", "root"
+    vm.software, vm.data_disks, vm.shared_disks, vm.group_id = json.dumps([sw]), "[20]", "[10]", "g1"
+    db.commit()
+
+    d = lab.verify_record(eng.id, LID, db=db)["verify"]
+    tv = db.get(TestVM, d["vm_id"])
+    assert d["platform"] == "powervc" and tv.platform == "powervc" and tv.os_key == "aix72512" and tv.pool == "SourcePool"
+    assert json.loads(tv.software) == [sw] and json.loads(tv.data_disks) == [20] and not tv.shared_disks and not tv.group_id
+    assert tv.name.startswith("t-chk-") and tv.username == "root" and tv.expires_at == date.today().isoformat() and tv.via == "작업 확인"
+
+    got = {}
+
+    async def run(ip, user, pw, steps, on_step, **kw):
+        got.update(kw)
+        for i in range(len(steps)):
+            on_step(i, {"status": "성공", "exit": 0, "out": "ok", "secs": 1.0})
+    tv.status = "사용 중"; db.commit()
+    assert sshverify.tick(db, runner=run) == 1
+    assert got["wrap"] is sshverify.aix_cmd
+    q = json.load(open(os.path.join(sshrec.ana_dir(), "queue", LID + ".json"), encoding="utf-8"))
+    assert "ksh93" in q["run_text"] and "sudo" not in q["run_text"]
+    m = q["meta"]
+    assert m["platform"] == "powervc" and "sudo 없음" in m["verify_env"] and sw in m["verify_env"] and "20GB" in m["verify_env"]
+    assert "한 대뿐" in m["verify_env"]
+    pp = sa.plan_prompt({"meta": m, "text": "기록"}, {"data": {}, "improve": {}})
+    assert sa.AIX_NOTE in pp and m["verify_env"] in pp
+    assert sa.AIX_NOTE not in sa.plan_prompt({"meta": {"os": "Rocky Linux 9", "platform": "proxmox"}, "text": ""}, {"data": {}, "improve": {}})
+    mp = sa.manual_prompt({"meta": m, "text": ""}, {"data": {}, "improve": {}, "judge": {}})
+    assert "sudo 를 붙이지 않음" in mp
+    c_ = sshverify.aix_cmd("lsvg -l rootvg | grep 'hd6'")
+    assert not c_.startswith("sudo") and "ksh93" in c_ and "LANG=C " in c_ and "</dev/null 2>&1" in c_
 
 
 def test_restart_mid_run_and_failed_vm(db, eng):
@@ -282,7 +332,8 @@ def test_progress_and_done_notice(db, eng):
     a = lab._ana(LID)
     assert a["prog"] == {"text": "확인 계획 나옴", "cls": "b-green", "busy": False}
     assert lab._log_dict(log, recs={LID: db.get(SshRecord, LID)})["rec"]["prog"]["text"] == "확인 계획 나옴"
-    assert sshverify.progress({}, live=True, ask=True)["text"] == "창을 닫으면 분석 시작"
+    assert sshverify.progress({}, live=True, ask=True) == {}              # 접속 중에 요청하면 바로 분석 — 진행 그대로
+    assert sshverify.progress({"state": "대기"}, live=True, ask=True)["text"] == "분석 대기 (1분 안에 시작)"
     assert sshverify.progress({}, live=True, ask=False) == {}
     run = {"state": "분석 중", "step": "개선안", "since": "2026-12-24 08:00:00"}
     assert sshverify.progress(run, now=datetime(2026, 12, 24, 8, 3))["text"] == "분석 중 · 더 나은 방법 (3분째)"

@@ -212,17 +212,18 @@ def test_ssh_ws_records_test_vm_only_and_saves_request(db, eng, ssh_setup):
     ssh_setup(port)
     typ = lambda s: {"t": "i", "d": s}
     ws = _run("vm-srv-c", [port], [typ("ls"), typ("\r"), typ("sudo -i"), typ("\r"), typ("Secr3t"), typ("\r"),
-                                   {"t": "ask", "on": True}, {"t": "r", "c": 100, "r": 30}])
+                                   {"t": "ask"}, {"t": "r", "c": 100, "r": 30}, typ("pwd"), typ("\r")])
     ready = next(m for m in ws.sent if m["t"] == "ready")
     assert ready["rec"] is True and ready["rec_err"] == ""
-    assert {"t": "ask", "on": True} in ws.sent
+    assert {"t": "ask", "on": True, "msg": ""} in ws.sent
     rec = db.query(SshRecord).one()
     db.refresh(rec)
     log = db.get(LabAccessLog, rec.log_id)
     assert rec.vm_id == "vm1" and rec.ask == "요청" and rec.asked_at and rec.size > 0 and log.result == "정상 종료"
-    assert sshrec.ana_state(rec.log_id)["state"] == "대기"           # 요청한 접속이 끝나면 분석 대기열에 (끝난 시각 포함)
+    assert sshrec.ana_state(rec.log_id)["state"] == "대기"           # 누른 순간 분석 대기열에 (창을 닫기 전)
     q = json.load(open(os.path.join(sshrec.ana_dir(), "queue", rec.log_id + ".json"), encoding="utf-8"))
-    assert q["meta"]["ended"] and "$ ls" in q["text"] and "Secr3t" not in q["text"]
+    assert q["meta"]["ended"].endswith("(접속 중 요청)") and "$ ls" in q["text"] and "Secr3t" not in q["text"]
+    assert "pwd" not in q["text"]                                     # 누른 뒤 작업은 안 들어감, 끝날 때 다시 요청하지 않음
     raw = open(sshrec.abs_path(rec.path), encoding="utf-8").read()
     assert "Secr3t" not in raw and '"100x30"' in raw
     # 화면에서 보기 (본인만)

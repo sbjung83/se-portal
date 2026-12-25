@@ -78,7 +78,7 @@ html,body{margin:0;height:100%;background:#0b1220;color:#e2e8f0;font-family:'Not
     <option value="soft">부드러운 어두운 색</option><option value="light">밝은 색</option><option value="classic">예전 색</option></select>
   <button id="b-cad" style="display:none" onclick="sendCAD()" title="원격 서버에 Ctrl+Alt+Del 보내기">Ctrl+Alt+Del</button>
   <button id="b-paste" style="display:none" onclick="pushClipboard(true)" title="내 PC 클립보드 내용을 원격 서버로 보내기">클립보드 보내기</button>
-  <button id="b-ask" style="display:none" onclick="askToggle()" title="창을 닫기 전에 누르면, 이 접속에서 한 작업을 분석해 더 나은 방법·작업계획서·매뉴얼을 만듭니다 (다시 누르면 취소)">개선·매뉴얼 요청</button>
+  <button id="b-ask" style="display:none" onclick="askToggle()" title="누르면 지금까지 이 접속에서 한 작업을 바로 분석해 더 나은 방법·작업계획서·매뉴얼을 만듭니다 (창을 닫지 않아도 됨, 누른 뒤의 작업은 안 들어감)">개선·매뉴얼 요청</button>
   <button id="b-ft" style="display:none" onclick="ftToggle()" title="이 서버와 파일 주고받기 (SFTP — 지금 로그인한 계정 권한)">파일</button>
   <button onclick="toggleFull()">전체 화면</button>
   <button onclick="reconnect()">다시 접속</button>
@@ -193,7 +193,7 @@ function startSSH(){
       ready = true; setState('연결됨', 'ok'); send({t: 'r', c: term.cols, r: term.rows});
       if(m.ft){ FT = m.ft; $('b-ft').style.display = ''; }
       recShow(m); }
-    else if(m.t === 'ask'){ asked = !!m.on; askDraw(); }
+    else if(m.t === 'ask') askDone(m);
     else if(m.t === 'error'){ failed = true; setState('접속 실패', 'bad');
       newKey = m.hostkey || ''; $('msg-key').style.display = newKey ? '' : 'none';
       showMsg(newKey ? '서버 키가 바뀌었습니다' : '접속하지 못했습니다', m.msg); }
@@ -219,7 +219,7 @@ function startSSH(){
 }
 
 // ── 작업 기록 (테스트 VM SSH 는 늘 기록 — sshrec) · [개선·매뉴얼 요청] ──────────────
-// 요청은 누르는 즉시 서버에 저장(창을 닫는 순간을 기다리지 않음). 접속이 끝나면 버튼은 그 상태로 잠김.
+// 누르면 창을 닫지 않아도 바로 분석 시작(누른 순간까지의 기록 — 그 뒤 작업은 안 들어감). 한 번만 — 다시 하려면 작업 기록 창 [다시 분석].
 let asked = false;
 function recShow(m){
   const r = $('rec');
@@ -234,14 +234,26 @@ function askDraw(){
   const b = $('b-ask');
   b.textContent = asked ? '개선·매뉴얼 요청함 ✓' : '개선·매뉴얼 요청';
   b.classList.toggle('on', asked);
+  if(asked){ b.disabled = true; b.title = '누른 순간까지의 작업을 분석하는 중입니다 — 진행은 포털 › 테스트 서버·VM › 접속 기록'; }
 }
-function askToggle(){ if(sock && sock.readyState === 1) sock.send(JSON.stringify({t: 'ask', on: !asked})); if(term) term.focus(); }
-function askOff(){
-  if($('b-ask').disabled) return;                  // closed → onclose 로 두 번 불림
+function askToggle(){
+  if(asked || !(sock && sock.readyState === 1)) return;
+  $('b-ask').disabled = true; $('b-ask').textContent = '요청 중…';
+  sock.send(JSON.stringify({t: 'ask'}));
+  if(term) term.focus();
+}
+function askDone(m){
+  asked = !!m.on;
+  if(!asked) $('b-ask').disabled = false;
+  askDraw();
+  if(!term) return;
+  // 진행은 포털에서 보고, 끝나면 슬랙 DM
+  term.write(asked ? '\r\n\x1b[36m[지금까지 한 작업으로 분석을 시작합니다 — 이 뒤에 하는 작업은 들어가지 않습니다. 창을 닫지 않아도 되고, 진행 상황은 포털 › 테스트 서버·VM › 접속 기록에서 볼 수 있으며 끝나면 슬랙으로 알려 드립니다]\x1b[0m\r\n'
+                   : '\r\n\x1b[33m[분석을 요청하지 못했습니다: ' + (m.msg || '') + ']\x1b[0m\r\n');
+}
+function askOff(){                                  // 접속이 끝남 → 요청 버튼 잠금 (closed 뒤 onclose 로 두 번 불려도 같음)
   $('b-ask').disabled = true;
   if($('rec').style.display !== 'none' && !$('rec').classList.contains('err')) $('rec').textContent = '● 기록됨';
-  // 요청해 둔 접속이 끝나면 분석이 시작됨 — 어디서 진행을 보는지 알려 줌(끝나면 슬랙 DM 도 감)
-  if(asked && term) term.write('\r\n\x1b[36m[작업 분석을 시작합니다 — 진행 상황은 포털 › 테스트 서버·VM › 접속 기록에서 볼 수 있고, 끝나면 슬랙으로 알려 드립니다]\x1b[0m\r\n');
 }
 
 // ── 파일 주고받기 (SSH 터미널의 연결을 같이 씀 — 터미널이 끊기면 못 씀) ──────────────

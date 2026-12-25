@@ -1,10 +1,13 @@
 """테스트 VM SSH 작업 분석 4단계 — 개선안을 새 테스트 VM 에서 실제로 확인한다 (포털 쪽, appuser).
 
-흐름 (사용자 결정: 사람이 확인 계획을 보고 [테스트 VM 으로 확인]을 눌러야 실행, 확인용 VM 은 하루 남김·대수 한도에 넣음, Linux 먼저):
+흐름 (사용자 결정: 사람이 확인 계획을 보고 [테스트 VM 으로 확인]을 눌러야 실행, 확인용 VM 은 하루 남김·대수 한도에 넣음,
+Linux(Proxmox) 다음 AIX(PowerVC, 2026-12-24 사용자 요청)):
   1. root 서비스(tools/ssh_analyze.py)가 3단계 개선안 뒤 '확인 계획'(result.plan.steps: title·item·cmd·expect·timeout)을 만든다.
-  2. start(): 원래 VM 과 같은 OS·크기로 확인용 VM 을 요청(routers/testvm.request_vm — 한도·자원 검사 그대로), 기한은 오늘
+  2. start(): 원래 VM 과 같은 OS·크기로 확인용 VM 을 요청(Linux = routers/testvm.request_vm, AIX = testvm_aix.request 로
+     같은 이미지·풀·크기·소프트웨어·데이터 디스크 한 대 — 한도·자원 검사 그대로), 기한은 오늘
      (→ 기존 규칙대로 다음 날 9시 꺼짐, 그다음 날 9시 삭제, [연장] 가능). 진행 파일 = sshrec.verify_path(id).
-  3. tick()(app.py 주기 작업): VM 이 '사용 중'이 되면 SSH 로 들어가 단계마다 `sudo -n bash -c '<cmd>'` 를 실행하고
+  3. tick()(app.py 주기 작업): VM 이 '사용 중'이 되면 SSH 로 들어가 단계마다 `sudo -n bash -c '<cmd>'`(AIX 는 root 로
+     aix_cmd = bash 또는 ksh93) 를 실행하고
      종료 코드·출력(앞뒤만)·걸린 시간을 진행 파일에 적는다. Claude 는 명령을 실행하지 않는다 — 이 모듈이 확인용 VM 에서만.
   4. 다 돌면 실행 결과 글을 붙여 '확인 판정'(mode judge)을 root 서비스에 요청 → result.judge.
 진행 파일은 포털만 쓴다(root 는 읽지도 않음). 포털이 재시작되면 돌던 확인은 '실패(중단됨)'로 두고 VM 은 남는다.
@@ -126,15 +129,24 @@ def start(db, r, who: str = "") -> dict:
     if busy(r.log_id):
         raise ValueError("이미 확인이 진행 중입니다")
     vm = db.get(TestVM, r.vm_id) if r.vm_id else None
-    if not vm or (vm.platform or "proxmox") != "proxmox" or vm.conn != "SSH":
-        raise ValueError("지금은 Linux 테스트 VM(Proxmox) 작업만 테스트 VM 으로 확인할 수 있습니다")
+    if not vm or vm.conn != "SSH":
+        raise ValueError("SSH 로 접속하는 테스트 VM(Linux·AIX) 작업만 테스트 VM 으로 확인할 수 있습니다")
+    plat = vm.platform or "proxmox"
     name = f"chk-{secrets.token_hex(3)}"
     log = db.get(LabAccessLog, r.log_id)
     memo = f"작업 확인용 — {(log.server_name if log else vm.name)} {r.started_at[:16]} 작업의 개선안 확인 (하루 뒤 정리)"
-    tv = testvm.request_vm(db, r.engineer_id, name, vm.os_key, vm.size, memo=memo, via="작업 확인")
+    if plat == "powervc":
+        # AIX: 같은 이미지·풀·크기 + 같은 소프트웨어·데이터 디스크 (sshrec.verify_env 로 Claude 에게 알린 것과 같게).
+        # 세트(공유 디스크)는 만들지 않고 한 대만. 한도·이미지·NIM 매체 검사는 testvm_aix.request 그대로(안 되면 그 400).
+        import testvm_aix
+        tv = testvm_aix.request(db, r.engineer_id, name, vm.os_key, vm.pool, vm.size, 1,
+                                data_disks=sshrec._jl(vm.data_disks), software=sshrec._jl(vm.software), memo=memo, via="작업 확인")[0]
+    else:
+        tv = testvm.request_vm(db, r.engineer_id, name, vm.os_key, vm.size, memo=memo, via="작업 확인")
     tv.expires_at = date.today().isoformat()            # 하루 남김: 내일 9시 꺼짐 → 모레 9시 삭제 (testvm.expire_check)
     db.commit()
-    d = {"state": "VM 만드는 중", "vm_id": tv.id, "vm_name": tv.name, "os": vm.os_name, "requested_at": _now(), "by": who,
+    d = {"state": "VM 만드는 중", "vm_id": tv.id, "vm_name": tv.name, "os": vm.os_name, "platform": plat,
+         "requested_at": _now(), "by": who,
          "plan_at": (a.get("result") or {}).get("plan_at", ""),
          "steps": [{"n": i + 1, "title": str(s.get("title") or "")[:200], "item": int(s.get("item") or 0),
                     "cmd": str(s["cmd"])[:20000], "expect": str(s.get("expect") or "")[:2000],
@@ -150,6 +162,13 @@ def remote_cmd(cmd: str) -> str:
             f"bash -c {shlex.quote(cmd)} </dev/null 2>&1")
 
 
+def aix_cmd(cmd: str) -> str:
+    """AIX 확인용 VM — 이미 root(sudo 없음), bash 는 AIX Toolbox 에 있을 때만(7.2 이미지엔 있음) 없으면 ksh93(늘 있음),
+    C.UTF-8 로캘이 없어 LANG=C. 바깥은 root 의 로그인 셸(ksh)이 읽으므로 POSIX 문법만."""
+    return ("SH=/usr/bin/ksh93; [ -x /usr/bin/bash ] && SH=/usr/bin/bash; "
+            f"env LANG=C LC_ALL=C PAGER=cat $SH -c {shlex.quote(cmd)} </dev/null 2>&1")
+
+
 def _clip(text: str) -> str:
     text = text or ""
     if len(text) <= OUT_HEAD + OUT_TAIL:
@@ -157,8 +176,10 @@ def _clip(text: str) -> str:
     return text[:OUT_HEAD] + f"\n… ({len(text) - OUT_HEAD - OUT_TAIL}자 생략) …\n" + text[-OUT_TAIL:]
 
 
-async def _run_steps(ip: str, user: str, pw: str, steps: list, on_step, port: int = 22):
-    """steps 를 차례로 실행. on_step(i, 결과) 를 단계마다 부름(진행 저장). 연결이 끊기면 남은 단계는 '건너뜀'."""
+async def _run_steps(ip: str, user: str, pw: str, steps: list, on_step, port: int = 22, wrap=None):
+    """steps 를 차례로 실행. on_step(i, 결과) 를 단계마다 부름(진행 저장). 연결이 끊기면 남은 단계는 '건너뜀'.
+    wrap = 명령 감싸기(기본 remote_cmd — Linux sudo, AIX 는 aix_cmd)."""
+    wrap = wrap or remote_cmd
     import asyncssh
     import sshtrust
     t_all = time.monotonic()
@@ -172,7 +193,7 @@ async def _run_steps(ip: str, user: str, pw: str, steps: list, on_step, port: in
             on_step(i, {"status": "실행 중", "started_at": _now()})
             t0 = time.monotonic()
             try:
-                p = await conn.run(remote_cmd(s["cmd"]), timeout=min(s["timeout"], left), check=False)
+                p = await conn.run(wrap(s["cmd"]), timeout=min(s["timeout"], left), check=False)
                 out = p.stdout if isinstance(p.stdout, str) else (p.stdout or b"").decode("utf-8", "replace")
                 code = p.exit_status if p.exit_status is not None else -1
                 on_step(i, {"status": "성공" if code == 0 else "실패", "exit": code, "out": _clip(out),
@@ -190,7 +211,9 @@ async def _run_steps(ip: str, user: str, pw: str, steps: list, on_step, port: in
 
 def run_text(d: dict) -> str:
     """판정에 보낼 실행 결과 글."""
-    out = [f"확인용 VM: {d.get('vm_name', '')} (OS {d.get('os', '')}), 명령은 root(sudo)로 bash 에서 실행"]
+    how = ("root 로 bash(없으면 ksh93), LANG=C 에서 실행" if d.get("platform") == "powervc"
+           else "root(sudo)로 bash 에서 실행")
+    out = [f"확인용 VM: {d.get('vm_name', '')} (OS {d.get('os', '')}), 명령은 {how}"]
     for s in d["steps"]:
         out.append(f"\n[S{s['n']}] {s['title']} (개선 항목 {s['item'] or '-'}) — {s.get('status')}"
                    + (f", 종료 코드 {s['exit']}" if s.get("exit") is not None else "") + (f", {s.get('secs')}초" if s.get("secs") else ""))
@@ -214,7 +237,8 @@ def run(db, log_id: str, d: dict, tv, runner=None):
     save(log_id, d)
     err = ""
     try:
-        asyncio.run((runner or _run_steps)(tv.ip, tv.username, secure_store.decrypt(tv.password), d["steps"], on_step))
+        kw = {"wrap": aix_cmd} if d.get("platform") == "powervc" else {}
+        asyncio.run((runner or _run_steps)(tv.ip, tv.username, secure_store.decrypt(tv.password), d["steps"], on_step, **kw))
     except Exception as e:  # noqa: BLE001 — 로그인 실패·연결 실패 등은 확인 실패로 보여 준다
         err = f"확인용 VM 에 접속하지 못했습니다: {type(e).__name__}: {e}"
     ok = sum(1 for s in d["steps"] if s.get("status") == "성공")
@@ -301,8 +325,8 @@ def progress(a: dict, live: bool = False, ask: bool = False, now: datetime = Non
     """접속 기록 배지용 한 줄 {text, cls, busy}. a = 분석 상태 + verify(routers/lab._ana). 아무 일도 없으면 {}."""
     r, v = a.get("result") or {}, a.get("verify") or {}
     st, vst = a.get("state") or "", v.get("state") or ""
-    if live:
-        return {"text": "창을 닫으면 분석 시작", "cls": "b-gray", "busy": True} if ask else {}
+    if live and not (st or vst):            # 접속 중 · 아직 요청 안 함 (요청하면 접속 중에도 바로 분석 — 아래 진행 그대로)
+        return {}
     if vst == "VM 만드는 중":
         return {"text": "확인용 VM 만드는 중", "cls": "b-blue", "busy": True}
     if vst == "실행 중":

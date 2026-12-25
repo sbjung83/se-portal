@@ -355,9 +355,39 @@ def queue_for(db, r, mode: str = "all", extra: dict = None) -> str:
     log = db.get(LabAccessLog, r.log_id)
     vm = db.get(TestVM, r.vm_id) if r.vm_id else None
     meta = {"server": (log.server_name if log else "") or (vm.name if vm else ""), "os": vm.os_name if vm else "",
-            "username": log.username if log else "", "started": r.started_at or "", "ended": log.ended_at if log else ""}
+            "username": log.username if log else "", "started": r.started_at or "",
+            # 접속 중에 요청하면([개선·매뉴얼 요청]) 끝난 시각 대신 요청 시각 — 거기까지의 기록을 분석
+            "ended": (log.ended_at or datetime.now().strftime("%Y-%m-%d %H:%M:%S") + " (접속 중 요청)") if log else ""}
     meta["os_key"] = vm.os_key if vm else ""
+    meta["platform"] = (vm.platform or "proxmox") if vm else ""
+    meta["verify_env"] = verify_env(vm) if vm else ""
     return queue_analysis(r.log_id, r.path, meta, mode, extra)
+
+
+def _jl(v) -> list:
+    try:
+        x = json.loads(v) if v else []
+        return x if isinstance(x, list) else []
+    except (TypeError, ValueError):
+        return []
+
+
+def verify_env(vm) -> str:
+    """4단계 확인용 VM 이 어떤 상태로 만들어지는지 (확인 계획·매뉴얼을 쓰는 Claude 에게 알림 — sshverify.start 와 같게)."""
+    if (vm.platform or "proxmox") == "powervc":
+        out = [f"AIX — {vm.os_name} 같은 이미지·크기(풀 {vm.pool or '-'})로 새로 만든 LPAR. 사용자는 root(sudo 없음), "
+               "명령은 bash(없으면 ksh93)로 LANG=C 에서 실행. GNU 전용 옵션(grep -P, sed -i, date -d 등)·Linux 명령(systemctl, dnf, ip)은 없음."]
+        sw = _jl(vm.software)
+        out.append("원래 VM 과 같은 소프트웨어를 NIM 으로 설치해 둠: " + ", ".join(map(str, sw)) if sw else "추가 소프트웨어 없음(이미지 그대로).")
+        data = _jl(vm.data_disks)
+        out.append(f"데이터 디스크 {', '.join(f'{g}GB' for g in data)} 를 붙여 둠(hdisk 번호는 원래 VM 과 다를 수 있음 — lspv 로 찾을 것, VG 는 안 만듦)."
+                   if data else "데이터 디스크 없음(rootvg 만).")
+        if vm.group_id:
+            out.append("원래 VM 은 클러스터 세트였지만 확인용 VM 은 한 대뿐이고 공유 디스크·다른 노드·클러스터 IP 가 없음.")
+        return " ".join(out)
+    return (f"Linux — {vm.os_name} 템플릿으로 새로 만든 VM(아무 것도 안 한 깨끗한 상태). 사용자 {vm.username}, 명령은 sudo -n 으로 root bash 에서 실행. "
+            "같은 크기(OS 디스크 기본값)이고 데이터 디스크는 없음."
+            + (" 원래 VM 은 클러스터 세트였지만 확인용 VM 은 한 대뿐이고 공유 디스크가 없음." if vm.group_id else ""))
 
 
 def ana_state(log_id: str) -> dict:
