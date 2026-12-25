@@ -19,6 +19,7 @@ from typing import Optional
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 import database
@@ -442,6 +443,9 @@ def list_vulns(eng_id: str, days: int = 365, db: Session = Depends(get_db)):
         "products": [{"key": k, "label": l, "device_rule": d is not None} for k, l, _, d in PRODUCTS],
         "devices": device_matches(db, eng_id), "statuses": list(STATUSES), "refreshing": _lock.locked(),
         "items": [_adv_dict(a, checks.get(a.id)) for a in rows],
+        # 처음 가져온 날 — '신규' 배지 기준. 고른 기간 안 글의 가장 이른 first_seen 으로 하면 짧은 기간을 고를 때
+        # 그날 들어온 글이 '처음 가져온 날'로 잡혀 신규 배지가 빠졌음
+        "first_day": ((db.query(func.min(VulnAdvisory.first_seen)).scalar() or "")[:10]),
     }
 
 

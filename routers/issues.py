@@ -59,7 +59,8 @@ class IssueUpdate(BaseModel):
 def update_issue(eng_id: str, iss_id: str, data: IssueUpdate, db: Session = Depends(get_db)):
     iss = db.query(Issue).filter(Issue.id == iss_id, Issue.engineer_id == eng_id).first()
     if not iss: raise HTTPException(404)
-    if data.site_id and data.site_id != iss.site_id and \
+    # 빈 문자열도 검사 — 예전에는 site_id "" 가 검사를 건너뛰고 그대로 저장돼 사이트 없는 이슈가 됨
+    if data.site_id is not None and data.site_id != iss.site_id and \
             not db.query(Site).filter(Site.id == data.site_id, Site.engineer_id == eng_id).first():
         raise HTTPException(400, detail="사이트를 찾을 수 없습니다")     # 등록과 같이 본인 사이트만
     for k, v in _check(data.dict(exclude_none=True)).items():

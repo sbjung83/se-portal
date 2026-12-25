@@ -22,7 +22,7 @@ function _eosSpan(days){
 function eosStatus(r){
   const today = _ymd(new Date());
   const ended = r.eol === 'Y' || (_eosIsDate(r.eol) && r.eol < today);
-  if(ended) return _eosIsDate(r.eoes) && r.eoes >= today ? 'ext' : 'end';
+  if(ended) return r.eoes === 'N' || (_eosIsDate(r.eoes) && r.eoes >= today) ? 'ext' : 'end';   // 'N' = 연장 지원 진행 중(종료일 미발표) — eos_match.status_of 와 같게
   if(_eosIsDate(r.eol) && _eosDays(r.eol) <= 365) return 'soon';
   if(r.eoas === 'Y' || (_eosIsDate(r.eoas) && r.eoas < today)) return 'maint';
   return 'ok';

@@ -13,7 +13,7 @@
   사이트 점검표 탭은 NAS 폴더를 그때그때 읽어 보여 주고 받기도 NAS 에서 가져온다.
 """
 import inspection
-import hashlib, io, json, re
+import hashlib, io, json, re, threading
 from datetime import datetime, timedelta
 from email.utils import parsedate_to_datetime
 from typing import Optional
@@ -112,6 +112,11 @@ def free_name(name: str, taken) -> str:
 
 
 # ── 복합기 공유 폴더 (SMB) ───────────────────────────────
+# smbclient 는 주소마다 연결 하나를 프로세스 전체가 같이 쓴다 — 같은 복합기를 두 사람이 동시에 수집할 때 먼저 끝난 쪽이
+# delete_session 으로 연결을 닫으면 다른 쪽 수집이 중간에 끊겼음. 주소별로 쓰는 수를 세어 마지막 사용자만 닫는다.
+_smb_lock = threading.Lock()
+_smb_users: dict = {}
+
 def _smb_parts(path: str):
     p = (path or "").strip().replace("/", "\\").strip("\\")
     parts = [x for x in p.split("\\") if x]
@@ -130,9 +135,12 @@ class SmbShare:
         self.c.ClientConfig(require_secure_negotiate=False)
         self.c.register_session(self.host, username=user or None, password=password or None,
                                 require_signing=False, connection_timeout=15)
+        with _smb_lock: _smb_users[self.host] = _smb_users.get(self.host, 0) + 1
+        self._open = True
         if self.root.count("\\") == 3 and person:            # \\주소\공유 → \\주소\공유\이름
             names = {e.name for e in self.c.scandir(self.root) if e.is_dir()}
             if person not in names:
+                self.close()                                    # 만들다 실패하면 호출한 쪽이 close 를 못 부름 — 센 수를 되돌림
                 raise RuntimeError(f"공유 폴더에 '{person}' 폴더가 없습니다 (있는 폴더: {', '.join(sorted(names)[:10]) or '없음'}) — 주소에 폴더까지 적어 주세요")
             self.root += "\\" + person
 
@@ -152,6 +160,12 @@ class SmbShare:
         self.c.remove(self.root + "\\" + name)
 
     def close(self):
+        if not getattr(self, "_open", False): return
+        self._open = False
+        with _smb_lock:
+            left = _smb_users.get(self.host, 1) - 1
+            if left > 0: _smb_users[self.host] = left; return
+            _smb_users.pop(self.host, None)
         try: self.c.delete_session(self.host)
         except Exception: pass
 
@@ -480,13 +494,19 @@ def _cycle(s) -> str:
     cy = inspection.contracts_by_cycle(s)
     return "월간" if "월간" in cy else "분기" if cy else ""
 
+def _spans(s) -> list:
+    """띠 주기 계약들의 기간 [[시작 YYYY-MM, 끝 YYYY-MM]] — 화면이 '계약 안인데 없음'을 판단(예전에는 사이트의 옛 계약 칸을 봐서
+    점검 계약 시작 전 달까지 '없음'으로 보였음)."""
+    cy = _cycle(s)
+    return [list(inspection._span(c)) for c in inspection.contracts_by_cycle(s).get(cy, [])] if cy else []
+
 @router.get("/sites/{site_id}/checks")
 def list_checks(eng_id: str, site_id: str, db: Session = Depends(get_db)):
     s = _site(eng_id, site_id, db)
     nas = open_nas(_setting(db, eng_id))
-    if not nas: return {"cycle": _cycle(s), "nas": False, "items": [], "error": ""}
-    try: return {"cycle": _cycle(s), "nas": True, "items": site_files(nas, site_dir(s.name)), "error": ""}
-    except Exception as e: return {"cycle": _cycle(s), "nas": True, "items": [], "error": str(e)[:200] or type(e).__name__}
+    if not nas: return {"cycle": _cycle(s), "spans": _spans(s), "nas": False, "items": [], "error": ""}
+    try: return {"cycle": _cycle(s), "spans": _spans(s), "nas": True, "items": site_files(nas, site_dir(s.name)), "error": ""}
+    except Exception as e: return {"cycle": _cycle(s), "spans": _spans(s), "nas": True, "items": [], "error": str(e)[:200] or type(e).__name__}
     finally: nas.close()
 
 @router.get("/sites/{site_id}/checks/file")

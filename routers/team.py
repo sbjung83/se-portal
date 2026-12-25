@@ -41,14 +41,20 @@ def _confirmed_key(line: str):
     return ((int(m[1]), int(m[2])) if m else (99, 99)), body
 
 
+def _gone(db: Session, eid: str) -> dict:
+    """제출한 뒤 사용 중지된 엔지니어 — 이름은 Engineer 에 남아 있으므로 실명 + '(사용 중지)'
+    (예전에는 '(사용 중지된 계정)' 으로 고정돼 지원엔지니어 칸·확정사항 '— 이름'에 실명이 빠졌음)."""
+    e = db.get(Engineer, eid)
+    return {"id": eid, "name": f"{e.name} (사용 중지)" if e and e.name else "(사용 중지된 계정)", "dept": "", "position": ""}
+
+
 def build_team(start: Optional[str], db: Session) -> dict:
     mon, sun = _week(start)
     subs = {s.engineer_id: s for s in db.query(WeeklySubmission).filter(WeeklySubmission.week_start == mon.isoformat())}
     members = _members(db)
     known = {m["id"] for m in members}
     rows, engineers, conf = {}, [], {}
-    for m in members + [{"id": eid, "name": "(사용 중지된 계정)", "dept": "", "position": ""}
-                        for eid in subs if eid not in known]:
+    for m in members + [_gone(db, eid) for eid in subs if eid not in known]:
         sub = subs.get(m["id"])
         snap = json.loads(sub.data or "{}") if sub else {}
         engineers.append({**m, "submitted": bool(sub), "submitted_at": sub.submitted_at if sub else "",
@@ -323,7 +329,7 @@ def team_nightwork(month: Optional[str] = None, db: Session = Depends(get_db)):
     members = _members(db)
     subs = {s.engineer_id: s for s in db.query(nw.NightSubmission).filter(nw.NightSubmission.month == ym)}
     known = {m["id"] for m in members}
-    for m in members + [{"id": eid, "name": "(사용 중지된 계정)", "dept": "", "position": ""} for eid in subs if eid not in known]:
+    for m in members + [_gone(db, eid) for eid in subs if eid not in known]:
         sub = subs.get(m["id"])
         snap = json.loads(sub.data or "{}") if sub else {}
         info = nw.sub_info(sub, nw._state(m["id"], ym, db) if sub else None)

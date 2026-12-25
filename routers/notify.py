@@ -8,6 +8,7 @@ send_due() 를 불러, 켜져 있고 · 보낼 시각이 지났고 · 오늘 아
 웹훅 형식은 주소로 고른다: Slack · Discord · Google Chat · Microsoft Teams(Incoming Webhook=MessageCard,
 Power Automate 워크플로=Adaptive Card) · 그 밖에는 {"text": ...}.
 """
+import logging
 import re
 from datetime import datetime, timedelta
 from typing import Optional
@@ -51,14 +52,24 @@ KIND_NAME = {"slack": "Slack", "discord": "Discord", "gchat": "Google Chat", "te
              "teams-flow": "Microsoft Teams (워크플로)", "generic": "일반 웹훅 ({\"text\": ...})"}
 
 
+log = logging.getLogger("se-portal.notify")
+
+
+def _fail(sections, name: str):
+    """구역 하나가 오류 나면 기록(journalctl)하고 '(불러오지 못함)' 한 줄 — 예전에는 except: pass 라 말없이 빠져
+    '확인할 것 없음'처럼 보였음."""
+    log.exception("아침 알림 구역 실패 [%s]", name)
+    sections.append((f"{name} — 불러오지 못함", ["포털 로그(journalctl -u se-portal)에서 원인 확인"]))
+
+
 _MENTION_RE = re.compile(r"^(@?here|@?channel|@?everyone|[UW][A-Z0-9]{6,}|\d{15,20})$")
 
 
 def clean_mention(v: str) -> str:
     """멘션 칸 값 정리: 'U0ABC123' / '@channel' / '@here' (Discord 는 숫자 ID). 틀리면 HTTPException."""
     v = (v or "").strip().strip("<>").lstrip("!")
-    if v.startswith("@") and v[1:2].isupper():          # '@U0ABC…' 처럼 붙여 넣은 경우
-        v = v[1:]
+    if v.startswith("@") and (v[1:2].isupper() or v[1:2] in "!0123456789" and v[1:2]):   # '@U0ABC…'·Discord '<@123…>'·'<@!123…>'
+        v = v[1:].lstrip("!")
     if v and not _MENTION_RE.match(v):
         raise HTTPException(400, detail="멘션은 Slack 멤버 ID(U로 시작, 예: U0ABC1234), @channel, @here 중 하나로 넣어 주세요")
     return v
@@ -210,7 +221,7 @@ def build_digest(db: Session, eng_id: str, now: Optional[datetime] = None):
         if tr:
             sections.append(("구글 캘린더 가져오기 실패", [f"{tr['reason']} — 마지막 성공 {tr['since'] or '없음'} (서비스 지원 > 캘린더 가져오기에서 주소 확인)"]))
     except Exception:
-        pass
+        _fail(sections, "캘린더")
 
     try:
         from routers.vulns import todo_counts
@@ -219,7 +230,7 @@ def build_digest(db: Session, eng_id: str, now: Optional[datetime] = None):
             sections.append((f"내 장비에 해당하는 보안 권고 확인 안 함 {len(vc['unchecked'])}건 (기술 자료 > 보안 권고)", vc["unchecked"][:8]
                              + ([f"외 {len(vc['unchecked']) - 8}건"] if len(vc["unchecked"]) > 8 else [])))
     except Exception:
-        pass
+        _fail(sections, "보안 권고")
 
     try:
         from routers import testvm as _tv
@@ -227,7 +238,7 @@ def build_digest(db: Session, eng_id: str, now: Optional[datetime] = None):
         if tvx:
             sections.append((f"테스트 VM 기한 {len(tvx)}건 (도구 > 테스트 서버·VM 에서 연장)", [_tv.expire_text(x) for x in tvx]))
     except Exception:
-        pass
+        _fail(sections, "테스트 VM 기한")
 
     # 야간·휴일 지원 보고서: 말일 3일 전부터 아직 제출하지 않았으면 (팀장이 있을 때만 — 받을 사람이 없으면 알리지 않음)
     from routers import nightwork as _nw
@@ -251,7 +262,8 @@ def build_digest(db: Session, eng_id: str, now: Optional[datetime] = None):
             names = sorted({n for n, _ in lic})
             extra.append(f"라이선스 정책 근거 페이지 변경 감지 {len(lic)}건 ({', '.join(names[:4])}{' 외' if len(names) > 4 else ''}) — 기술 자료 > 라이선스 정책에서 확인")
     except Exception:
-        pass
+        log.exception("아침 알림 구역 실패 [라이선스]")
+        extra.append("라이선스 정책 변경 확인 — 불러오지 못함")
     if extra:
         sections.append(("그 밖에", extra))
 

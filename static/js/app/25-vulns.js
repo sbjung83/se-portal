@@ -20,7 +20,7 @@ async function renderVulns(){
     const p = _vulPreset; _vulPreset = '';
     _vulSrc = ''; $('vul-q').value = '';
     if(p === 'unchecked'){ _vulSt = '미확인'; $('vul-scope').value = 'mine'; $('vul-days').value = '30'; }
-    if(p === 'action'){ _vulSt = '조치 필요'; $('vul-scope').value = 'all'; $('vul-days').value = '365'; }
+    if(p === 'action'){ _vulSt = '조치 필요'; $('vul-scope').value = 'all'; $('vul-days').value = '3650'; }   // To Do 의 '조치 필요'는 기간 제한 없이 셈 — 1년이면 오래된 권고가 빠졌음
   }
   try { _vul = await _apiSend('GET', `/api/engineers/${ENG_ID}/vulns?days=${$('vul-days').value}`); }
   catch(e){ $('vul-list').innerHTML = `<div class="empty" style="color:var(--red-600)">${esc(e.message)}</div>`; return; }
@@ -77,7 +77,7 @@ function drawVulns(){
   }
   if(!rows.length){ $('vul-list').innerHTML = '<div class="empty doc-empty">조건에 맞는 글이 없습니다</div>'; return; }
   const today = _ymd(new Date());
-  const firstDay = d.items.map(a => (a.first_seen || '').slice(0, 10)).filter(Boolean).sort()[0] || '';   // 처음 가져온 날의 글은 '신규'로 안 봄
+  const firstDay = d.first_day || '';   // 처음 가져온 날(전체 기준)의 글은 '신규'로 안 봄
   $('vul-list').innerHTML = `<div class="cl-panel"><table class="cl-table vul-tbl">
     <thead><tr><th style="width:96px">게시일</th><th style="width:132px">출처</th><th>제목</th><th class="c" style="width:104px">심각도</th><th class="c" style="width:82px">내 장비</th><th class="c" style="width:96px">상태</th></tr></thead>
     <tbody>${rows.map(a => {

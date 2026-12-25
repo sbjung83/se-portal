@@ -1014,3 +1014,27 @@ def test_service_lists_newest_first(page):
         pos = lambda w: next(i for i, t in enumerate(dates) if w in t)
         late, early = [w for w in got if w[-2:] > "20"], [w for w in got if w[-2:] < "20"]
         assert all(pos(a) < pos(b) for a in late for b in early), (name, dates)
+
+
+def test_review_5_screens(page):
+    """5단계 리뷰 수정 화면: ① 주소 #% (깨진 인코딩)여도 대시보드 ② 기술 노트 Tab — 줄바꿈까지 고르면 다음 줄은 안 들여씀
+    ③ To Do 를 못 불러오면 '할 일이 없습니다' 대신 오류."""
+    base = page.url.split("#")[0].split("/remote")[0].rstrip("/")
+    page.goto(base + "/#%")
+    page.wait_for_function("() => typeof ENG_ID !== 'undefined' && ENG_ID && document.querySelector('#page-dashboard.active')", timeout=20000)
+    # ② Tab
+    page.evaluate("p => _navTo(p)", "technotes"); _settle(page)
+    page.evaluate("() => openAddTechNote()"); _settle(page)
+    page.fill("#tn-body", "a\nb\nc")
+    page.evaluate("() => { const t = $('tn-body'); t.focus(); t.setSelectionRange(0, 4); }")   # 'a\nb\n'
+    page.keyboard.press("Tab")
+    assert page.input_value("#tn-body") == "  a\n  b\nc"
+    page.evaluate("() => closeModal('modal-add-technote')")
+    # ③ To Do 오류
+    page.route("**/todos", lambda r: r.fulfill(status=500, content_type="application/json", body='{"detail":"시험 오류"}'))
+    page.evaluate("p => _navTo(p)", "dashboard"); _settle(page)
+    page.evaluate("() => loadTodos()"); _settle(page)
+    assert "불러오지 못했습니다" in page.inner_text("#dash-todo") and "할 일이 없습니다" not in page.inner_text("#dash-todo")
+    page.unroute("**/todos")
+    page.evaluate("() => loadTodos()"); _settle(page)
+    page.problems[:] = [p for p in page.problems if "/todos" not in p]     # 일부러 낸 500

@@ -170,7 +170,11 @@ def _end_day(ev, start: str) -> str:
     if e is None:
         return ""
     v = e.dt
-    end = _to_date(v) if isinstance(v, datetime) else (v - timedelta(days=1)).strftime("%Y-%m-%d")
+    if isinstance(v, datetime):
+        # 시간 일정의 DTEND 도 끝 제외 — 다음 날 00:00 에 끝나면 그 전날이 마지막 날(예전에는 이틀짜리가 됨)
+        end = _to_date(v - timedelta(seconds=1))
+    else:
+        end = (v - timedelta(days=1)).strftime("%Y-%m-%d")
     return end if end > start else ""
 
 
@@ -819,7 +823,13 @@ def register_event(eng_id: str, ev_id: str, data: RegisterIn, db: Session = Depe
         raise HTTPException(400, detail="점검 일정은 사이트를 고르거나 '퍼콜'로 등록해야 합니다")
     eng = db.query(Engineer).filter(Engineer.id == eng_id).first()
     row.kind = data.kind
-    _make_target(db, eng, row, site, data.sub_type or "")
+    # 제목 태그의 '함께 한 지원 구분'·'장애처리'도 살린다 — 사이트를 못 찾아 확인 대기가 된 [점검/장애처리] 를 등록하면
+    # 예전에는 점검만 생기고 장애·지원 구분이 빠졌음. 사용자가 다른 종류를 고르면 장애 연결만 따름(장애처리 종류는 그 자체)
+    parsed = parse_title(row.summary)
+    t_kind, _s, t_extra, t_inc = classify(parsed[0]) if parsed else ("", "", [], False)
+    extra = t_extra if t_kind == data.kind else []
+    inc = bool(t_inc) and data.kind in (KIND_SCHEDULE, KIND_SUPPORT)
+    _make_target(db, eng, row, site, data.sub_type or "", extra, inc)
     if data.percall:                                    # 확인 대기 화면에서 '퍼콜'로 등록 (사이트 없어도 됨)
         obj = _target(db, row)
         if obj is not None:

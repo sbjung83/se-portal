@@ -302,14 +302,17 @@ def update_room(eng_id: str, site_id: str, room_id: str, data: RoomIn, db: Sessi
             w, h = _foot(r.facing or "아래")
             if r.floor_x + w > data.cols or r.floor_y + h > data.rows:
                 raise HTTPException(400, detail=f"'{r.name}' 랙이 줄인 격자 밖에 있습니다. 먼저 옮기세요")
+    old_cols, old_rows = rm.cols, rm.rows
     rm.name, rm.cols, rm.rows, rm.memo = data.name.strip(), data.cols, data.rows, data.memo or ""
     objs = _clean_objs(_load_objs(rm) if data.objects is None else data.objects, rm.cols, rm.rows)
-    if data.objects is not None:   # 표시가 배치도에 놓인 랙과 겹치면 거부
+    # 표시가 배치도에 놓인 랙과 겹치면 거부 — 격자를 줄일 때도(objects 생략) 가장자리 표시가 안쪽으로 밀려 랙 밑에 숨을 수 있음
+    if data.objects is not None or (data.cols, data.rows) != (old_cols, old_rows):
         for r in db.query(Rack).filter(Rack.room_id == rm.id, Rack.floor_x.isnot(None)):
             w, h = _foot(r.facing or "아래")
             for ob in objs:
                 if r.floor_x < ob["x"] + ob["w"] and ob["x"] < r.floor_x + w and r.floor_y < ob["y"] + ob["h"] and ob["y"] < r.floor_y + h:
-                    raise HTTPException(400, detail=f"'{ob['label'] or ob['kind']}' 표시가 '{r.name}' 랙과 겹칩니다")
+                    raise HTTPException(400, detail=f"'{ob['label'] or ob['kind']}' 표시가 '{r.name}' 랙과 겹칩니다"
+                                        + ("" if data.objects is not None else " — 격자를 줄이면 가장자리 표시가 안쪽으로 밀립니다. 표시를 먼저 옮기세요"))
     rm.objects = json.dumps(objs, ensure_ascii=False)
     db.commit()
     return {"ok": True}

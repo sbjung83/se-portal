@@ -15,7 +15,7 @@ LOGIN_MAX_FAIL = 5           # 연속 실패 허용 횟수
 LOGIN_LOCK_MIN = 5           # 초과 시 잠금 시간(분)
 
 _COOKIE = "session_id"
-_login_fails = {}            # 아이디(소문자) → [연속 실패 횟수, 잠금 해제 시각]. 서비스 재시작 시 초기화
+_login_fails = {}            # (아이디 소문자, 접속 IP) → [연속 실패 횟수, 잠금 해제 시각]. 서비스 재시작 시 초기화
 
 
 def _set_cookie(response: Response, sid: str, request: Request):
@@ -147,7 +147,10 @@ class LoginIn(BaseModel):
 @router.post("/login")
 def login(data: LoginIn, request: Request, response: Response, db: Session = Depends(get_db)):
     now = datetime.utcnow()
-    key = data.username.strip().lower()
+    # 잠금은 (아이디, 접속한 곳 IP) 단위 — 아이디만 보면 남이 그 아이디로 5번 틀려 본인을 5분씩 계속 막을 수 있었음.
+    # IP 는 nginx 가 덮어쓰는 X-Real-IP(브라우저가 보낸 값이 아님), 없으면(직접 접속·시험) 연결 주소
+    ip = request.headers.get("x-real-ip") or (request.client.host if request.client else "")
+    key = (data.username.strip().lower(), ip)
     rec = _login_fails.get(key)
     if rec and rec[1] and rec[1] > now:
         left = int((rec[1] - now).total_seconds() // 60) + 1

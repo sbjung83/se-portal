@@ -523,6 +523,16 @@ def _hotplug(pve, node: str, vmid: int, slot: str, value: str) -> str:
 
 
 def add_shared_disk(db: Session, tv: TestVM, gb, who: str = "", pve=None) -> dict:
+    """pve 를 안 넘기면(포털 API·슬랙) 여기서 연결을 만들고 끝나면 닫는다 — 예전에는 httpx.Client 가 닫히지 않고 남았음."""
+    own = []
+    try:
+        return _add_shared_disk(db, tv, gb, who, pve, _own=own)
+    finally:
+        for c in own:
+            c.close()
+
+
+def _add_shared_disk(db: Session, tv: TestVM, gb, who: str = "", pve=None, _own=None) -> dict:
     """쓰던 세트에 공유 디스크 하나 더 — 1번 VM 이 만들어 갖고(세트 삭제 때 함께 지워짐), 나머지 VM 에 같은 볼륨·serial 로 붙인다.
     VM 은 켜진 채(핫플러그), 기존 디스크·데이터는 건드리지 않는다. 다른 VM 에 붙이다 실패하면 지우지 않고 그 VM 에 오류만 남김."""
     if not tv.group_id:
@@ -555,7 +565,9 @@ def add_shared_disk(db: Session, tv: TestVM, gb, who: str = "", pve=None) -> dic
             raise HTTPException(400, f"공유 디스크는 하나에 1~{d['shared_max_gb']}GB 입니다")
         if sum(shared) + gb > int(d["shared_total_gb"]):
             raise HTTPException(400, f"공유 디스크 합계는 {d['shared_total_gb']}GB 까지입니다 (지금 {sum(shared)}GB)")
-        pve = pve or platform(db, cfg)
+        if pve is None:
+            pve = platform(db, cfg)
+            _own.append(pve)                  # 여기서 만든 연결은 감싼 함수가 닫음
         st = cfg["proxmox"].get("storage") or "today_pool"
         serial = f"shared{len(shared) + 1}"
         opts = f"cache=none,discard=on,iothread=1,serial={serial}"
@@ -608,6 +620,16 @@ def _unplug(pve, node: str, vmid: int, key: str):
 
 
 def remove_shared_disk(db: Session, tv: TestVM, no, who: str = "", pve=None) -> dict:
+    """pve 를 안 넘기면(포털 API·슬랙) 여기서 연결을 만들고 끝나면 닫는다 — 예전에는 httpx.Client 가 닫히지 않고 남았음."""
+    own = []
+    try:
+        return _remove_shared_disk(db, tv, no, who, pve, _own=own)
+    finally:
+        for c in own:
+            c.close()
+
+
+def _remove_shared_disk(db: Session, tv: TestVM, no, who: str = "", pve=None, _own=None) -> dict:
     """세트의 공유 디스크 shared<no> 를 지운다 — 데이터 영구 삭제. 다른 VM 에서 먼저 떼고(볼륨은 그대로),
     모두 떼어지면 1번 VM 에서 빼고 볼륨까지 지운다. 하나라도 못 떼면 볼륨은 지우지 않는다.
     남은 디스크의 번호(VM 안 이름 …_sharedN)는 바뀌지 않게 목록 자리에 0 을 남긴다."""
@@ -632,7 +654,9 @@ def remove_shared_disk(db: Session, tv: TestVM, no, who: str = "", pve=None) -> 
             raise HTTPException(400, f"shared{no} 라는 공유 디스크가 없습니다")
         if sum(1 for g in shared if g) <= 1:
             raise HTTPException(400, "마지막 공유 디스크는 지울 수 없습니다 — 필요 없으면 세트를 지우세요")
-        pve = pve or platform(db, cfg)
+        if pve is None:
+            pve = platform(db, cfg)
+            _own.append(pve)                  # 여기서 만든 연결은 감싼 함수가 닫음
         vol, gb, serial = vols[no - 1], shared[no - 1], f"shared{no}"
         for m in group:                          # 1) 다른 VM 에서 떼기 (볼륨은 남음 — 주인이 아니라서)
             if m.id == owner.id:
@@ -1108,8 +1132,11 @@ def _vmid_free(db: Session, cfg: dict, pve) -> int:
     p = cfg["proxmox"]
     taken = {int(v["vmid"]) for v in pve.vms()}
     taken |= {int(v.ext_id) for v in db.query(TestVM).filter(TestVM.status.in_(ACTIVE)).all() if (v.ext_id or "").isdigit()}
+    # 토큰에는 풀 안 VM 만 보임 — 풀 밖 VM 이 범위 안 번호를 쓰면 매번 그 번호를 골라 clone 이 'already exists' 로 실패했음.
+    # 고른 번호를 클러스터에 물어 확인(가짜 Proxmox 처럼 id_free 가 없으면 건너뜀)
+    check = getattr(pve, "id_free", None)
     for n in range(int(p["vmid_min"]), int(p["vmid_max"]) + 1):
-        if n not in taken:
+        if n not in taken and (check is None or check(n)):
             return n
     raise proxmox.PveError("남은 VM 번호가 없습니다")
 

@@ -17,4 +17,5 @@ paths:
   **제목·내용 확인**: 기술지원·장애처리(연결 장애 포함)의 포털 제목 = 캘린더 설명 첫 줄(`desc_title`, 머리 기호 제거, 없으면 '고객사 기술지원/장애처리'). 가져오면 `calendar_events.need_review=True` → 목록 제목 옆 '내용 확인' 배지(`GET /calendar/review` → `_reviewIds`/`_svcReview`), 공통 입력 창 위 안내(`entries` 응답 `need_review`, `#wp-review-note`). 공통 입력 창에서 저장하면 `need_review=False`(`entries._save`) — 그 뒤로 동기화는 제목·목적·증상을 덮어쓰지 않는다(`_sync_desc`, 날짜·사이트 이동은 반영). 확인 전에는 설명이 바뀌면 제목도 따라 바뀜(`_retitle`). NULL(예전 건)은 동기화 때 `_legacy_review`가 자동 제목을 설명 첫 줄로 바꾸고 손대지 않은 건만 확인 필요로 둔다.
   점검은 혼자 가도 작업자 연동 레코드(WorkPlan id = 일정 id, worker = 캘린더 작업자 또는 본인)를 만든다(예전에는 여러 명일 때만 만들어 작업자가 비었음).
   기술지원 날짜 비교는 **날짜 부분만**(`work_date` 는 시간을 넣으면 'YYYY-MM-DDTHH:MM' — 예전에는 == 로 비교해 구글에서 옮겨도 그대로, 같은 날 일정을 추가하면 중복 생성): `_find_existing` 은 `work_date.startswith(날짜)`, 동기화 이동은 `e.day` 만 바꿔 시간 유지.
+  시간 일정의 마지막 날(`_end_day`)은 DTEND 1초 전 날짜 — 다음 날 00:00 에 끝나는 일정이 이틀짜리가 되던 것. '확인 대기'를 [등록](`register_event`)하면 제목 태그를 다시 `classify` 해 고른 종류가 태그와 같으면 함께 한 지원 구분, 점검·기술지원이면 장애처리 연결도 살림(예전에는 빠짐).
   종류·사이트를 못 정하면 '확인 대기'. 의존 패키지: `httpx`, `icalendar`, `recurring-ical-events`.

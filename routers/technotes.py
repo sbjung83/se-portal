@@ -165,7 +165,8 @@ def entry_note_draft(e: Entry) -> dict:
     site = (e.site.name if e.site else e.customer) or ""
     kinds = (["점검"] if e.is_check else []) + [t for t in (e.support or "").split(",") if t] + (["장애처리"] if e.inc_id else [])
     try:
-        parts = [p for p in json.loads(e.parts or "[]") if isinstance(p, dict)]
+        parts = json.loads(e.parts or "[]")
+        parts = [p for p in parts if isinstance(p, dict)] if isinstance(parts, list) else []   # 목록이 아닌 JSON(null·숫자)도 500 없이
     except ValueError:
         parts = []
     mop = _mop_rows(e.mop_content)
@@ -372,6 +373,7 @@ def _check_wp(title=None, status=None, work_date=None):
 def create_work_plan(eng_id: str, plan: WorkPlanIn, db: Session = Depends(get_db)):
     """예전 저장 API: id 가 있으면 그 기록을 고치고, 없으면 기술지원(wp-*)을 새로 만든다. 없는 id 를 주면 404."""
     _check_wp(plan.title, plan.status or "예정", plan.work_date)
+    sent = set(plan.model_fields_set)          # 실제로 보낸 칸 — 아래에서 값을 고치기 전에 잡아 둠
     plan.title = plan.title.strip()
     plan.status = plan.status or "예정"
     plan.support_type = _support_types(plan.support_type)
@@ -379,9 +381,11 @@ def create_work_plan(eng_id: str, plan: WorkPlanIn, db: Session = Depends(get_db
         existing = WorkPlan.query(db).filter(WorkPlan.id == plan.id, WorkPlan.engineer_id == eng_id).first()
         if not existing:
             raise HTTPException(status_code=404, detail="작업 계획을 찾을 수 없습니다")
-        for k, v in plan.dict(exclude={"id"}, exclude_none=True).items():
-            setattr(existing, k, v)
-        if plan.status:
+        # 보낸 칸만 고친다 — 기본값("", status '예정')까지 쓰면 안 보낸 칸이 지워지고 완료 건이 예정으로 돌아갔음
+        for k, v in plan.model_dump(exclude={"id"}, exclude_none=True).items():
+            if k in sent:
+                setattr(existing, k, v)
+        if "status" in sent and plan.status:
             from routers.incidents import sync_entry_status
             sync_entry_status(db, eng_id, existing.id, plan.status)
         db.commit()

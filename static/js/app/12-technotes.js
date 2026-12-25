@@ -216,9 +216,11 @@ function tnEditorKey(ev){
   const v = ta.value, s = ta.selectionStart, e = ta.selectionEnd;
   if(s === e && !ev.shiftKey){ ta.setRangeText('  ', s, e, 'end'); return; }
   const ls = v.lastIndexOf('\n', s - 1) + 1;
-  const block = v.slice(ls, e);
+  // 줄 끝 줄바꿈까지 고른 경우(Shift+↓·세 번 클릭) 그 뒤 줄은 고른 것이 아님 — 빼지 않으면 /^/gm 이 다음 줄도 들여썼음
+  const end = e > s && v[e - 1] === '\n' ? e - 1 : e;
+  const block = v.slice(ls, end);
   const done = ev.shiftKey ? block.replace(/^ {1,2}/gm, '') : block.replace(/^/gm, '  ');
-  ta.setRangeText(done, ls, e, 'select');
+  ta.setRangeText(done, ls, end, 'select');
 }
 
 function openViewTechNote(id) {
@@ -345,7 +347,8 @@ async function noteFromEntry(){
   $('wp-id').value = r.id; _entryIncId = r.inc_id || '';
   entryTypesChanged(); _entryRefresh();
   let d;
-  try { d = await api.get(`/api/engineers/${ENG_ID}/entries/${r.id}/technote-draft`); }
+  // api.get 은 4xx·5xx 에도 {detail} 을 돌려줘 catch 로 안 옴 — 실패하면 작업과 이어지지 않은 빈 창이 열렸음
+  try { d = await _apiSend('GET', `/api/engineers/${ENG_ID}/entries/${r.id}/technote-draft`); }
   catch(e) { toast('노트 초안을 만들지 못했습니다: ' + e.message); return; }
   if(d.existing && d.existing.length
      && !confirm(`이 작업으로 만든 기술 노트가 이미 있습니다.\n- ${d.existing.map(x => x.title).join('\n- ')}\n\n새 노트를 하나 더 만들까요?`)) return;

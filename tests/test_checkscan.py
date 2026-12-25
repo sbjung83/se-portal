@@ -165,7 +165,7 @@ def test_site_api_upload_list_delete(db, eng, make_site, monkeypatch):
 
 def test_list_without_nas(db, eng, make_site):
     s = make_site("가나병원")
-    assert cs.list_checks(eng.id, s.id, db) == {"cycle": "", "nas": False, "items": [], "error": ""}
+    assert cs.list_checks(eng.id, s.id, db) == {"cycle": "", "spans": [], "nas": False, "items": [], "error": ""}
 
 
 def test_settings_keep_password(db, eng):

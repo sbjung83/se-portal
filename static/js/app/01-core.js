@@ -320,7 +320,9 @@ function initApp(){
 }
 // 주소의 #페이지 → 열 수 있는 메뉴면 그 이름
 function _navFromHash(){
-  const page = decodeURIComponent(location.hash.slice(1));
+  // 깨진 퍼센트 인코딩('#%')이면 URIError — 잡지 않으면 로그인 직후 빈 화면이었음(대시보드로)
+  let page = '';
+  try { page = decodeURIComponent(location.hash.slice(1)); } catch(e) { return ''; }
   const n = page && document.querySelector(`.nav-item[data-page="${CSS.escape(page)}"]`);
   return n && n.style.display !== 'none' ? page : '';
 }

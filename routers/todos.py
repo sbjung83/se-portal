@@ -151,7 +151,7 @@ def compute(db: Session, eng_id: str, today: Optional[str] = None) -> list:
     warr = []
     for d in db.query(Device).filter(Device.site_id.in_(list(live) or [""])).all():
         sp = support.due(d)
-        if sp and sp["days"] is not None and 0 < sp["days"] <= WARR_DAYS:
+        if sp and sp["days"] is not None and 0 <= sp["days"] <= WARR_DAYS:    # D-0(오늘 끝남)도 — 아침 알림과 같은 기준
             warr.append((sp["days"], d, sp))
     if warr:
         warr.sort(key=lambda x: x[0])

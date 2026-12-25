@@ -71,6 +71,14 @@ class Proxmox:
         """토큰이 볼 수 있는 VM·템플릿 (= 풀 testvm 안 + 복제 권한을 준 템플릿)."""
         return self._call("GET", "/cluster/resources?type=vm")
 
+    def id_free(self, vmid: int) -> bool:
+        """클러스터 전체에서 그 VM 번호가 비었는지 — 토큰에 안 보이는 VM(풀 밖)이 쓰는 번호도 알 수 있다."""
+        try:
+            return str(self._call("GET", f"/cluster/nextid?vmid={int(vmid)}")) == str(int(vmid))
+        except PveError as e:
+            # 400 = 그 번호를 이미 씀. 권한(403)·연결 오류는 알 수 없음 → 예전처럼 막지 않음(모든 번호가 막혀 만들기가 멈추지 않게)
+            return not str(e).startswith("Proxmox 400")
+
     def vm(self, vmid: int):
         return next((v for v in self.vms() if int(v["vmid"]) == int(vmid)), None)
 

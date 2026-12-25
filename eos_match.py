@@ -94,7 +94,8 @@ def _guess(text: str):
 def status_of(eol: str, eoas: str, eoes: str, today: str) -> str:
     ended = eol == "Y" or (bool(_DATE.match(eol or "")) and eol < today)
     if ended:
-        return "ext" if _DATE.match(eoes or "") and eoes >= today else "end"
+        # 연장 지원 종료가 'N'(미발표 — 연장 지원은 아직 진행 중)이면 연장 지원만 (예전: 지원 종료로 보임)
+        return "ext" if eoes == "N" or (_DATE.match(eoes or "") and eoes >= today) else "end"
     if _DATE.match(eol or "") and (date.fromisoformat(eol) - date.fromisoformat(today)).days <= 365:
         return "soon"
     if eoas == "Y" or (_DATE.match(eoas or "") and eoas < today):

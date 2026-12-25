@@ -5,6 +5,7 @@ from pydantic import BaseModel
 from typing import Optional, List
 import json
 import os
+import threading
 
 router = APIRouter(prefix="/api/dev", tags=["development"])
 
@@ -21,8 +22,14 @@ def load_checklist():
 def save_checklist(data):
     """체크리스트를 JSON 파일에 저장"""
     os.makedirs(os.path.dirname(DEV_CHECKLIST_FILE), exist_ok=True)
-    with open(DEV_CHECKLIST_FILE, "w", encoding="utf-8") as f:
+    # 임시 파일에 다 쓴 뒤 바꿔치기 — 바로 덮어쓰면 쓰는 도중 실패·겹친 요청에서 파일이 잘려 체크리스트 전체를 잃을 수 있었음
+    tmp = f"{DEV_CHECKLIST_FILE}.{os.getpid()}.{threading.get_ident()}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, DEV_CHECKLIST_FILE)
+
+DEV_STATUSES = ("예정", "진행중", "완료")
+
 
 class ItemUpdate(BaseModel):
     status: Optional[str] = None  # 예정, 진행중, 완료
@@ -70,6 +77,8 @@ def get_by_status(status: str):
 @router.patch("/checklist/item/{item_id}")
 def update_item(item_id: str, update: ItemUpdate):
     """특정 항목 업데이트"""
+    if update.status and update.status not in DEV_STATUSES:
+        raise HTTPException(400, detail="상태는 예정 / 진행중 / 완료 중 하나여야 합니다")
     data = load_checklist()
     sections = data.get("sections", [])
     

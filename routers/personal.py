@@ -50,8 +50,8 @@ def _now():
     return datetime.now().strftime("%Y-%m-%d %H:%M")
 
 
-def _check(vals: dict, start: str = ""):
-    """start = 수정할 때 지금 시작일(종료일만 바꿀 때 비교용)."""
+def _check(vals: dict, start: str = "", cur=None):
+    """start = 수정할 때 지금 시작일(종료일만 바꿀 때 비교용), cur = 수정할 때 지금 일정(시간 비교용)."""
     if "day" in vals and not _DAY.match(vals["day"] or ""):
         raise HTTPException(400, detail="날짜를 YYYY-MM-DD 형식으로 입력하세요")
     if vals.get("end_day"):
@@ -69,6 +69,10 @@ def _check(vals: dict, start: str = ""):
     for k in ("time", "end_time"):
         if vals.get(k) and not _TIME.match(vals[k]):
             raise HTTPException(400, detail="시간을 HH:MM 형식으로 입력하세요")
+    # 하루짜리면 끝 시간이 시작 시간보다 앞설 수 없음(예전: 15:00~09:00 도 저장). 여러 날이면 첫날 시작·마지막 날 끝이라 비교 안 함
+    pick = lambda k: vals[k] if k in vals else (getattr(cur, k, "") or "")
+    if not pick("end_day") and pick("time") and pick("end_time") and pick("end_time") < pick("time"):
+        raise HTTPException(400, detail="끝 시간이 시작 시간보다 앞설 수 없습니다 (여러 날이면 종료일을 넣으세요)")
     if "category" in vals and vals["category"] not in CATEGORIES:
         raise HTTPException(400, detail="구분 값이 올바르지 않습니다")
     return vals
@@ -121,7 +125,7 @@ def update_event(eng_id: str, ev_id: str, data: EventUpdate, db: Session = Depen
     vals = data.dict(exclude_none=True)
     if "day" in vals and "end_day" not in vals and e.end_day and e.end_day < vals["day"]:
         vals["end_day"] = ""                          # 시작일을 종료일 뒤로 옮기면 하루 일정으로
-    for k, v in _check(vals, e.day).items():
+    for k, v in _check(vals, e.day, e).items():
         setattr(e, k, v)
     e.updated_at = _now()
     db.commit()

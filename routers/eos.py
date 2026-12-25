@@ -297,7 +297,14 @@ def refresh_all() -> dict:
                             terms, policy, rels = m["terms"], m["policy"], [dict({"lts": False, "link": ""}, **x) for x in m["releases"]]
                         if not rels:
                             raise ValueError("버전 정보가 비어 있습니다")
-                        _store(db, key, rels)
+                        # 저장 도중 오류가 나면 그 제품의 바뀐 버전만 되돌림(예전: 아래 except 의 commit 이 반쯤 바뀐 것을 저장)
+                        sp = db.begin_nested()
+                        try:
+                            _store(db, key, rels)
+                            sp.commit()
+                        except Exception:
+                            sp.rollback()
+                            raise
                         p.terms, p.policy_link = json.dumps(terms, ensure_ascii=False), policy
                         p.fetched_at, p.error = p.checked_at, ""
                         ok += 1

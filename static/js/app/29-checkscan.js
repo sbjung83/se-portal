@@ -34,7 +34,8 @@ function drawChecks(){
   const cells = quarter
     ? [1, 2, 3, 4].map(q => ({key: `${y}-Q${q}`, name: `${q}분기`, months: [0, 1, 2].map(i => `${y}-${String((q - 1) * 3 + i + 1).padStart(2, '0')}`)}))
     : Array.from({length: 12}, (_, i) => { const p = `${y}-${String(i + 1).padStart(2, '0')}`; return {key: p, name: `${i + 1}월`, months: [p]}; });
-  const inContract = ym => (!site.contract_start || site.contract_start.slice(0, 7) <= ym) && (!site.contract_end || site.contract_end.slice(0, 7) >= ym);
+  // 계약 안 = 점검 주기를 가진 지원 계약 기간(spans) 중 하나에 듦 (점검 주기는 사이트가 아니라 지원 계약에 있음)
+  const inContract = ym => (_ckData.spans || []).some(([s, e]) => s <= ym && ym <= e);
   let have = 0, miss = 0;
   $('ck-months').style.gridTemplateColumns = `repeat(${cells.length},1fr)`;
   $('ck-months').innerHTML = cells.map(c => {

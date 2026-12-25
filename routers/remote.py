@@ -285,6 +285,13 @@ def _rec_start(info: dict, cols: int, rows: int):
         db.add(SshRecord(log_id=info["log_id"], engineer_id=info["eng"], vm_id=info["vm_id"], path=rel,
                          started_at=info.get("started", "")))
         db.commit()
+    except Exception as e:
+        # DB 에 못 넣으면(database is locked 등) 기록만 포기하고 접속은 연다 — 예전에는 예외가 ssh_ws 밖으로 나가 접속이 끊겼음
+        db.rollback()
+        rec.close()
+        try: os.remove(sshrec.abs_path(rel))           # 줄이 없는 기록 파일은 어디서도 안 보이므로 지움
+        except OSError: pass
+        return None, f"작업 기록을 시작하지 못했습니다 (DB: {type(e).__name__})"
     finally:
         db.close()
     return rec, ""
@@ -727,13 +734,14 @@ async def ft_upload(token: str, request: Request, dir: str, name: str, overwrite
                 await f.write(chunk)
                 ft["state"]["last"] = time.monotonic()
         if old is not None:
-            if old.permissions is not None:
-                await sftp.chmod(tmp, old.permissions & 0o7777)
+            # 소유자 먼저, 권한은 나중 — 리눅스는 chown 할 때 setuid/setgid 비트를 지우므로 순서가 반대면 그 비트가 빠졌음
             if old.uid is not None and old.gid is not None:
                 try:
                     await sftp.chown(tmp, old.uid, old.gid)
                 except Exception:                   # noqa: BLE001  root 가 아니면 남의 소유로는 못 바꿈 — 권한만 유지
                     pass
+            if old.permissions is not None:
+                await sftp.chmod(tmp, old.permissions & 0o7777)
         await _ft_replace(sftp, tmp, target, overwrite)
     except Exception as e:                          # noqa: BLE001
         if not isinstance(e, _KeepTmp):             # 원래 파일이 이미 없어졌으면 올린 임시 파일은 남김(내용을 건질 수 있게)

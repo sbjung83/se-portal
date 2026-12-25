@@ -82,7 +82,16 @@ const TD_BUCKETS = [['late', '기한 지남'], ['week', '이번 주'], ['any', '
 const TD_FOLD = 3, TD_FOLD_LABEL = {'MOP': '작업계획서 미작성', '장애': '장애 보고서 미작성', '일정': '완료 처리 안 한 일정', '보안': '보안 권고', '이슈': '사이트 이슈', '확인': '확인할 것'};
 const _todoOpen = new Set();
 async function loadTodos(){
-  try { _todo = await api.get(`/api/engineers/${ENG_ID}/todos`); } catch(e) { console.error('To Do 조회 실패:', e); _todo = {items: [], done: []}; }
+  // api.get 은 4xx·5xx 에도 {detail} 을 돌려줌 — items 가 없으면 실패로 보고 '할 일 없음' 대신 오류를 보인다
+  let d = null, err = '';
+  try { d = await api.get(`/api/engineers/${ENG_ID}/todos`); } catch(e) { console.error('To Do 조회 실패:', e); err = e.message || '응답 오류'; }
+  if(!d || !Array.isArray(d.items)){
+    _todo = {items: [], done: []};
+    $('td-filter').innerHTML = ''; $('dash-todo-cnt').textContent = '';
+    $('dash-todo').innerHTML = `<div class="empty td-empty">To Do 를 불러오지 못했습니다 — ${esc((d && d.detail) || err || '응답 오류')} <button class="btn btn-sm" onclick="loadTodos()">다시</button></div>`;
+    return;
+  }
+  _todo = d;
   renderTodos();
 }
 function todoFilter(k){ _todoF = k; renderTodos(); }
@@ -137,8 +146,8 @@ async function todoCheck(i, el){
   if(!TD_CHECK_TIP[t.act]){ el.checked = false; return todoOpen(i); }
   try {
     if(t.act === 'check'){
-      await _apiSend('PATCH', `/api/engineers/${ENG_ID}/site-checklist/${t.ref}`, {done: true});
-      const it = _allCLItems.find(x => x.id === t.ref); if(it) it.done = true;
+      const res = await _apiSend('PATCH', `/api/engineers/${ENG_ID}/site-checklist/${t.ref}`, {done: true});
+      const it = _allCLItems.find(x => x.id === t.ref); if(it) Object.assign(it, res && typeof res === 'object' ? res : {done: true});
     } else if(t.act === 'memo'){
       await _apiSend('PATCH', `/api/engineers/${ENG_ID}/todos/${t.ref}`, {done: true});
     } else if(t.act === 'sched' || t.act === 'plan'){
@@ -146,7 +155,9 @@ async function todoCheck(i, el){
     } else if(t.act === 'issue'){
       const ids = t.ref.split(',');
       if(!confirm(`이슈를 '완료'로 바꿀까요?\n${t.title}${ids.length > 1 ? `\n(${ids.length}곳 모두)` : ''}`)){ el.checked = false; return; }
-      for(const id of ids) await api.patch(`/api/engineers/${ENG_ID}/issues/${id}`, {status: '완료'});
+      let n = 0;
+      try { for(const id of ids){ await api.patch(`/api/engineers/${ENG_ID}/issues/${id}`, {status: '완료'}); n++; } }
+      catch(e){ if(n){ toast(`${ids.length}곳 중 ${n}곳만 완료했습니다 — ${e.message}`, 5000); _refreshDash(); return; } throw e; }
     } else if(t.act === 'vuln'){
       if(!confirm(`보안 권고를 '조치 완료'로 바꿀까요?\n${t.title}`)){ el.checked = false; return; }
       await _apiSend('PUT', `/api/engineers/${ENG_ID}/vulns/${encodeURIComponent(t.ref)}/check`, {status: '조치 완료', memo: t.arg || ''});
@@ -154,7 +165,7 @@ async function todoCheck(i, el){
     if(t.act !== 'memo') await _todoLog(t);
     toast('완료했습니다');
   } catch(e) { el.checked = false; toast('변경 실패: ' + e.message); return; }
-  if(t.act === 'check') loadTodos(); else _refreshDash();
+  if(t.act === 'check'){ loadTodos(); renderDashWeek(); } else _refreshDash();     // 시간표 카드·'n건 중 m건 완료'도 (dashToggleCL 과 같게)
 }
 function todoOpen(i){
   const t = _todoView[i]; if(!t) return;
@@ -231,7 +242,9 @@ function renderDashWeek(){
     check:`<input type="checkbox" class="wk-check" ${i.done?'checked':''} title="${i.done?'완료 취소':'완료 처리'}" onclick="event.stopPropagation()" onchange="dashToggleCL('${i.id}',this.checked)">`,
     open:''}));
   // 이번 주에 처리 완료한 장애는 발생일(이번 주 밖이면 복구일) 칸에 흐리게 표시
-  (isNext ? [] : w.incidents.filter(i => i.status === '완료')).forEach(i => {
+  // 점검·기술지원과 함께 등록한 장애는 그 일정 카드가 이번 주에 나오면 따로 넣지 않는다(예전: 카드 두 장·건수 두 번)
+  const _shown = new Set([...(w.schedules || []), ...(w.workplans || [])].map(x => x.id));
+  (isNext ? [] : w.incidents.filter(i => i.status === '완료' && !(i.entry_id && _shown.has(i.entry_id)))).forEach(i => {
     const occ = (i.occurred_at || '').slice(0,10), rec = (i.recovered_at || '').slice(0,10);
     items.push({kind:'inc', done:true, day: inRange(occ) ? occ : rec, time: inRange(occ) ? (i.occurred_at || '').slice(11,16) : '', title:i.title, site:i.site,
       extra:`<span class="badge ${INC_ST_CLS[i.status]||'b-gray'}">${esc(i.status)}</span>`, open:`openEditIncident('${i.id}')`});
