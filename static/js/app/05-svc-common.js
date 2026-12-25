@@ -342,7 +342,8 @@ function drawWorkPlans() {
   const list = month.filter(p => (!_wpType || _wpTypes(p).includes(_wpType)) && (!sel.value || (p.site || '').trim() === sel.value)
       && (!q || [p.title, p.site, p.worker, p.reviewer, p.purpose, ..._wpTypes(p), p.from_schedule ? '점검' : '', _incByEntry[p.id] ? '장애처리' : ''].some(v => (v || '').toLowerCase().includes(q)))
       && (!_wpOnly || (_wpOnly === 'done' ? p.status === '완료' : _wpOnly === 'late' ? isLate(p) : p.status !== '완료')))
-    .sort((a, b) => (a.work_date || '').localeCompare(b.work_date || '') || (a.site || '').localeCompare(b.site || '', 'ko'));
+    // 최신 일정이 맨 위 (날짜 내림차순 — 12-25 사용자 요청), 같은 날은 사이트 이름 순
+    .sort((a, b) => (b.work_date || '').localeCompare(a.work_date || '') || (a.site || '').localeCompare(b.site || '', 'ko'));
 
   const row = p => {
     const isDone = p.status === '완료', day = _wpDay(p), time = (p.work_date || '').slice(11, 16);

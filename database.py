@@ -1009,6 +1009,7 @@ class InvItem(Base):
     memo        = Column(Text, default="")
     created_at  = Column(String, default="")
     updated_at  = Column(String, default="")
+    archived    = Column(Boolean, default=False)    # 보관(숨김) — 이력이 있는 품목은 지우지 않고 숨김 (마이그레이션 0030)
     units       = relationship("InvUnit", cascade="all, delete")
     moves       = relationship("InvMove", cascade="all, delete")
 
@@ -1496,7 +1497,8 @@ def detach_incident(db, inc: Incident) -> Incident:
               site_id=e.site_id, customer=e.customer, inc_severity=e.inc_severity, inc_status=e.inc_status)
     for k in INC_COLS:
         setattr(n, k, getattr(e, k))
-    for k in ("night", "night_from", "night_to", "night_content", "night_sales"):   # 야간·휴일 표시도 따라감 (부르는 쪽이 원래 입력을 곧 지우므로 두 번 세지 않음)
+    for k in ("percall", "night", "night_from", "night_to", "night_content", "night_sales"):
+        # 퍼콜·야간·휴일 표시도 따라감 (부르는 쪽이 원래 입력을 곧 지우므로 두 번 세지 않음) — 퍼콜이 빠지면 지원 이력 '퍼콜'·집계에서 빠졌음
         setattr(n, k, getattr(e, k))
     db.add(n)
     _split_when(n, (e.occurred_at or "")[:16])
@@ -1519,6 +1521,12 @@ def attach_incident(db, inc: Incident, target) -> Incident:
     for k in INC_COLS:
         setattr(dst, k, getattr(src, k))
     dst.inc_severity, dst.inc_status = src.inc_severity, src.inc_status
+    # src 를 곧 지우므로 퍼콜·야간·휴일 표시를 합친다 (장애만 야간으로 체크해 둔 건이 일정에 붙으면 야간 보고서에서 빠졌음)
+    if src.percall:
+        dst.percall = True
+    if src.night and not dst.night:
+        for k in ("night", "night_from", "night_to", "night_content", "night_sales"):
+            setattr(dst, k, getattr(src, k))
     db.flush()
     if not db.query(EntryDevice).filter(EntryDevice.entry_id == dst.id).first():
         for r in db.query(EntryDevice).filter(EntryDevice.entry_id == src.id).all():

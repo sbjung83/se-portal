@@ -406,6 +406,10 @@ function downloadWorkPlanExcel(id) {
 function esc(v){
   return String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
+// onclick="fn(${jsq(값)})" 처럼 HTML 속성 안 JS 인자로 넣을 글자 — 따옴표까지 붙여 준다.
+// esc 만 쓰면 브라우저가 &#39; 를 ' 로 되돌린 뒤 JS 를 실행해, 파일 이름·장비 유형 같은 사용자 글자의 ' 가
+// 문자열을 끝내고 스크립트가 실행됐음(예: x');alert(1);(' ). JSON 으로 JS 문자열을 만든 뒤 HTML 로 한 번 더 감싼다.
+function jsq(v){ return esc(JSON.stringify(String(v ?? ''))); }
 function fmtDT(v){ return v ? String(v).replace('T', ' ') : '-'; }
 function fmtDuration(min){
   if(min === null || min === undefined) return '';

@@ -396,7 +396,7 @@ function drawDevices(){
   devs.forEach(d => { if(d.dev_type && !types.includes(d.dev_type)) types.push(d.dev_type); });
   if(_devType && !types.includes(_devType)) _devType = '';
   $('dev-type-tabs').innerHTML = [['', `전체 ${devs.length}`], ...types.map(t => [t, `${t} ${devs.filter(d => d.dev_type === t).length}`])]
-    .map(([t, label]) => `<button class="svh-tab ${t===_devType?'active':''}" onclick="devSetType('${esc(t)}')">${esc(label)}</button>`).join('');
+    .map(([t, label]) => `<button class="svh-tab ${t===_devType?'active':''}" onclick="devSetType(${jsq(t)})">${esc(label)}</button>`).join('');
   if(!devs.length){ el.innerHTML='<div class="empty">장비가 없습니다</div>'; return; }
 
   const q = ($('dev-search').value || '').trim().toLowerCase();

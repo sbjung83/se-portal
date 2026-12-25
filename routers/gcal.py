@@ -374,7 +374,8 @@ def _find_existing(db, eng, row: CalendarEvent, site, comp=None):
     else:
         names = {_norm(row.customer)} | ({_norm(site.name)} if site else set())
         cands = [w for w in WorkPlan.query(db).filter(WorkPlan.engineer_id == eng.id, WorkPlan.id.startswith("wp-"),
-                                                      WorkPlan.work_date == row.event_date).all() if _norm(w.site) in names]
+                                                      # 시간을 넣은 기술지원은 work_date 가 'YYYY-MM-DDTHH:MM' 이라 == 로는 못 찾아 중복이 생겼음
+                                                      WorkPlan.work_date.startswith(row.event_date)).all() if _norm(w.site) in names]
     return next((c for c in cands if c.id not in used), None)
 
 
@@ -602,7 +603,8 @@ def sync_engineer(db: Session, eng_id: str, events=None) -> dict:
                             elif obj.lead and (comp := companion_site(db, eng, customer, workers)):
                                 _set_companion(obj, comp)       # 동행 점검의 고객사·주 담당이 바뀜
                         else:
-                            if obj.work_date == old_date: obj.work_date = ev["date"]
+                            # 날짜 부분만 비교·변경 — 시간을 넣어 둔 기술지원은 'YYYY-MM-DDTHH:MM' 이라 구글에서 옮겨도 그대로였음
+                            if (obj.work_date or "")[:10] == old_date: obj.e.day = ev["date"]
                             obj.site = site.name if site else customer
                         for li in _linked_incidents(db, obj):
                             if not _is_finished(li):

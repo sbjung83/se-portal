@@ -1,7 +1,7 @@
 // ── 재고 관리 (팀 공용 — routers/inventory.py) ─────────────────────────────
 // 탭: 재고 현황(품목 표) / 입출고 이력 / 보관 위치. 보기·출고·반납은 누구나(출고는 내 사이트·장비·작업에 연결),
 // 품목·입고·수량 조정·시리얼 상태·위치는 재고 담당(계정 관리에서 지정)·관리자만 — 버튼도 그때만 보임(서버도 거절).
-let _inv = null, _invTab = 'items', _invPreset = '', _invLow = false, _invKind = '', _invLoc = '', _invPage = 1;
+let _inv = null, _invTab = 'items', _invPreset = '', _invLow = false, _invKind = '', _invLoc = '', _invPage = 1, _invArch = false;
 let _invMoves = [], _invView = null, _invSites = null;
 const INV_PAGE = 20;
 const INV_MOVE_CLS = {'입고': 'b-blue', '출고': 'b-amber', '반납': 'b-green', '조정': 'b-gray', '상태 변경': 'b-gray'};
@@ -13,7 +13,12 @@ async function renderInventory(){
   _invPreset = '';
   try { _inv = await _apiSend('GET', '/api/inventory'); }
   catch(e){ $('inv-list').innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
-  const items = _inv.items, low = items.filter(x => x.low).length;
+  // 보관(숨김)한 품목 = 이력이 있어 지우지 않고 숨긴 것 — 목록·요약에서 빼고, '보관한 품목 n'을 누르면 그것만 봄
+  _inv.archived = _inv.items.filter(x => x.archived);
+  _inv.live = _inv.items.filter(x => !x.archived);
+  if(!_inv.archived.length) _invArch = false;
+  _inv.items = _invArch ? _inv.archived : _inv.live;
+  const items = _inv.live, low = items.filter(x => x.low).length;
   $('inv-tabs').innerHTML = [['items', '재고 현황'], ['moves', '입출고 이력'], ['locs', '보관 위치']]
     .map(([k, t]) => `<button class="svh-tab ${_invTab === k ? 'active' : ''}" onclick="invTab('${k}')">${t}</button>`).join('');
   const sum = (t, n, cls, on, click) => `<div class="wr-sum-i${n ? '' : ' zero'}${cls ? ' ' + cls : ''}${on ? ' on st-f' : click ? ' st-f' : ''}"${click ? ` onclick="${click}"` : ''}><span>${t}</span><b>${n}</b></div>`;
@@ -35,12 +40,13 @@ function invOpenFrom(id){ document.querySelector('.nav-item[data-page="inventory
 function drawInvItems(){
   const m = _inv.can_manage;
   const prevQ = $('inv-q') ? $('inv-q').value : '';
-  $('inv-head').innerHTML = `<span class="sm-panel-title">재고 현황</span>
+  $('inv-head').innerHTML = `<span class="sm-panel-title">${_invArch ? '보관한 품목' : '재고 현황'}</span>
     <input type="text" id="inv-q" class="pj-search" placeholder="모델 · 파트 번호 · 사양 · 시리얼 검색" value="${esc(prevQ)}" oninput="_invPage=1;drawInvRows()">
     <select id="inv-kind" class="filter-select" onchange="_invKind=this.value;_invPage=1;drawInvRows()"><option value="">구분 전체</option>${_inv.kinds.map(k => `<option ${_invKind === k ? 'selected' : ''}>${k}</option>`).join('')}</select>
     <select id="inv-loc" class="filter-select" onchange="_invLoc=this.value;_invPage=1;drawInvRows()"><option value="">위치 전체</option>${_inv.locations.map(l => `<option value="${l.id}" ${_invLoc === l.id ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select>
     <label class="en-hint" style="display:flex;align-items:center;gap:4px;margin:0"><input type="checkbox" ${_invLow ? 'checked' : ''} onchange="invLowToggle()" style="width:auto">부족만</label>
     <span style="flex:1"></span><span id="inv-info" class="sm-panel-info"></span>
+    ${_inv.archived.length ? `<button class="btn btn-sm${_invArch ? ' btn-primary' : ''}" onclick="_invArch=!_invArch;_invPage=1;renderInventory()" title="이력이 있어 지우지 않고 숨긴 품목">${_invArch ? '재고 현황으로' : '보관한 품목 ' + _inv.archived.length}</button>` : ''}
     <button class="btn btn-sm" onclick="location.href='/api/inventory/export'">엑셀 받기</button>
     ${m ? '<button class="btn btn-sm btn-primary" onclick="openInvItemEdit()">+ 품목 추가</button>' : ''}`;
   drawInvRows();
@@ -60,17 +66,18 @@ function drawInvRows(){
   const part = rows.slice((_invPage - 1) * INV_PAGE, _invPage * INV_PAGE);
   const loc = it => it.track === '수량' ? esc(it.location || '-') : esc((it.unit_locations || []).join(', ') || '-');
   const stock = it => `<b class="${it.low ? 'inv-low' : ''}">${it.stock}</b>${it.min_qty ? `<span class="dev-muted"> / 최소 ${it.min_qty}</span>` : ''}`
-    + (it.low ? ' <span class="badge b-red">부족</span>' : '')
+    + (it.archived ? '' : !it.stock ? ` <span class="badge ${it.low ? 'b-red' : 'b-gray'}" title="재고가 없습니다 — [입고]로 수량을 넣어야 출고할 수 있습니다">재고 없음</span>`
+       : it.low ? ' <span class="badge b-red">부족</span>' : '')
     + (it.track === '시리얼' && (it.units_count['출고'] || it.units_count['불량']) ? `<div class="dev-muted">${[['출고', it.units_count['출고']], ['불량', it.units_count['불량']]].filter(x => x[1]).map(x => `${x[0]} ${x[1]}`).join(' · ')}</div>` : '');
-  const empty = _inv.items.length ? '조건에 맞는 품목이 없습니다' : (_inv.can_manage ? '등록한 품목이 없습니다 — [+ 품목 추가]로 시작하세요' : '등록한 품목이 없습니다 — 재고 담당이 품목을 등록합니다');
+  const empty = _invArch ? '보관한 품목이 없습니다' : _inv.items.length ? '조건에 맞는 품목이 없습니다' : (_inv.can_manage ? '등록한 품목이 없습니다 — [+ 품목 추가]로 시작하세요' : '등록한 품목이 없습니다 — 재고 담당이 품목을 등록합니다');
   $('inv-list').innerHTML = `<table class="cl-table sm-table sh-table sh-inhead">
     <colgroup><col style="width:160px"><col><col style="width:14%"><col style="width:17%"><col style="width:14%"><col style="width:120px"><col style="width:${_inv.can_manage ? 150 : 90}px"></colgroup>
     <thead><tr><th>구분</th><th>모델 · 품명</th><th>파트 번호</th><th>사양</th><th>보관 위치</th><th>재고</th><th class="c">관리</th></tr></thead>
     <tbody>${part.length ? part.map(it => `<tr style="cursor:pointer" onclick="openInvItem('${it.id}')">
       <td style="white-space:nowrap"><span class="badge b-gray">${esc(it.kind)}</span> <span class="dev-muted">${esc(it.category || '')}</span></td>
-      <td class="sm-t"><b>${esc(_invName(it))}</b>${it.track === '시리얼' ? ' <span class="badge b-gray" title="시리얼로 한 대씩 관리">S/N</span>' : ''}${it.memo ? `<div class="wp-purpose">${esc(it.memo)}</div>` : ''}</td>
+      <td class="sm-t"><b>${esc(_invName(it))}</b>${it.archived ? ' <span class="badge b-gray" title="이력이 있어 지우지 않고 숨긴 품목 — 눌러서 [되살리기]">보관</span>' : ''}${it.track === '시리얼' ? ' <span class="badge b-gray" title="시리얼로 한 대씩 관리">S/N</span>' : ''}${it.memo ? `<div class="wp-purpose">${esc(it.memo)}</div>` : ''}</td>
       <td class="mono">${esc(it.part_no || '-')}</td><td>${esc(it.spec || '-')}</td><td>${loc(it)}</td><td>${stock(it)}</td>
-      <td class="c" onclick="event.stopPropagation()">${_inv.can_manage ? `<button class="btn btn-sm" onclick="openInvMove('in','${it.id}')">입고</button> ` : ''}<button class="btn btn-sm" ${it.stock ? '' : 'disabled title="재고가 없습니다"'} onclick="openInvMove('out','${it.id}')">출고</button></td>
+      <td class="c" onclick="event.stopPropagation()">${it.archived ? '' : _inv.can_manage ? `<button class="btn btn-sm" onclick="openInvMove('in','${it.id}')">입고</button> ` : ''}${it.archived ? '' : `<button class="btn btn-sm" onclick="openInvMove('out','${it.id}')">출고</button>`}</td>
     </tr>`).join('') : `<tr class="cl-msg"><td colspan="7">${empty}</td></tr>`}</tbody></table>`;
 }
 function invGoPage(n){ _invPage = n; drawInvRows(); }
@@ -186,9 +193,16 @@ async function saveInvItem(){
   else if(!id) openInvItem(r.id);
 }
 async function deleteInvItem(){
-  if(!confirm('이 품목을 지울까요? 시리얼과 입출고 이력도 함께 지워집니다.')) return;
-  try { await api.del(`/api/inventory/items/${$('ivi-id').value}`); } catch(e){ toast(e.message); return; }
-  closeModal('modal-inv-item'); closeModal('modal-inv-view'); toast('지웠습니다'); renderInventory();
+  if(!confirm('이 품목을 지울까요?\n입출고 이력이 있으면 지우지 않고 보관(숨김)합니다 — 장비 이력의 출고 기록은 그대로 남고, 보관한 품목에서 되살릴 수 있습니다.')) return;
+  let r;
+  try { r = await _apiSend('DELETE', `/api/inventory/items/${$('ivi-id').value}`); } catch(e){ toast(e.message); return; }
+  closeModal('modal-inv-item'); closeModal('modal-inv-view');
+  toast(r && r.archived ? '이력이 있어 보관(숨김)했습니다 — 목록 위 [보관한 품목]에서 볼 수 있습니다' : '지웠습니다', r && r.archived ? 4000 : 2200);
+  renderInventory();
+}
+async function restoreInvItem(id){
+  try { await api.post(`/api/inventory/items/${id}/restore`, {}); } catch(e){ toast(e.message); return; }
+  toast('되살렸습니다'); await renderInventory(); openInvItem(id);
 }
 
 // 품목 보기 (시리얼 · 이력)
@@ -196,7 +210,7 @@ async function openInvItem(id){
   try { _invView = await _apiSend('GET', `/api/inventory/items/${id}`); } catch(e){ toast(e.message); return; }
   if(!_inv) { try { _inv = await _apiSend('GET', '/api/inventory'); } catch(e){ return; } }
   const it = _invView.item, m = _inv.can_manage;
-  $('ivv-title').textContent = _invName(it);
+  $('ivv-title').textContent = _invName(it) + (it.archived ? ' (보관)' : '');
   $('ivv-info').innerHTML = [['구분', `${it.kind}${it.category ? ' · ' + it.category : ''}`], ['파트 번호', it.part_no], ['사양', it.spec],
     ['관리', it.track === '시리얼' ? '시리얼(한 대씩)' : '수량'], ['보관 위치', it.track === '수량' ? it.location : (it.unit_locations || []).join(', ')],
     ['재고', `${it.stock}${it.min_qty ? ` / 최소 ${it.min_qty}` : ''}`], ['메모', it.memo]]
@@ -220,11 +234,17 @@ async function openInvItem(id){
       : '<tr><td colspan="7" class="dev-muted" style="text-align:center">기록이 없습니다</td></tr>'}</tbody></table>`;
   $('ivv-body').innerHTML = h;
   const out = it.track === '시리얼' ? (it.units_count || {})['출고'] : 1;
+  if(it.archived){      // 보관한 품목: 되살리기만 (반납은 되살린 뒤)
+    $('ivv-acts').innerHTML = '<span style="margin-right:auto" class="en-hint">보관(숨김)한 품목입니다 — 이력만 봅니다</span>'
+      + (m ? `<button class="btn btn-primary" onclick="restoreInvItem('${it.id}')">되살리기</button>` : '');
+    openModal('modal-inv-view'); return;
+  }
   $('ivv-acts').innerHTML = (m ? `<button class="btn" style="margin-right:auto" onclick="openInvItemEdit('${it.id}')">품목 수정</button>` : '<span style="margin-right:auto"></span>')
     + (m && it.track === '수량' ? `<button class="btn" onclick="openInvMove('adjust','${it.id}')" title="실제로 센 수량으로 맞춤">수량 조정</button>` : '')
     + (out ? `<button class="btn" onclick="openInvMove('return','${it.id}')">반납</button>` : '')
-    + (m ? `<button class="btn" onclick="openInvMove('in','${it.id}')">입고</button>` : '')
-    + `<button class="btn btn-primary" ${it.stock ? '' : 'disabled title="재고가 없습니다"'} onclick="openInvMove('out','${it.id}')">출고</button>`;
+    // 재고가 없으면 먼저 할 일은 입고 → 입고를 기본(파랑) 버튼으로. 출고는 늘 눌리고 재고가 없으면 openInvMove 가 안내
+    + (m ? `<button class="btn${it.stock ? '' : ' btn-primary'}" onclick="openInvMove('in','${it.id}')">입고</button>` : '')
+    + `<button class="btn${it.stock || !m ? ' btn-primary' : ''}" onclick="openInvMove('out','${it.id}')">출고</button>`;
   openModal('modal-inv-view');
 }
 
@@ -244,8 +264,16 @@ async function saveInvUnit(){
 
 // 입고·출고·반납·조정
 async function openInvMove(mode, id){
-  const it = (_invView && _invView.item.id === id) ? _invView.item : _inv.items.find(x => x.id === id);
+  let it = (_invView && _invView.item.id === id) ? _invView.item : _inv.items.find(x => x.id === id);
   if(!it) return;
+  if(mode === 'out' && !it.stock){                     // 버튼은 늘 눌리게 두고 이유를 알려 줌 (회색 버튼만으로는 고장처럼 보였음)
+    // 화면을 연 뒤 다른 사람이 입고했을 수 있으니 안내 전에 지금 재고를 다시 읽음
+    try { it = (await _apiSend('GET', `/api/inventory/items/${id}`)).item; } catch(e){ toast(e.message); return; }
+  }
+  if(mode === 'out' && !it.stock){
+    toast(_inv.can_manage ? '재고가 없습니다 — 먼저 [입고]로 수량을 넣으세요' : '재고가 없습니다 — 재고 담당에게 입고를 요청하세요', 4000);
+    return;
+  }
   let units = [];
   if(it.track === '시리얼' && (mode === 'out' || mode === 'return')){
     try { units = (await _apiSend('GET', `/api/inventory/items/${id}`)).units.filter(u => u.status === (mode === 'out' ? '재고' : '출고')); }
@@ -266,7 +294,8 @@ async function openInvMove(mode, id){
     : `<div class="en-devnone" style="padding:12px">${mode === 'out' ? '재고인 시리얼이 없습니다' : '출고된 시리얼이 없습니다'}</div>`;
   if(units.length === 1) { $('ivm-units').querySelector('input').checked = true; $('ivm-units').querySelector('label').classList.add('on'); }
   $('ivm-st-row').style.display = ser && mode === 'return' ? '' : 'none'; $('ivm-st').value = '재고';
-  $('ivm-loc-row').style.display = mode === 'in' || mode === 'return' ? '' : 'none';
+  // 반납 때 보관 위치는 담당·관리자만 고름 (서버도 그 밖의 사람이 보낸 위치는 버림 — 칸이 보이면 고른 줄 알고 착각)
+  $('ivm-loc-row').style.display = mode === 'in' || (mode === 'return' && _inv.can_manage) ? '' : 'none';
   $('ivm-loc').innerHTML = _invLocOpts(it.track === '수량' ? it.location_id : '', it.track === '수량' ? '지금 위치 그대로' : '위치 없음');
   $('ivm-target').style.display = mode === 'out' || mode === 'return' ? '' : 'none';
   $('ivm-to-l').firstChild.textContent = mode === 'out' ? '출고처 · 사유 ' : '돌아온 곳 · 사유 ';

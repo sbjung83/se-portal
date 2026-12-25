@@ -68,7 +68,7 @@ function drawChecks(){
       <td>${_ckSize(r.size)}</td>
       <td class="dev-act">
         <a href="${_ckUrl(r)}" class="btn btn-sm">↓ 받기</a>
-        <button class="icon-btn del" title="NAS 에서 삭제" onclick="deleteCheck('${esc(r.path)}')">${ICO_DEL}</button>
+        <button class="icon-btn del" title="NAS 에서 삭제" onclick="deleteCheck(${jsq(r.path)})">${ICO_DEL}</button>
       </td></tr>`).join('')}
   </tbody></table></div>
   <div class="dev-foot">${list.length}개 · NAS 저장 폴더/${esc(site.name || '')}/연도/월 · 같은 달 _1·_2·_3 은 가져올 때 번호 순으로 합쳐 하나로</div>`;
@@ -84,18 +84,28 @@ async function saveCheckUpload(){
   if(!period){ toast('점검 월을 골라 주세요'); return; }
   if(!files.length){ toast('PDF 파일을 골라 주세요'); return; }
   const btn = $('ck-up-btn'); btn.disabled = true;
+  const done = [], warns = [];
   try {
     for(const f of files){
       const fd = new FormData(); fd.append('period', period); fd.append('file', f);
       const r = await fetch(`/api/engineers/${ENG_ID}/sites/${currentSiteId}/checks`, {method: 'POST', body: fd});
       let d = null; try { d = await r.json(); } catch(e){}
-      if(!r.ok){ toast(`${f.name}: ${(d && d.detail) || `올리지 못했습니다 (HTTP ${r.status})`}`); return; }
+      if(!r.ok){
+        // 앞 파일은 이미 NAS 에 있음 — 목록을 다시 읽고 올라간 파일은 고른 목록에서 뺀다(그대로 다시 올리면 같은 쪽이 두 번 들어갔음)
+        const left = new DataTransfer(); files.filter(x => !done.includes(x)).forEach(x => left.items.add(x));
+        $('ck-up-file').files = left.files;
+        _ckYear = period.slice(0, 4); await loadChecks();
+        toast(`${done.length ? `${done.length}개는 올렸고, ` : ''}${f.name}: ${(d && d.detail) || `올리지 못했습니다 (HTTP ${r.status})`} — 남은 파일만 다시 올리면 됩니다`, 6000);
+        return;
+      }
+      done.push(f);
+      if(d && d.warning) warns.push(d.warning);
     }
   } finally { btn.disabled = false; }
   closeModal('modal-ck-up');
   _ckYear = period.slice(0, 4);
   await loadChecks();
-  toast(`점검표 ${files.length}개를 NAS 에 올렸습니다 (같은 달 파일은 하나로 합침)`);
+  toast(warns.length ? warns[warns.length - 1] : `점검표 ${files.length}개를 NAS 에 올렸습니다 (같은 달 파일은 하나로 합침)`, warns.length ? 6000 : 2200);
 }
 async function deleteCheck(path){
   const r = _ckData.items.find(x => x.path === path);

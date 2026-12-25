@@ -181,7 +181,7 @@ function buildSvcEntries(scheds, plans, incs, schedPlans = []){
          worker: i.worker, status: i.status, stCls: INC_ST_CLS[i.status] || 'b-gray', inc: i, text: itext});
   });
   rows.forEach(r => { r.text = r.text.toLowerCase(); });
-  return rows.sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+  return rows.sort((a, b) => (b.date || '').localeCompare(a.date || ''));     // 최신 일정이 맨 위 (12-25 사용자 요청)
 }
 
 // 사이트별 점검·기술지원·장애처리 투입 횟수 — 연간 탭: 사이트 × 12달 + 연간 합계 / 월간 탭: 그 달에 간 사이트만 구분별 건수

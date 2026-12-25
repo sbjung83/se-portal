@@ -328,6 +328,9 @@ def _rec_ask(log_id: str) -> str:
             return "작업 기록을 찾을 수 없습니다"
         if sshrec.ana_state(log_id)["state"] in ("대기", "분석 중"):
             return "이미 분석을 기다리거나 분석 중입니다"
+        import sshverify      # 확인(4단계) 중에 다시 요청하면 queue_for(mode='all') 가 분석·개선안·확인 결과를 지웠음 (lab.analyze_record 와 같은 규칙)
+        if sshverify.busy(log_id):
+            return "테스트 VM 확인이 진행 중입니다 — 끝난 뒤 다시 요청해 주세요"
         r.ask, r.asked_at = "요청", _now()
         db.commit()
         try:

@@ -75,10 +75,11 @@ def preview(data: bytes, ext: str) -> dict:
         raise TemplateError(f"양식을 읽지 못했습니다 ({type(e).__name__})")
 
 
-def apply(data: bytes, ext: str, edits: dict) -> bytes:
-    """edits: 엑셀 {"시트이름!B3": "값"}, 워드 {"p12": "값"} (preview 가 준 key 그대로)."""
+def apply(data: bytes, ext: str, edits: dict, force: frozenset = frozenset()) -> bytes:
+    """edits: 엑셀 {"시트이름!B3": "값"}, 워드 {"p12": "값"} (preview 가 준 key 그대로).
+    force: 수식이 있어도 값으로 덮어쓸 엑셀 칸 key (기본은 수식 칸을 그대로 둠)."""
     zf = _open(data, ext)
-    return _xlsx_apply(zf, edits) if ext == "xlsx" else _docx_apply(zf, edits)
+    return _xlsx_apply(zf, edits, force) if ext == "xlsx" else _docx_apply(zf, edits)
 
 
 # ── 엑셀 ───────────────────────────────────────────────────────
@@ -249,7 +250,7 @@ def _sheet_parts(zf: zipfile.ZipFile) -> dict:
     return {sh.get("name"): target.get(sh.get(R_ID)) for sh in wb.iter(S + "sheet")}
 
 
-def _xlsx_set(root, ref: str, val: str):
+def _xlsx_set(root, ref: str, val: str, force: bool = False):
     m = _REF.match(ref)
     data = root.find(S + "sheetData")
     if not m or data is None:
@@ -280,8 +281,11 @@ def _xlsx_set(root, ref: str, val: str):
             break
     if cell is None:
         cell = etree.SubElement(row, S + "c", r=ref)
-    if cell.find(S + "f") is not None:          # 수식 칸은 건드리지 않는다
-        return
+    f = cell.find(S + "f")
+    if f is not None:                           # 수식 칸은 건드리지 않는다 (force = 그 칸은 값으로 덮어씀)
+        if not force:
+            return
+        cell.remove(f)
     for ch in list(cell):
         if ch.tag in (S + "v", S + "is"):
             cell.remove(ch)
@@ -297,7 +301,7 @@ def _xlsx_set(root, ref: str, val: str):
     t.text = val
 
 
-def _xlsx_apply(zf: zipfile.ZipFile, edits: dict) -> bytes:
+def _xlsx_apply(zf: zipfile.ZipFile, edits: dict, force: frozenset = frozenset()) -> bytes:
     parts = _sheet_parts(zf)
     by_sheet = {}
     for key, val in edits.items():
@@ -308,7 +312,13 @@ def _xlsx_apply(zf: zipfile.ZipFile, edits: dict) -> bytes:
     for name, cells in by_sheet.items():
         root = _parse(zf.read(parts[name]))
         for ref, val in cells.items():
-            _xlsx_set(root, ref, val)
+            _xlsx_set(root, ref, val, f"{name}!{ref}" in force)
+        # 공유 수식(<f t="shared" si=…>)의 정의 칸을 덮어썼으면 같은 si 의 남은 칸은 정의 없이 깨진 수식 → 지운다
+        masters = {f.get("si") for f in root.iter(S + "f") if f.get("t") == "shared" and (f.text or "").strip()}
+        for c in root.iter(S + "c"):
+            f = c.find(S + "f")
+            if f is not None and f.get("t") == "shared" and not (f.text or "").strip() and f.get("si") not in masters:
+                c.remove(f)
         # 수식 칸에 남아 있는 예전 계산값(양식 예시로 계산된 합계 등)을 지운다.
         # 다시 계산하지 않는 뷰어(미리보기·보호된 보기·모바일)가 옛 숫자를 보여 주지 않게 하기 위함.
         for c in root.iter(S + "c"):

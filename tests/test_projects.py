@@ -39,13 +39,13 @@ def test_register_matching_rules(db, eng, make_site):
     _pdev(db, p, "b", "web01", "X-1")                         # 사이트 장비에 S/N 이 없으면 이름으로 연결
     _pdev(db, p, "c", "APP")                                   # 같은 이름이 둘이면 어느 것인지 모름 → 새로 등록
     _pdev(db, p, "d", "NEWSRV", "")
-    _pdev(db, p, "e", "NEWSRV", "")                            # 같은 프로젝트 안 같은 이름은 방금 만든 장비에 연결
+    _pdev(db, p, "e", "NEWSRV", "")                            # 같은 이름(S/N 없음) 두 줄 = 두 대 (12-25 리뷰: 'SAN Switch' 두 대가 한 대로 등록됐음)
     r = projects.register_pdevs(eng.id, p.id, db)
     db.expire_all()
     got = {k: db.get(ProjectDevice, k).device_id for k in "abcde"}
     assert got["a"] == "sn" and got["b"] == "nosn"
     assert got["c"] not in ("dup1", "dup2", "")
-    assert got["d"] == got["e"] and (r["created"], r["linked"]) == (2, 3)
+    assert got["d"] != got["e"] and (r["created"], r["linked"]) == (3, 2)
 
 
 def test_site_change_unlinks_devices_of_old_site(db, eng, make_site):

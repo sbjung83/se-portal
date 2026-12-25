@@ -52,7 +52,7 @@ function drawLicenses(){
       <div class="tn-body lic-body" data-lic="${esc(it.key)}"></div>
       <div class="lic-foot">
         <div class="lic-srcs">${it.sources.length ? `<div class="lic-src-h">근거 (공식 문서)</div><ul class="lic-src">${it.sources.map(_licSrc).join('')}</ul>` : '<div class="lic-src-h">근거: 제조사 공식 자료를 서버에서 읽을 수 없어 자동 확인 대상이 아닙니다</div>'}</div>
-        ${IS_ADMIN ? `<button class="btn btn-sm lic-edit" onclick="licEdit('${esc(it.key)}')">설명 고치기</button>` : ''}
+        ${IS_ADMIN ? `<button class="btn btn-sm lic-edit" onclick="licEdit(${jsq(it.key)})">설명 고치기</button>` : ''}
       </div>
     </details>`).join('');
   items.forEach(it => _tnRender(document.querySelector(`.lic-body[data-lic="${it.key}"]`), it.body));

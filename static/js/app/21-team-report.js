@@ -10,9 +10,11 @@ function trMove(delta){
 function trSetEng(id){ _trEng = _trEng === id ? '' : id; _trDraw(); }
 async function renderTeamReport(){
   if(!_trStart) _trStart = _ymd(_wrMonday(new Date()));
+  const want = _trStart;      // 늦게 온 앞 주 응답은 버림 (보이는 주와 팀장 특이사항이 저장되는 주가 달라졌음)
   let d;
-  try { d = await _apiSend('GET', `/api/team/weekly?start=${_trStart}`); }
-  catch(e){ $('tr-rows').innerHTML = `<div class="empty" style="color:var(--red-600)">${esc(e.message)}</div>`; return; }
+  try { d = await _apiSend('GET', `/api/team/weekly?start=${want}`); }
+  catch(e){ if(want === _trStart) $('tr-rows').innerHTML = `<div class="empty" style="color:var(--red-600)">${esc(e.message)}</div>`; return; }
+  if(want !== _trStart) return;
   _trData = d; _trDraw();
 }
 function _trDraw(){

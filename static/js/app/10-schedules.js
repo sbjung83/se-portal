@@ -84,7 +84,8 @@ function drawSchedMgmt(){
   const list = month.filter(s => (!_smType || s.sched_type === _smType) && (!sel.value || skey(s) === sel.value)
       && (!q || [s.title, s.site_name, s.memo, s.lead ? (s.lead_kind || '동행') + ' ' + s.lead : '', s.percall ? '퍼콜' : '', (plans[s.id] || {}).worker, ...(s.extra_types || []), _incByEntry[s.id] ? '장애처리' : ''].some(v => (v || '').toLowerCase().includes(q)))
       && (!_smOnly || (_smOnly === 'done' ? s.status === '완료' : _smOnly === 'late' ? isLate(s) : s.status !== '완료')))
-    .sort((a, b) => a.sched_date.localeCompare(b.sched_date) || a.site_name.localeCompare(b.site_name, 'ko'));
+    // 최신 일정이 맨 위 (날짜 내림차순 — 12-25 사용자 요청), 같은 날은 사이트 이름 순
+    .sort((a, b) => b.sched_date.localeCompare(a.sched_date) || a.site_name.localeCompare(b.site_name, 'ko'));
 
   const row = s => {
     const isDone = s.status === '완료', day = s.sched_date.slice(0, 10), time = s.sched_date.slice(11, 16);

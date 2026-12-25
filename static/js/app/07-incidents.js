@@ -75,7 +75,8 @@ function drawIncidents(){
       && (!q || [i.title, i.site, i.device, i.worker, i.symptom, i.cause, i.action, i.severity, ...(i.entry_types || []),
           ...(i.parts || []).flatMap(p => [p.name, p.part_no, p.old_sn, p.new_sn])].some(v => (v || '').toLowerCase().includes(q)))
       && (!_incOnly || (_incOnly === 'done' ? !isOpen(i) : _incOnly === 'open' ? isOpen(i) : isHigh(i))))
-    .sort((a, b) => (a.occurred_at || '').localeCompare(b.occurred_at || '') || (a.site || '').localeCompare(b.site || '', 'ko'));
+    // 최신 장애가 맨 위 (발생 일시 내림차순 — 12-25 사용자 요청), 같은 때는 사이트 이름 순
+    .sort((a, b) => (b.occurred_at || '').localeCompare(a.occurred_at || '') || (a.site || '').localeCompare(b.site || '', 'ko'));
   const late = month.filter(isLate).length;
 
   const row = i => {

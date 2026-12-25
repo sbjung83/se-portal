@@ -357,7 +357,13 @@ def download(eng_id: str, month: Optional[str] = None, db: Session = Depends(get
     clear_to = max(FIRST_ROW + len(st["trips"]), 40)      # 양식에 예시로 적혀 있던 줄을 지운다
     for row in range(FIRST_ROW, clear_to + 1):
         for col in "ABCDEFGHI":
-            edits[f"{sheet}!{col}{row}"] = ""              # 수식이 든 칸(F35~)은 doc_fill 이 그대로 둔다
+            edits[f"{sheet}!{col}{row}"] = ""
+    # 출발 km(F)는 양식 35행부터 공유 수식 =H(윗줄) 인데, 포털이 계산한 값을 쓰고 수식은 모두 지운다 —
+    # 수식을 두면 거리를 비운 줄 다음 줄 출발이 0 이 되어 '한 줄에 19만 km' 같은 결재 문서가 나왔음
+    force = set()
+    for row in range(FIRST_ROW, LAST_ROW + 1):
+        edits.setdefault(f"{sheet}!F{row}", "")
+        force.add(f"{sheet}!F{row}")
     for i, t in enumerate(st["trips"]):
         row, d = FIRST_ROW + i, t["trip_date"]
         vals = {"A": str(int(d[:4])), "B": str(int(d[5:7])), "C": str(int(d[8:10])), "D": t["driver"] or st["name"], "E": t["start_place"],
@@ -366,7 +372,7 @@ def download(eng_id: str, month: Optional[str] = None, db: Session = Depends(get
         for col, v in vals.items():
             edits[f"{sheet}!{col}{row}"] = v
     try:
-        out = doc_fill.apply(template, "xlsx", edits)
+        out = doc_fill.apply(template, "xlsx", edits, frozenset(force))
     except doc_fill.TemplateError as e:
         raise HTTPException(400, detail=str(e))
     filename = f"차량운행일지_{st['name']}_{year}년{mon}월.xlsx"

@@ -109,7 +109,8 @@ function drawTv(){
       ? `<button class="btn btn-sm btn-danger" title="${esc(set.map(x => x.name).join(', '))} 와 공유 디스크를 함께 삭제" onclick="tvDelete('${v.id}')">세트 삭제</button>`
       : `<button class="icon-btn del" title="삭제" onclick="tvDelete('${v.id}')">${ICO_DEL}</button>`;
     // 쓰던 세트에 VM 한 대 더 (1번 줄, 모두 사용 중이고 세트 최대 수 전)
-    const canAdd = !ax && mine && set && canDel && set.every(x => x.status === '사용 중') && set.length < d.options.disks.set_max;
+    // 기한이 지나 꺼 둔 세트(stopped_at)는 추가하지 않음 — 서버도 거절(먼저 연장)
+  const canAdd = !ax && mine && set && canDel && set.every(x => x.status === '사용 중' && !x.stopped_at) && set.length < d.options.disks.set_max;
     return `${canExt && mine ? `<button class="btn btn-sm" title="${d.options.extend_days}일 연장" onclick="tvExtend('${v.id}')">연장</button>` : ''}
       ${canAdd ? `<button class="btn btn-sm" title="세트에 VM 한 대 추가 — 공유 디스크(지금 데이터 그대로)를 붙임" onclick="tvAddToSet('${v.id}')">VM 추가</button>` : ''}
       ${del}`;
@@ -164,7 +165,7 @@ function _tvSetOf(v){ return _tvData.vms.filter(x => x.group_id === v.group_id &
 // 공유 디스크 목록의 0 = 지운 디스크(번호만 남김 — 남은 디스크의 VM 안 이름이 안 바뀌게)
 function _tvCanDisk(v){
   if(!v.group_id || v.group_idx !== 1 || !(v.engineer_id === ENG_ID || IS_ADMIN)) return false;
-  return _tvSetOf(v).every(x => x.status === '사용 중');
+  return _tvSetOf(v).every(x => x.status === '사용 중' && !x.stopped_at);
 }
 let _tvDiskId = null;
 function openTvDisk(id){

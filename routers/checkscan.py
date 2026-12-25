@@ -13,11 +13,11 @@
   사이트 점검표 탭은 NAS 폴더를 그때그때 읽어 보여 주고 받기도 NAS 에서 가져온다.
 """
 import inspection
-import io, json, re
+import hashlib, io, json, re
 from datetime import datetime, timedelta
 from email.utils import parsedate_to_datetime
 from typing import Optional
-from urllib.parse import quote, unquote
+from urllib.parse import quote, unquote, urlsplit
 from xml.etree import ElementTree as ET
 
 import httpx
@@ -163,7 +163,9 @@ class NasDav:
     """<nas_dir> 아래를 다룬다. 경로는 nas_dir 기준 부분 목록(['사이트', '2026', '12월', '파일.pdf'])."""
     def __init__(self, url: str, user: str, password: str, base_dir: str = "점검표"):
         self.base = url.rstrip("/") + f"/remote.php/dav/files/{quote(user)}"
-        self.root_path = "/remote.php/dav/files/" + quote(user)
+        # NAS 가 하위 경로(https://nas/nextcloud)에 있으면 응답 href 도 '/nextcloud/remote.php/…' — 그 경로까지 붙여 비교
+        # (빼면 목록이 늘 비고, 빈 이름으로 알아 새 스캔이 기존 파일을 덮어썼음)
+        self.root_path = urlsplit(url).path.rstrip("/") + "/remote.php/dav/files/" + quote(user)
         self.dir = [x for x in (base_dir or "").replace("\\", "/").split("/") if x]
         self.cl = httpx.Client(auth=(user, password), timeout=60, verify=False)
 
@@ -194,7 +196,7 @@ class NasDav:
             href = resp.findtext(_DAV + "href") or ""
             prop = resp.find(f"{_DAV}propstat/{_DAV}prop")
             if prop is None or prop.find(f"{_DAV}resourcetype/{_DAV}collection") is not None: continue
-            href = unquote(href)
+            href = unquote(urlsplit(href).path if "://" in href else href)     # 주소 전체로 주는 서버도 있음
             if not href.startswith(pre): continue
             rel = href[len(pre):].strip("/")
             mod = prop.findtext(_DAV + "getlastmodified") or ""
@@ -290,11 +292,21 @@ def merge_month(nas, site_name: str, period: str) -> Optional[str]:
     if not names: return None
     target = merged_name(names, site_name, period)
     if len(names) == 1 and names[0] == target: return target
-    w, pages = PdfWriter(), 0
+    # 합친 파일 메타데이터(/SEPortalPieces)에 이미 넣은 조각의 내용 해시를 적어 둔다 — 합친 뒤 조각 삭제가 중간에 실패하거나
+    # 복합기에서 못 지워 같은 스캔을 다시 가져오면(이름은 _2 처럼 바뀜) 같은 쪽이 두 번 들어갔음. 적힌 조각은 넣지 않고 지우기만.
+    w, pages, done, got = PdfWriter(), 0, set(), []
     for n in names:
         data = nas.get(folder + [n])
-        pages += len(PdfReader(io.BytesIO(data)).pages)
+        r = PdfReader(io.BytesIO(data))
+        if n == target:
+            try: done = set(json.loads(str((r.metadata or {}).get("/SEPortalPieces") or "[]")))
+            except (ValueError, TypeError): done = set()
+        elif hashlib.sha256(data).hexdigest()[:32] in done:
+            continue                                          # 이미 합친 파일에 들어 있음
+        pages += len(r.pages)
         w.append(io.BytesIO(data))
+        if n != target: got.append(hashlib.sha256(data).hexdigest()[:32])
+    w.add_metadata({"/SEPortalPieces": json.dumps(sorted(done | set(got)))})
     buf = io.BytesIO(); w.write(buf); out = buf.getvalue()
     if len(PdfReader(io.BytesIO(out)).pages) != pages:
         raise RuntimeError(f"합친 쪽수가 맞지 않아 조각을 남겼습니다 ({pages}쪽 예상)")
@@ -502,10 +514,13 @@ def upload_check(eng_id: str, site_id: str, period: str = Form(...), file: Uploa
     try:
         folder = [site_dir(s.name)] + month_dir(period)
         nas.put(folder + [free_name(name, month_names(nas, folder))], data)
-        merge_month(nas, site_dir(s.name), period)
-    except RuntimeError as e: raise HTTPException(502, detail=str(e))
+    except RuntimeError as e: nas.close(); raise HTTPException(502, detail=str(e))
+    # 저장은 됐으니 합치기가 실패해도 ok — 예전에는 502 를 돌려 '올리기 실패'로 알고 다시 올려 같은 쪽이 두 번 들어갔음
+    warn = ""
+    try: merge_month(nas, site_dir(s.name), period)
+    except Exception as e: warn = f"NAS 에 저장했지만 같은 달 파일과 합치지 못했습니다 — {str(e)[:120] or type(e).__name__}"
     finally: nas.close()
-    return {"ok": True}
+    return {"ok": True, "warning": warn}
 
 @router.delete("/sites/{site_id}/checks/file")
 def delete_check(eng_id: str, site_id: str, path: str, db: Session = Depends(get_db)):

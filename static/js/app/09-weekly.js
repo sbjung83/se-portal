@@ -13,8 +13,9 @@ const _wrRemarkT = {};
 function _wrRemark(r){ return r.remark || ''; }
 function _wrRemarkPut(start, key, text){
   return _apiSend('PUT', `/api/engineers/${ENG_ID}/reports/weekly/remark`, {start, key, text})
-    .then(() => { $('wr-remark-st').textContent = '저장됨'; })
-    .catch(e => { $('wr-remark-st').textContent = ''; toast('비고 저장 실패: ' + e.message); });
+    // 표를 그리기 전(_wrRemarkMigrate)에도 불리므로 표시 칸이 없을 수 있다 — 없을 때 null 오류로 화면이 안 그려졌음
+    .then(() => { const st = $('wr-remark-st'); if(st) st.textContent = '저장됨'; })
+    .catch(e => { const st = $('wr-remark-st'); if(st) st.textContent = ''; toast('비고 저장 실패: ' + e.message); });
 }
 function wrSaveRemark(el){
   const key = el.dataset.key, start = _wrStart, text = el.value;
@@ -123,9 +124,11 @@ function wrGrow(el){ el.style.height = 'auto'; el.style.height = Math.max(34, el
 async function renderWeeklyReport(){
   if(!_wrStart) _wrStart = _ymd(_wrMonday(new Date()));
   const el = $('wr-rows');
+  const want = _wrStart;      // 주를 빠르게 넘기면 늦게 온 앞 주 응답이 화면을 덮어, 보이는 주와 저장·제출되는 주(_wrStart)가 달라졌음
   let d;
-  try { d = await _apiSend('GET', `/api/engineers/${ENG_ID}/reports/weekly?start=${_wrStart}`); }
-  catch(e){ el.innerHTML = `<div class="empty" style="color:#dc2626">${esc(e.message)}</div>`; return; }
+  try { d = await _apiSend('GET', `/api/engineers/${ENG_ID}/reports/weekly?start=${want}`); }
+  catch(e){ if(want === _wrStart) el.innerHTML = `<div class="empty" style="color:#dc2626">${esc(e.message)}</div>`; return; }
+  if(want !== _wrStart) return;      // 그사이 다른 주를 골랐음 → 이 응답은 버림
   _wrData = d;
   await _wrRemarkMigrate(d);
   const fmt = x => `${Number(x.slice(5,7))}/${Number(x.slice(8,10))}`;

@@ -353,6 +353,12 @@ def test_inventory_windows(page):
     page.fill("#ivi-min", "2"); page.select_option("#ivi-loc", label="본사 창고")
     page.click("#modal-inv-item .btn-primary"); _settle(page)
     assert page.is_visible("#modal-inv-view") and "1.2TB SAS HDD" in page.inner_text("#ivv-title")
+    # 만든 직후(재고 0): 입고가 기본 버튼, 출고는 눌리고 이유를 알려 줌 (예전에는 회색으로 꺼져 고장처럼 보였음)
+    assert "btn-primary" in page.get_attribute("#ivv-acts button:has-text('입고')", "class")
+    page.click("#ivv-acts button:has-text('출고')")
+    page.wait_for_selector("#toast.show", timeout=3000)
+    assert "먼저 [입고]" in page.inner_text("#toast")
+    assert not page.is_visible("#modal-inv-move")
     page.click("#ivv-acts button:has-text('입고')"); page.fill("#ivm-qty", "3"); page.click("#ivm-save"); _settle(page)
     assert "3" in page.inner_text("#ivv-info")
     page.click("#ivv-acts button:has-text('출고')"); _settle(page)
@@ -984,3 +990,27 @@ def test_login_and_register_show_server_reason(server, page):
         assert "아이디" in pg.inner_text("#reg-err"), pg.inner_text("#reg-err")
     finally:
         ctx.close()
+
+
+def test_service_lists_newest_first(page):
+    """점검·기술지원·장애처리·전체 이력 목록은 최신 일정이 맨 위 (12-25 사용자 요청 — 예전에는 날짜 오름차순)."""
+    ym = page.evaluate("() => _smYM")
+    base = f"/api/engineers/{page.evaluate('() => ENG_ID')}/entries"
+    for d, ty in [("02", "점검"), ("27", "점검"), ("03", "기술지원"), ("28", "기술지원"), ("04", "장애처리"), ("26", "장애처리")]:
+        r = page.evaluate("([u, b]) => _apiSend('POST', u, b).catch(e => ({err: e.message}))", [base, {"types": [ty], "title": f"순서{d}", "day": f"{ym}-{d}",
+                                                                    "site_id": page.info["site"], "inc_title": f"순서{d}", "severity": "보통"}])
+        assert "err" not in r, r
+    for name, lst in [("schedule-mgmt", "#page-schedule-mgmt tbody"), ("work-plan", "#page-work-plan tbody"),
+                      ("incidents", "#page-incidents tbody"), ("service-history", "#svh-list tbody")]:
+        page.evaluate("p => _navTo(p)", name)
+        _settle(page)
+        # 같은 page 를 앞 시험과 함께 씀 — 앞 시험이 골라 둔 사이트 거르기를 풂
+        page.evaluate("""() => { for(const [id, f] of [['sm-site', 'drawSchedMgmt'], ['wp-site-filter', 'drawWorkPlans'], ['inc-site-filter', 'drawIncidents']]){
+            const el = document.getElementById(id); if(el && el.value){ el.value = ''; if(typeof window[f] === 'function') window[f](); } } }""")
+        txt = page.inner_text(lst)
+        got = [w for w in ("순서26", "순서27", "순서28", "순서02", "순서03", "순서04") if w in txt]
+        assert len(got) >= 2, (name, got, txt[:300])
+        dates = page.evaluate(f"() => [...document.querySelectorAll('{lst} tr')].map(t => t.innerText)")
+        pos = lambda w: next(i for i, t in enumerate(dates) if w in t)
+        late, early = [w for w in got if w[-2:] > "20"], [w for w in got if w[-2:] < "20"]
+        assert all(pos(a) < pos(b) for a in late for b in early), (name, dates)

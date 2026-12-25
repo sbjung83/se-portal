@@ -65,7 +65,7 @@ def _low(it: InvItem) -> bool:
 
 
 def low_items(db: Session) -> list:
-    return [it for it in db.query(InvItem).all() if _low(it)]
+    return [it for it in db.query(InvItem).all() if not it.archived and _low(it)]
 
 
 def _locs(db) -> dict:
@@ -76,8 +76,8 @@ def _item_dict(it: InvItem, locs: dict) -> dict:
     st = _stock(it)
     d = {k: getattr(it, k) or "" for k in ("id", "kind", "category", "vendor", "model", "part_no", "spec", "track",
                                             "location_id", "memo", "created_at", "updated_at")}
-    d.update(qty=int(it.qty or 0), min_qty=int(it.min_qty or 0), stock=st, low=_low(it),
-             location=locs.get(it.location_id or "", ""))
+    d.update(qty=int(it.qty or 0), min_qty=int(it.min_qty or 0), stock=st, low=_low(it) and not it.archived,
+             location=locs.get(it.location_id or "", ""), archived=bool(it.archived))
     if it.track == "시리얼":
         cnt = {s: 0 for s in UNIT_STATUSES}
         for u in it.units:
@@ -118,6 +118,20 @@ def _loc_check(db, loc_id: str) -> str:
     return loc_id
 
 
+def _outstanding(it: InvItem, engineer_id: str = "") -> int:
+    """수량 품목에서 출고했고 아직 반납하지 않은 수 (출고 −qty, 반납 +qty 이력으로 셈).
+    engineer_id 를 주면 그 사람이 출고·반납한 것만 — 담당이 아닌 사람은 자기가 꺼낸 만큼만 되돌린다
+    (품목 전체로 세면 남이 꺼내 설치한 부품을 '반납'해 실물 없이 재고를 만들 수 있었음)."""
+    ms = [m for m in it.moves if not engineer_id or m.engineer_id == engineer_id]
+    n = sum(-int(m.qty or 0) for m in ms if m.kind == "출고") - sum(int(m.qty or 0) for m in ms if m.kind == "반납")
+    return max(n, 0)
+
+
+def _not_archived(it: InvItem):
+    if it.archived:
+        raise HTTPException(400, "보관(숨김)한 품목입니다 — 먼저 품목 보기 창에서 [되살리기]를 눌러주세요")
+
+
 def _move(db, it: InvItem, user: dict, kind: str, qty: int, **kw) -> InvMove:
     m = InvMove(id=str(uuid.uuid4()), item_id=it.id, kind=kind, qty=qty, engineer_id=user["engineer_id"],
                 engineer_name=user["engineer_name"], at=_now(), **{k: (v or "") for k, v in kw.items()})
@@ -131,7 +145,8 @@ def list_inventory(user=Depends(get_current_user), db: Session = Depends(get_db)
     locs = _locs(db)
     items = [_item_dict(it, locs) for it in db.query(InvItem).order_by(InvItem.kind, InvItem.category, InvItem.vendor, InvItem.model).all()]
     used = {}
-    for it in db.query(InvItem).all():
+    # SQL 의 `archived != True` 는 NULL(0030 전에 만든 품목)을 빼 버림 — 파이썬에서 거른다
+    for it in [x for x in db.query(InvItem).all() if not x.archived]:
         used[it.location_id or ""] = used.get(it.location_id or "", 0) + (1 if it.track == "수량" else 0)
         for u in it.units:
             if u.status == "재고":
@@ -227,7 +242,7 @@ def update_item(item_id: str, d: ItemIn, user=Depends(get_current_user), db: Ses
     _need_manage(db, user)
     it = _item(db, item_id)
     _check_item(db, d)
-    if d.track != it.track and (it.units or it.qty):
+    if d.track != it.track and (it.units or it.qty or it.moves):   # 재고가 0 이 됐어도 이력이 있으면 안 됨 (옛 수량 이력이 시리얼 품목에 붙음)
         raise HTTPException(400, "재고·이력이 있는 품목은 관리 방식(수량·시리얼)을 바꿀 수 없습니다")
     it.kind, it.category, it.vendor, it.model = d.kind, d.category, d.vendor.strip(), d.model.strip()
     it.part_no, it.spec, it.track, it.min_qty, it.memo = d.part_no.strip(), d.spec.strip(), d.track, d.min_qty, d.memo
@@ -239,14 +254,32 @@ def update_item(item_id: str, d: ItemIn, user=Depends(get_current_user), db: Ses
 
 @router.delete("/items/{item_id}")
 def delete_item(item_id: str, user=Depends(get_current_user), db: Session = Depends(get_db)):
-    """재고가 남은 품목은 지우지 않는다(먼저 출고·조정). 지우면 시리얼·이력도 함께 지워진다."""
+    """재고가 남은 품목은 지우지 않는다(먼저 출고·조정).
+    이력이 없으면 지우고, 이력이 있으면 지우지 않고 보관(숨김)한다 — 지우면 cascade 로 시리얼·입출고 이력과
+    장비 이력의 '재고 출고'가 함께 사라지고, 소모성 부품은 반납이 없어 '나가 있는 수'로 막으면 영원히 못 지웠음."""
     _need_manage(db, user)
     it = _item(db, item_id)
     if _stock(it):
         raise HTTPException(400, f"재고가 {_stock(it)}개 남아 있어 지울 수 없습니다 — 출고하거나 수량을 0 으로 조정한 뒤 지워주세요")
+    if it.moves or it.units:
+        it.archived = True
+        it.updated_at = _now()
+        db.commit()
+        return {"ok": True, "archived": True}
     db.delete(it)
     db.commit()
-    return {"ok": True}
+    return {"ok": True, "archived": False}
+
+
+@router.post("/items/{item_id}/restore")
+def restore_item(item_id: str, user=Depends(get_current_user), db: Session = Depends(get_db)):
+    """보관(숨김)한 품목을 다시 목록으로."""
+    _need_manage(db, user)
+    it = _item(db, item_id)
+    it.archived = False
+    it.updated_at = _now()
+    db.commit()
+    return _item_dict(it, _locs(db))
 
 
 # ── 입고 (재고 담당) ─────────────────────────────────────────────
@@ -261,6 +294,7 @@ class InIn(BaseModel):
 def stock_in(item_id: str, d: InIn, user=Depends(get_current_user), db: Session = Depends(get_db)):
     _need_manage(db, user)
     it = _item(db, item_id)
+    _not_archived(it)
     loc = _loc_check(db, d.location_id)
     lname = _locs(db).get(loc, "")
     if it.track == "수량":
@@ -348,6 +382,7 @@ def _pick_units(it: InvItem, ids: List[str], status: str) -> list:
 @router.post("/items/{item_id}/out")
 def stock_out(item_id: str, d: OutIn, user=Depends(get_current_user), db: Session = Depends(get_db)):
     it = _item(db, item_id)
+    _not_archived(it)
     t = _target(db, user, d)
     if not (t["site_id"] or d.to_text.strip()):
         raise HTTPException(400, "출고할 사이트를 고르거나 출고처·사유를 적어주세요")
@@ -380,7 +415,8 @@ def stock_return(item_id: str, d: OutIn, user=Depends(get_current_user), db: Ses
     """출고한 것을 되돌림 — 안 쓰고 돌아온 것(재고) 또는 회수한 고장품(불량, 시리얼만)."""
     it = _item(db, item_id)
     t = _target(db, user, d)
-    loc = _loc_check(db, d.location_id)
+    # 보관 위치는 담당·관리자만 정한다 — 그 밖의 사람이 반납하면 원래 자리로
+    loc = _loc_check(db, d.location_id) if can_manage(db, user) else ""
     lname = _locs(db)
     if d.status not in ("재고", "불량"):
         raise HTTPException(400, "반납 상태는 재고 또는 불량입니다")
@@ -389,6 +425,12 @@ def stock_return(item_id: str, d: OutIn, user=Depends(get_current_user), db: Ses
             raise HTTPException(400, "수량 품목은 다시 쓸 수 있는 것만 반납합니다 (고장품은 메모로 남겨주세요)")
         if d.qty <= 0:
             raise HTTPException(400, "반납 수량을 입력해주세요")
+        # 반납으로 입고 권한 없이 재고를 늘리지 못하게 — 담당·관리자는 품목 전체에서 나간 만큼, 그 밖의 사람은 자기가 꺼낸 만큼만
+        mine = not can_manage(db, user)
+        out = _outstanding(it, user["engineer_id"] if mine else "")
+        if d.qty > out:
+            raise HTTPException(400, f"{'내가 출고한' if mine else '출고된'} 수({out}개)보다 많이 반납할 수 없습니다"
+                                + (" — 남이 출고한 것은 그 사람이나 재고 담당이 반납합니다" if mine else " — 새로 들어온 것은 입고로 넣어주세요"))
         it.qty = int(it.qty or 0) + d.qty
         if loc:
             it.location_id = loc
@@ -399,7 +441,8 @@ def stock_return(item_id: str, d: OutIn, user=Depends(get_current_user), db: Ses
         for u in _pick_units(it, d.unit_ids, "출고"):
             if d.status == "재고":
                 stock += 1
-            u.status, u.location_id = d.status, loc or u.location_id
+            keep = u.location_id if u.location_id in lname else ""     # 나가 있는 사이 지운 위치면 비움
+            u.status, u.location_id = d.status, loc or keep
             u.site_name, u.device_name, u.out_at = "", "", ""
             _move(db, it, user, "반납", 1 if d.status == "재고" else 0, unit_id=u.id, serial_no=u.serial_no,
                   stock_after=stock, location_name=lname.get(u.location_id, ""), to_text=d.to_text.strip(),
@@ -548,25 +591,35 @@ def device_moves(db: Session, device_id: str) -> list:
 @router.get("/export")
 def export(db: Session = Depends(get_db)):
     from openpyxl import Workbook
-    from routers.sites import _xl_head
+    from routers.sites import _xl_head, xl_safe
     locs = _locs(db)
     wb = Workbook()
     ws = wb.active
     ws.title = "재고 현황"
+
+    def put(sheet, row):
+        # 사용자가 적은 글자: 엑셀에 못 넣는 제어 문자는 빼고(있으면 openpyxl 이 예외 → 500),
+        # '=' 로 시작해도 계산식이 아닌 글자로 (엑셀 수식 주입 방지 — technotes 와 같은 방식)
+        sheet.append([xl_safe(v) for v in row])
+        for c in sheet[sheet.max_row]:
+            if isinstance(c.value, str) and c.value.startswith("="):
+                c.data_type = "s"
     _xl_head(ws, [("구분", 8), ("분류", 14), ("제조사", 14), ("모델·품명", 30), ("파트 번호", 18), ("사양", 22),
                   ("관리", 8), ("재고", 8), ("최소", 8), ("부족", 8), ("보관 위치", 20), ("메모", 30)])
     items = db.query(InvItem).order_by(InvItem.kind, InvItem.category, InvItem.vendor, InvItem.model).all()
     for it in items:
+        if it.archived:
+            continue
         d = _item_dict(it, locs)
         loc = d["location"] if it.track == "수량" else ", ".join(d.get("unit_locations") or [])
-        ws.append([it.kind, it.category, it.vendor, it.model, it.part_no, it.spec, it.track, d["stock"],
+        put(ws, [it.kind, it.category, it.vendor, it.model, it.part_no, it.spec, it.track, d["stock"],
                    it.min_qty or "", "부족" if d["low"] else "", loc, it.memo])
     ws2 = wb.create_sheet("시리얼")
     _xl_head(ws2, [("모델·품명", 30), ("파트 번호", 18), ("시리얼", 22), ("상태", 8), ("보관 위치", 20),
                    ("출고처", 24), ("장비", 24), ("출고일", 17), ("입고일", 17), ("메모", 30)])
     for it in items:
         for u in sorted(it.units, key=lambda x: (x.status, x.serial_no)):
-            ws2.append([" ".join(x for x in (it.vendor, it.model) if x), it.part_no, u.serial_no, u.status,
+            put(ws2, [" ".join(x for x in (it.vendor, it.model) if x), it.part_no, u.serial_no, u.status,
                         locs.get(u.location_id, ""), u.site_name, u.device_name, u.out_at, u.in_at, u.memo])
     ws3 = wb.create_sheet("입출고 이력")
     _xl_head(ws3, [("일시", 17), ("구분", 9), ("품목", 30), ("시리얼", 20), ("수량", 7), ("이후 재고", 9),
@@ -574,7 +627,7 @@ def export(db: Session = Depends(get_db)):
     byid = {it.id: it for it in items}
     for m in db.query(InvMove).order_by(*_NEW).all():
         it = byid.get(m.item_id)
-        ws3.append([m.at, m.kind, " ".join(x for x in (it.vendor, it.model) if x) if it else "", m.serial_no, m.qty,
+        put(ws3, [m.at, m.kind, " ".join(x for x in (it.vendor, it.model) if x) if it else "", m.serial_no, m.qty,
                     m.stock_after, m.location_name, m.site_name, m.device_name, m.entry_label, m.to_text, m.engineer_name, m.memo])
     buf = io.BytesIO()
     wb.save(buf)

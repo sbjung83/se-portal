@@ -419,6 +419,21 @@ def _xl_head(ws, labels_widths, row=1):
         ws.column_dimensions[c.column_letter].width = width
     ws.freeze_panes = ws.cell(row=row + 1, column=1)
 
+def xl_safe(v):
+    """엑셀에 넣을 값: 문자열이면 엑셀이 못 받는 제어 문자(ANSI 색 코드의 ESC·\\x00·\\x0b 등)를 뺀다 —
+    그대로 두면 openpyxl 이 IllegalCharacterError 를 내 내려받기가 500 이 됨."""
+    if isinstance(v, str):
+        from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+        return ILLEGAL_CHARACTERS_RE.sub("", v)
+    return v
+
+def xl_cell(ws, row, col, v):
+    """사용자가 적은 값을 칸에 넣는다: 제어 문자 제거 + '=' 로 시작해도 계산식이 아닌 글자로(수식 주입 방지)."""
+    c = ws.cell(row=row, column=col, value=xl_safe(v))
+    if isinstance(c.value, str) and c.value.startswith("="):
+        c.data_type = "s"
+    return c
+
 def _xl_response(wb, filename):
     buf = io.BytesIO(); wb.save(buf); buf.seek(0)
     return StreamingResponse(buf, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -457,7 +472,7 @@ def export_devices(eng_id: str, site_id: str, db: Session = Depends(get_db)):
     devs = sorted(site.devices, key=lambda d: (DEV_TYPES.index(d.dev_type) if d.dev_type in DEV_TYPES else 9, d.name or ""))
     for r, d in enumerate(devs, start=2):
         for i, (k, _, _) in enumerate(DEV_COLS, start=1):
-            c = ws.cell(row=r, column=i, value=getattr(d, k) or None)
+            c = xl_cell(ws, r, i, getattr(d, k) or None)
             c.number_format = "@"
     gray = Font(color="94A3B8")
     for r in range(2, max(len(devs) + 2, 3) + 300):
@@ -501,6 +516,7 @@ def _import_devices(site, ws, db, apply: bool):
         by_name.setdefault((d.name or "").strip().lower(), []).append(d)
     labels = {k: lbl for k, lbl, _ in DEV_COLS}
     rows, errors, used = [], [], set()
+    new_keys = set()      # 이번 파일에서 새로 추가할 장비 (S/N, 없으면 이름) — 같은 새 장비가 두 줄이면 두 대가 생겼음
     added = updated = same = 0
     for rn, raw in enumerate(ws.iter_rows(min_row=2, values_only=True), start=2):
         v = {k: _cell_str(raw[i]) if i < len(raw) else "" for k, i in head.items()}
@@ -532,6 +548,11 @@ def _import_devices(site, ws, db, apply: bool):
             dev = by_name[v["name"].lower()][0]          # 이름이 같아도 S/N 이 서로 다르면 다른 장비로 본다
         if dev is not None and dev.id in used:
             err.append("같은 장비가 파일에 두 번 있습니다 (관리번호·S/N·장비명 중복)")
+        nkey = None
+        if dev is None and not v.get("id") and v.get("name"):
+            nkey = ("sn", v["serial_no"].lower()) if v.get("serial_no") else ("name", v["name"].lower())
+            if nkey in new_keys:
+                err.append("같은 새 장비가 파일에 두 번 있습니다 (" + ("S/N" if nkey[0] == "sn" else "장비명, S/N 없음") + " 중복)")
         if err:
             errors.append({"row": rn, "name": v.get("name", ""), "msg": " · ".join(err)})
             continue
@@ -541,6 +562,7 @@ def _import_devices(site, ws, db, apply: bool):
             vals["dev_type"] = vals["dev_type"] or "서버"; vals["status"] = vals["status"] or "운영중"
             rows.append({"row": rn, "action": "추가", "name": vals["name"], "changes": []})
             added += 1
+            new_keys.add(nkey)
             if apply:
                 db.add(Device(id=str(uuid.uuid4()), site_id=site.id, **vals))
             continue
@@ -598,7 +620,7 @@ def export_sites(eng_id: str, archived: bool = False, db: Session = Depends(get_
                 f"{ms['done']}/{ms['total']}" if ms["total"] else ("없음" if st["check_missing"] else "-"),
                 "보관" if s.archived else "", s.memo or ""]
         for i, v in enumerate(vals, start=1):
-            ws.cell(row=r, column=i, value=v)
+            xl_cell(ws, r, i, v)
     ws2 = wb.create_sheet("장비")
     _xl_head(ws2, [("사이트", 24), ("장비명", 26), ("유형", 11), ("모델", 24), ("S/N", 18), ("OS", 24),
                    ("OS 지원 종료", 13), ("OS 상태", 12), ("펌웨어", 16), ("도입일", 12), ("워런티 만료일", 13),
@@ -616,7 +638,7 @@ def export_sites(eng_id: str, archived: bool = False, db: Session = Depends(get_
                     EOS_STATE.get((m or {}).get("state"), "") if m else ("OS 미입력" if not (d.os or "").strip() else "버전 모름"),
                     d.firmware, d.purchase, d.warranty, wd, d.status, d.memo]
             for i, v in enumerate(vals, start=1):
-                ws2.cell(row=r, column=i, value=v if v != "" else None)
+                xl_cell(ws2, r, i, v if v != "" else None)
             if m and m.get("state") in ("end", "ext"):
                 ws2.cell(row=r, column=8).font = red
             if support.due(d, sup):

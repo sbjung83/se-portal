@@ -457,6 +457,13 @@ def request_set(db: Session, eng_id: str, name: str, os_key: str, size: str, cou
 
 
 @_one_at_a_time
+def _not_stopped(group):
+    """기한이 지나 꺼 둔 세트(상태는 그대로 '사용 중', stopped_at 만 있음)는 바꾸지 않는다 — 새 VM 이 지난 기한을 받아
+    다음 기한 처리 때 방금 만든 VM 까지 세트 전체가 지워졌음. 먼저 연장(연장하면 stopped_at 이 지워지고 다시 켜짐)."""
+    if any(m.stopped_at for m in group):
+        raise HTTPException(400, "기한이 지나 꺼 둔 세트입니다 — 먼저 기한을 연장한 뒤 다시 해주세요")
+
+
 def add_to_set(db: Session, tv: TestVM, memo: str = "", via: str = "포털") -> TestVM:
     """쓰던 세트에 VM 한 대 더(t-이름-N). OS·크기·디스크·기한은 세트(1번 VM) 그대로, 공유 디스크는 1번 VM 의 볼륨을
     그대로 붙인다 → 지금까지 쓴 데이터가 그대로 보인다(새로 만들거나 지우지 않음). 실패하면 이 VM 만 정리(_fail)."""
@@ -469,6 +476,7 @@ def add_to_set(db: Session, tv: TestVM, memo: str = "", via: str = "포털") -> 
     owner = next((m for m in group if m.group_idx == 1), None)
     if not owner or any(m.status != "사용 중" for m in group):
         raise HTTPException(400, "세트의 VM 이 모두 '사용 중'일 때만 추가할 수 있습니다")
+    _not_stopped(group)
     if len(group) >= int(cfg["disks"]["set_max"]):
         raise HTTPException(400, f"세트는 {cfg['disks']['set_max']}대까지입니다")
     try:
@@ -528,6 +536,7 @@ def add_shared_disk(db: Session, tv: TestVM, gb, who: str = "", pve=None) -> dic
         owner = next((m for m in group if m.group_idx == 1), None)
         if not owner or any(m.status != "사용 중" for m in group):
             raise HTTPException(400, "세트의 VM 이 모두 '사용 중'일 때만 추가할 수 있습니다")
+        _not_stopped(group)
         try:
             gb = int(gb)
         except (TypeError, ValueError):
@@ -612,6 +621,7 @@ def remove_shared_disk(db: Session, tv: TestVM, no, who: str = "", pve=None) -> 
         owner = next((m for m in group if m.group_idx == 1), None)
         if not owner or any(m.status != "사용 중" for m in group):
             raise HTTPException(400, "세트의 VM 이 모두 '사용 중'일 때만 지울 수 있습니다")
+        _not_stopped(group)
         shared = gb_list(owner.shared_disks)
         try:
             vols = json.loads(owner.shared_vols or "[]")

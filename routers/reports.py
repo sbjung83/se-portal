@@ -148,6 +148,9 @@ def _avail_px(ws, cols: str, indent: int = 0) -> float:
 
 def _wrap(line: str, avail: float, size: float) -> list:
     """한 줄을 칸 폭에 맞게 나눈다 (Excel 처럼 띄어쓰기 단위, 한 단어가 칸보다 길면 글자 단위)."""
+    # 폭이 0 이하(줄 앞 공백이 칸보다 넓은 _hang_text 등)면 빈 토큰도 '넘침'이라 아래 while 이 끝나지 않고
+    # CPU 100% 로 돌았다(엑셀 받기를 누를 때마다 스레드가 묶여 포털 전체가 멈춤) — 한 글자 폭은 늘 남긴다
+    avail = max(avail, _text_px("가", size))
     out, cur = [], ""
     for tok in re.findall(r"\S+\s*", line) or [""]:
         if _text_px(cur + tok.rstrip(), size) <= avail:
@@ -177,6 +180,8 @@ def _hang_text(text, avail: float, size: float) -> str:
         line = line.rstrip()
         lead = line[:len(line) - len(line.lstrip())]       # 줄 앞 들여쓰기는 그대로 두고 나머지만 나눈다
         body = line[len(lead):]                            # (_wrap 은 앞 공백을 버리므로 원래 줄에서 자르면 끝 글자가 겹쳤음)
+        while lead and _text_px(lead, size) > avail / 2:   # 들여쓰기는 칸 폭의 절반까지만 (공백 수백 개를 붙여 넣은 줄)
+            lead = lead[:len(lead) // 2]
         m = re.match(r"^(- |\d+[.)] )", body)
         first = _wrap(body, avail - _text_px(lead, size), size)[0]
         out.append(lead + first)

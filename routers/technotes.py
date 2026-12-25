@@ -561,6 +561,9 @@ def _build_work_plan_workbook(plan, engineer_name: str, doc_files: Optional[list
         if ':' in rng:
             ws.merge_cells(rng)
         tl = ws[rng.split(':')[0]]
+        if isinstance(value, str):      # 붙여 넣은 터미널 출력의 ANSI 색 코드(ESC) 등 엑셀이 못 받는 문자 → 그대로면 500
+            from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+            value = ILLEGAL_CHARACTERS_RE.sub("", value)
         tl.value = value
         if isinstance(value, str) and value.startswith("="):
             tl.data_type = "s"      # '=' 로 시작하는 줄(CLI 출력 등)을 계산식이 아닌 글자로 — 계산식이면 엑셀이 복구 안내 후 빈칸

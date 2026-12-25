@@ -529,7 +529,8 @@ def register_pdevs(eng_id: str, proj_id: str, db: Session = Depends(get_db)):
         d.device_id = dev.id
         if sn:
             by_sn[sn] = dev
-        by_name.setdefault(_norm(dev.name), []).append(dev)
+        # 방금 만든 장비는 이름 후보에 넣지 않는다 — 넣으면 같은 이름(S/N 미정) 두 번째 장비가 이 장비에 붙어
+        # 'SAN Switch' 두 대를 등록해도 사이트 장비는 한 대만 생겼음 (S/N 이 같은 것만 같은 장비로 봄)
         created += 1
     db.commit()
     return {"ok": True, "created": created, "linked": linked}

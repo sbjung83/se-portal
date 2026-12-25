@@ -186,8 +186,12 @@ const _carKm = v => v === null || v === undefined ? '' : Number(v).toLocaleStrin
 function carMove(d){ const [y, m] = _carYM.split('-').map(Number); _carYM = _ymd(new Date(y, m - 1 + d, 1)).slice(0, 7); renderCarLog(); }
 
 async function renderCarLog(){
-  try { _carData = await _apiSend('GET', `${_carBase()}?month=${_carYM}`); }
-  catch(e) { $('car-list').innerHTML = `<div class="empty" style="color:#dc2626">운행 일지를 불러오지 못했습니다 (${esc(e.message)})</div>`; return; }
+  const want = _carYM;       // 달을 빠르게 넘기면 늦게 온 앞 달 응답이 화면을 덮었음 → 버림
+  let d;
+  try { d = await _apiSend('GET', `${_carBase()}?month=${want}`); }
+  catch(e) { if(want !== _carYM) return; $('car-list').innerHTML = `<div class="empty" style="color:#dc2626">운행 일지를 불러오지 못했습니다 (${esc(e.message)})</div>`; return; }
+  if(want !== _carYM) return;
+  _carData = d;
   if(_carData.imported) toast(`일정에서 운행 ${_carData.imported}건을 가져왔습니다`);
   drawCarLog();
 }
@@ -232,9 +236,19 @@ async function carSaveProfile(){
   catch(e) { toast('저장 실패: ' + e.message); }
   renderCarLog();
 }
+// 칸 저장(onchange PATCH)을 모아 두고, 엑셀 받기 전에 끝날 때까지 기다린다 —
+// 칸을 고치고 바로 [엑셀 내려받기]를 누르면 다운로드가 저장보다 먼저 처리돼 방금 고친 값이 빠졌음 (야간·휴일은 _nwSaving)
+const _docSaving = new Set();
+function _docTrack(p){ _docSaving.add(p); p.then(() => _docSaving.delete(p), () => _docSaving.delete(p)); return p; }
+async function _docFlush(){
+  if(document.activeElement && document.activeElement.blur) document.activeElement.blur();   // 고치던 칸의 onchange 를 먼저 일으킴
+  const res = await Promise.allSettled([..._docSaving]);
+  if(res.some(r => r.status === 'rejected' || r.value === false)){ toast('저장하지 못한 칸이 있어 내려받지 않았습니다 — 다시 고친 뒤 받아 주세요'); return false; }
+  return res.length;      // 기다린 저장 수 (있으면 화면 값을 다시 읽음)
+}
 async function carEdit(id, field, value){
   const body = {[field]: field === 'km' ? (Number(value) || 0) : value};
-  try { await _apiSend('PATCH', `${_carBase()}/trips/${id}`, body); }
+  try { await _docTrack(_apiSend('PATCH', `${_carBase()}/trips/${id}`, body)); }
   catch(e) { toast('저장 실패: ' + e.message); }
   if(field === 'trip_date' && value) _carYM = value.slice(0, 7);
   renderCarLog();
@@ -266,7 +280,10 @@ async function carDistribute(){
     drawCarLog();
   } catch(err) { toast('자동 계산 실패: ' + err.message); }
 }
-function carDownload(){
+async function carDownload(){
+  const n = await _docFlush();
+  if(n === false) return;
+  if(n) await renderCarLog();      // 거리 미입력 건수(empty_count)를 방금 저장한 값으로
   if(!_carData || !_carData.trips.length){ toast('운행 내역이 없습니다'); return; }
   if(!_carData.profile.car_model || !_carData.profile.car_no){ toast('차종과 차량번호를 먼저 넣어주세요'); return; }
   if(_carData.empty_count && !confirm(`거리를 넣지 않은 운행이 ${_carData.empty_count}건 있습니다. 그 줄은 km 가 빈 채로 내려받습니다. 계속할까요?`)) return;
@@ -400,8 +417,12 @@ const _exBase = () => `/api/engineers/${ENG_ID}/expenses`;
 function exMove(delta){ const [y, m] = _exYM.split('-').map(Number); _exYM = _ymd(new Date(y, m - 1 + delta, 1)).slice(0, 7); renderExpenses(); }
 
 async function renderExpenses(){
-  try { _exData = await _apiSend('GET', `${_exBase()}?month=${_exYM}`); }
-  catch(e) { $('ex-list').innerHTML = `<div class="empty" style="color:#dc2626">개인 경비를 불러오지 못했습니다 (${esc(e.message)})</div>`; return; }
+  const want = _exYM;
+  let d;
+  try { d = await _apiSend('GET', `${_exBase()}?month=${want}`); }
+  catch(e) { if(want === _exYM) $('ex-list').innerHTML = `<div class="empty" style="color:#dc2626">개인 경비를 불러오지 못했습니다 (${esc(e.message)})</div>`; return; }
+  if(want !== _exYM) return;      // 늦게 온 앞 달 응답은 버림
+  _exData = d;
   drawExpenses();
 }
 // 칸을 고칠 때는 표를 다시 그리지 않고 합계만 바꾼다(_exTotals) — 다시 그리면 Tab 으로 옮겨 간 칸이 사라지고
@@ -468,7 +489,7 @@ function _exTotals(){
 }
 // rows = 표를 다시 그릴지 (추가·삭제·날짜 변경 = 순서가 바뀜). 아니면 합계만.
 async function _exCall(method, url, body, rows = true){
-  try { _exData = await _apiSend(method, url, body); rows ? drawExpenses() : _exTotals(); return true; }
+  try { _exData = await _docTrack(_apiSend(method, url, body)); rows ? drawExpenses() : _exTotals(); return true; }
   catch(e) { toast('저장 실패: ' + e.message); renderExpenses(); return false; }
 }
 function exSaveHeader(){
@@ -492,11 +513,11 @@ function exDel(id){
   if(!confirm('이 지출 줄을 삭제할까요?')) return;
   _exCall('DELETE', `${_exBase()}/items/${id}`);
 }
-function exDownload(){
+async function exDownload(){
   if(_exData && !_exData.has_template){ toast('양식 파일이 서버에 없습니다'); return; }
-  // 고치던 칸이 있으면 먼저 저장되도록 포커스를 뺀 뒤 내려받는다
-  if(document.activeElement) document.activeElement.blur();
-  setTimeout(() => { location.href = `${_exBase()}/download?month=${_exYM}`; }, 300);
+  // 고치던 칸을 저장하고 그 저장이 끝난 뒤 내려받는다 (예전 300ms 기다리기는 서버가 늦으면 빠졌음)
+  if(await _docFlush() === false) return;
+  location.href = `${_exBase()}/download?month=${_exYM}`;
 }
 
 
@@ -505,8 +526,12 @@ let _nwYM = _ymd(new Date()).slice(0, 7), _nwData = null, _nwRemarkT = null;
 const _nwBase = () => `/api/engineers/${ENG_ID}/nightwork`;
 function nwMove(d){ const [y, m] = _nwYM.split('-').map(Number); _nwYM = _ymd(new Date(y, m - 1 + d, 1)).slice(0, 7); renderNightWork(); }
 async function renderNightWork(){
-  try { _nwData = await _apiSend('GET', `${_nwBase()}?month=${_nwYM}`); }
-  catch(e) { $('nw-list').innerHTML = `<div class="empty" style="color:#dc2626">불러오지 못했습니다 (${esc(e.message)})</div>`; return; }
+  const want = _nwYM;
+  let d;
+  try { d = await _apiSend('GET', `${_nwBase()}?month=${want}`); }
+  catch(e) { if(want === _nwYM) $('nw-list').innerHTML = `<div class="empty" style="color:#dc2626">불러오지 못했습니다 (${esc(e.message)})</div>`; return; }
+  if(want !== _nwYM) return;      // 늦게 온 앞 달 응답은 버림 (보이는 달과 제출되는 달이 달라졌음)
+  _nwData = d;
   drawNightWork();
 }
 function drawNightWork(){
@@ -601,7 +626,12 @@ async function nwSubmit(){
   finally { btn.disabled = false; }
   renderNightWork();
 }
-function nwDownload(){
+async function nwDownload(){
+  if(document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  _nwRemarkFlush();
+  const res = await Promise.allSettled([..._nwSaving]);      // 칸 저장이 끝난 뒤 내려받음 (제출과 같은 규칙)
+  if(res.some(r => r.status === 'rejected')){ toast('저장하지 못한 칸이 있어 내려받지 않았습니다 — 다시 고친 뒤 받아 주세요'); return; }
+  if(res.length) await renderNightWork();
   if(!_nwData || !_nwData.rows.length){ toast('이 달 야간·휴일 지원 내역이 없습니다'); return; }
   if(_nwData.no_time && !confirm(`지원 시간을 넣지 않은 줄이 ${_nwData.no_time}건 있습니다. 그 줄은 시간이 빈 채로 내려받습니다. 계속할까요?`)) return;
   location.href = `${_nwBase()}/download?month=${_nwYM}`;
