@@ -340,6 +340,47 @@ def test_device_history(page):
     _check(page, "장비 이력 창")
 
 
+def test_inventory_windows(page):
+    """재고 관리: 위치 추가 → 품목 추가(보기 창이 열림) → 입고 → 출고(내 사이트·장비·작업) → 이력 탭·위치 탭 → 장비 이력에 출고 줄."""
+    page.evaluate("p => _navTo(p)", "inventory")
+    _settle(page)
+    assert page.is_visible("#page-inventory.active") and "등록한 품목이 없습니다" in page.inner_text("#inv-list")
+    page.evaluate("() => invTab('locs')"); _settle(page)
+    page.click("#inv-head .btn-primary"); page.fill("#ivl-name", "본사 창고"); page.click("#modal-inv-loc .btn-primary"); _settle(page)
+    page.evaluate("() => invTab('items')"); _settle(page)
+    page.click("#inv-head .btn-primary")
+    page.select_option("#ivi-kind", "부품"); page.fill("#ivi-vendor", "Dell"); page.fill("#ivi-model", "1.2TB SAS HDD")
+    page.fill("#ivi-min", "2"); page.select_option("#ivi-loc", label="본사 창고")
+    page.click("#modal-inv-item .btn-primary"); _settle(page)
+    assert page.is_visible("#modal-inv-view") and "1.2TB SAS HDD" in page.inner_text("#ivv-title")
+    page.click("#ivv-acts button:has-text('입고')"); page.fill("#ivm-qty", "3"); page.click("#ivm-save"); _settle(page)
+    assert "3" in page.inner_text("#ivv-info")
+    page.click("#ivv-acts button:has-text('출고')"); _settle(page)
+    page.fill("#ivm-qty", "2"); page.select_option("#ivm-site", page.info["site"]); _settle(page)
+    page.select_option("#ivm-dev", index=1); page.select_option("#ivm-entry", index=1)
+    page.click("#ivm-save"); _settle(page)
+    d = page.evaluate("() => _apiSend('GET', '/api/inventory')")
+    it = d["items"][0]
+    assert it["stock"] == 1 and it["low"] and d["locations"][0]["count"] == 1
+    assert "출고" in page.inner_text("#ivv-body") and "가나병원" in page.inner_text("#ivv-body")
+    page.evaluate("() => closeModal('modal-inv-view')")
+    assert "부족" in page.inner_text("#inv-list")
+    page.evaluate("() => invTab('moves')"); _settle(page)
+    assert "가나병원" in page.inner_text("#inv-list") and "입고" in page.inner_text("#inv-list")
+    page.evaluate("() => invTab('locs')"); _settle(page)
+    assert "본사 창고" in page.inner_text("#inv-list")
+    _check(page, "재고 관리")
+    # 장비 이력: 출고한 부품이 보이고 누르면 재고 품목 보기
+    page.evaluate("s => openSiteDetail(s, 'devices')", page.info["site"]); _settle(page)
+    dev = page.evaluate("() => (_siteDevs || []).map(d => d.id)[0]")
+    page.evaluate("([d, s]) => openDeviceHistory(d, s)", [dev, page.info["site"]]); _settle(page)
+    assert "재고 출고" in page.inner_text("#dh-list")
+    page.click("#dh-list tr:has-text('재고 출고')"); _settle(page)
+    assert page.is_visible("#modal-inv-view")
+    page.evaluate("() => document.querySelectorAll('.overlay.open').forEach(o => closeModal(o.id))")
+    _check(page, "장비 이력 → 재고")
+
+
 def test_device_save_failure_keeps_window(page):
     """장비 수정이 서버에서 거절되면(예: 다른 탭에서 지운 장비) 창을 닫지 않고 서버 안내를 띄운다 — '장비 수정됨'이 뜨면 안 됨."""
     page.evaluate("s => openSiteDetail(s, 'devices')", page.info["site"])

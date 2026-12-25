@@ -391,6 +391,11 @@ def device_history(eng_id: str, site_id: str, dev_id: str, db: Session = Depends
                     "status": pj.status, "open_id": "", "open_project": pj.id,
                     "detail": f"{pj.kind or '구축'} 프로젝트" + (f" · 검수 {pj.accept_date}" if pj.accept_date else ""),
                     "parts": [], "legacy": False})
+    from routers import inventory                    # 재고 관리에서 이 장비로 출고·반납한 부품 (공용 재고)
+    for m in inventory.device_moves(db, dev.id):
+        out.append({"date": m["at"][:10], "kinds": [f"재고 {m['kind']}"], "title": m["item"] + (f" {m['serial_no']}" if m["serial_no"] else ""),
+                    "status": f"{abs(m['qty'])}개" if not m["serial_no"] else "", "open_id": "", "open_inventory": m["item_id"],
+                    "detail": " · ".join(x for x in (m["entry_label"], m["engineer_name"], m["memo"]) if x), "parts": [], "legacy": False})
     out.sort(key=lambda r: r["date"], reverse=True)
     return {"device": _dev_dict(dev, eos_match.load_index(db)), "items": out,
             "parts_total": sum(len(r["parts"]) for r in out)}

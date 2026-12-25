@@ -175,6 +175,7 @@ function dashTodoGo(t){
   if(t.go === 'team-report') _trStart = t.arg;
   if(t.go === 'vulns') _vulPreset = t.arg;
   if(t.go === 'work-issues') _wiFollow = t.arg === 'follow';   // 작업 이슈: 후속 조치 탭
+  if(t.go === 'inventory') _invPreset = t.arg;                  // 재고 부족: 부족한 품목만 (32-inventory.js)
   document.querySelector(`.nav-item[data-page="${t.go}"]`)?.click();   // 메뉴 클릭과 같게(주소 #화면 남김)
   if(t.go === 'lab' && t.arg) labTab(t.arg);   // 테스트 VM 기한: 테스트 VM / AIX VM 탭 (26-testvm.js)
 }

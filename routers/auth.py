@@ -284,7 +284,7 @@ def list_users(current=Depends(require_admin), db: Session = Depends(get_db)):
     order = {"승인 대기": 0, "사용 중": 1, "사용 중지": 2}
     out = [{"id": u.id, "username": u.username, "name": names.get(u.engineer_id, ""), "dept": u.dept or "",
             "position": u.position or "", "email": u.email or "", "is_admin": bool(u.is_admin), "is_lead": bool(u.is_lead),
-            "state": _user_state(u), "approved_at": u.approved_at or "", "me": u.id == current["user_id"],
+            "is_inv": bool(u.is_inv), "state": _user_state(u), "approved_at": u.approved_at or "", "me": u.id == current["user_id"],
             "created_at": (u.created_at + timedelta(hours=9)).strftime("%Y-%m-%d %H:%M") if u.created_at else ""}
            for u in rows]
     out.sort(key=lambda x: order[x["state"]])
@@ -312,6 +312,19 @@ def set_lead(user_id: str, data: LeadIn, current=Depends(require_admin), db: Ses
     if data.on and _user_state(u) != "사용 중":
         raise HTTPException(400, "사용 중인 계정만 팀장으로 지정할 수 있습니다")
     u.is_lead = data.on
+    db.commit()
+    return {"ok": True}
+
+
+@router.post("/users/{user_id}/inv")
+def set_inv(user_id: str, data: LeadIn, current=Depends(require_admin), db: Session = Depends(get_db)):
+    """재고 담당 지정·해제 — 재고 관리의 품목·입고·수량 조정·보관 위치를 고침 (routers/inventory.py, 관리자는 늘 됨)."""
+    u = db.query(User).filter(User.id == user_id).first()
+    if not u:
+        raise HTTPException(404, "계정을 찾을 수 없습니다")
+    if data.on and _user_state(u) != "사용 중":
+        raise HTTPException(400, "사용 중인 계정만 재고 담당으로 지정할 수 있습니다")
+    u.is_inv = data.on
     db.commit()
     return {"ok": True}
 

@@ -159,6 +159,17 @@ def compute(db: Session, eng_id: str, today: Optional[str] = None) -> list:
                          sub=", ".join(f"{sname.get(d.site_id, '')} {d.name} D-{n}" for n, d, _ in warr[:2]) + (" 외" if len(warr) > 2 else ""),
                          go="sites", arg="support", order="warr"))
 
+    # 8-1) 재고 부족: 최소 수량 아래 품목 — 재고 담당(없으면 관리자)에게만 (팀 공용 재고, routers/inventory.py)
+    from routers import inventory
+    from database import User
+    mgr = inventory.managers(db) or [u.engineer_id for u in db.query(User).filter(User.is_admin == True).all()]  # noqa: E712
+    if eng_id in mgr:
+        low = inventory.low_items(db)
+        if low:
+            out.append(_item("go:inv_low", "확인", f"재고 부족 {len(low)}품목", "week", "go",
+                             sub=", ".join(f"{it.model} {inventory._stock(it)}/{it.min_qty}" for it in low[:2]) + (" 외" if len(low) > 2 else ""),
+                             go="inventory", arg="low", order="inv_low"))
+
     # 9) 개인 할 일 (미완료)
     for m in db.query(Todo).filter(Todo.engineer_id == eng_id, Todo.kind == "memo", Todo.done == False).order_by(Todo.created_at).all():  # noqa: E712
         out.append(_item(f"memo:{m.id}", "메모", m.text, "any", "memo", m.id, when=(m.created_at or "")[:10], order="~" + (m.created_at or "")))

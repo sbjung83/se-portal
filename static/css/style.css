@@ -2193,3 +2193,6 @@ td,.wk-time,.dash-range,.dp-pct{font-variant-numeric:tabular-nums}
 #page-dashboard .dash-list,.card,.dash-card,#page-dashboard .dash-card,.ov-card{border-radius:0;border-color:var(--line-strong);box-shadow:none}
 /* 왼쪽 색 막대(inset 그림자)·자체 테두리 색을 쓰는 것은 모서리만 */
 .ov-memo,.kb-alert,.site-card,.metric{border-radius:0}
+
+/* 재고 관리 (32-inventory.js): 최소 수량보다 적은 재고 숫자 */
+.inv-low{color:var(--red-600)}

@@ -57,6 +57,7 @@ class User(Base):
     approved    = Column(Boolean, default=True)    # 관리자 승인 여부. 가입 직후는 False(승인 대기) → 로그인 불가
     slack_id    = Column(String, default="")       # 슬랙 멤버 ID(U…) — 테스트 VM 슬랙 봇이 포털 계정을 찾음(슬랙 이메일 = 포털 이메일이면 자동으로 채움)
     approved_at = Column(String, default="")       # 승인한 때 "YYYY-MM-DD HH:MM". 비어 있고 approved=False 면 승인 대기, 값이 있으면 사용 중지
+    is_inv      = Column(Boolean, default=False)   # 재고 담당: 재고 관리의 품목·입고·수량 조정·보관 위치를 고침 (관리자가 계정 관리에서 지정)
     engineer    = relationship("Engineer")
 
 # ── 엔지니어 ──────────────────────────────────
@@ -981,6 +982,72 @@ class WeeklyRowEdit(Base):
     row_key     = Column(String, nullable=False)               # "YYYY-MM-DD|고객사"
     field       = Column(String, nullable=False)               # summary | parts | workers
     text        = Column(Text, default="")
+
+# ── 재고 관리 (팀 공용 — routers/inventory.py) ─────────────────
+class InvLocation(Base):
+    """보관 위치 (창고·랙·선반 등)."""
+    __tablename__ = "inv_locations"
+    id        = Column(String, primary_key=True)
+    name      = Column(String, nullable=False)
+    memo      = Column(String, default="")
+    order_idx = Column(Integer, default=0)
+
+class InvItem(Base):
+    """품목 1개 (모델·파트 번호 단위). track='수량' 이면 qty·location_id 로 세고, '시리얼'이면 inv_units 한 대씩."""
+    __tablename__ = "inv_items"
+    id          = Column(String, primary_key=True)
+    kind        = Column(String, default="부품")     # 장비 / 부품
+    category    = Column(String, default="")         # 서버·스토리지·디스크·메모리 … (inventory.CATEGORIES)
+    vendor      = Column(String, default="")
+    model       = Column(String, nullable=False)     # 모델·품명
+    part_no     = Column(String, default="")         # 파트 번호(FRU·P/N)
+    spec        = Column(String, default="")         # 사양 (용량·속도 등)
+    track       = Column(String, default="수량")     # 수량 / 시리얼
+    qty         = Column(Integer, default=0)         # 수량 품목의 지금 재고
+    min_qty     = Column(Integer, default=0)         # 최소 수량 (0 = 알림 안 함)
+    location_id = Column(String, default="")         # 수량 품목의 보관 위치
+    memo        = Column(Text, default="")
+    created_at  = Column(String, default="")
+    updated_at  = Column(String, default="")
+    units       = relationship("InvUnit", cascade="all, delete")
+    moves       = relationship("InvMove", cascade="all, delete")
+
+class InvUnit(Base):
+    """시리얼 품목의 한 대(한 개). status 재고/출고/불량/폐기."""
+    __tablename__ = "inv_units"
+    id          = Column(String, primary_key=True)
+    item_id     = Column(String, ForeignKey("inv_items.id"), nullable=False, index=True)
+    serial_no   = Column(String, nullable=False)
+    status      = Column(String, default="재고")
+    location_id = Column(String, default="")
+    site_name   = Column(String, default="")         # 출고했으면 나간 곳 (사이트는 엔지니어별이라 이름을 같이 남김)
+    device_name = Column(String, default="")
+    out_at      = Column(String, default="")
+    in_at       = Column(String, default="")
+    memo        = Column(String, default="")
+
+class InvMove(Base):
+    """입출고 이력 1건 (입고·출고·반납·조정·상태 변경). 이름은 그때 값을 같이 남긴다(나중에 바뀌거나 지워져도 읽힘)."""
+    __tablename__ = "inv_moves"
+    id            = Column(String, primary_key=True)
+    item_id       = Column(String, ForeignKey("inv_items.id"), nullable=False, index=True)
+    unit_id       = Column(String, default="")
+    serial_no     = Column(String, default="")
+    kind          = Column(String, nullable=False)    # 입고 / 출고 / 반납 / 조정 / 상태 변경
+    qty           = Column(Integer, default=0)        # 늘면 +, 줄면 −
+    stock_after   = Column(Integer, default=0)        # 이 일 뒤 재고
+    location_name = Column(String, default="")
+    site_id       = Column(String, default="", index=True)   # 출고·반납을 한 엔지니어의 사이트
+    site_name     = Column(String, default="")
+    device_id     = Column(String, default="", index=True)
+    device_name   = Column(String, default="")
+    entry_id      = Column(String, default="")        # 점검·기술지원·장애 입력
+    entry_label   = Column(String, default="")
+    to_text       = Column(String, default="")        # 출고처·사유 (자유 입력)
+    engineer_id   = Column(String, default="")
+    engineer_name = Column(String, default="")
+    at            = Column(String, default="", index=True)   # "YYYY-MM-DD HH:MM:SS"
+    memo          = Column(String, default="")
 
 def _ensure_column(table: str, column: str, ddl: str):
     """기존 테이블에 열이 없으면 추가 (create_all은 열 추가를 하지 않음). 없어진 표(0004 의 schedules 등)는 건너뜀."""

@@ -325,7 +325,7 @@ async function openDeviceHistory(devId, siteId){
   const part = q => `<div class="dh-part">${esc(q.name || '파트')}${q.part_no ? ` <span class="mono">${esc(q.part_no)}</span>` : ''}${q.qty > 1 ? ` ×${q.qty}` : ''}${q.old_sn || q.new_sn ? ` · <span class="mono">${esc(q.old_sn || '?')} → ${esc(q.new_sn || '?')}</span>` : ''}</div>`;
   $('dh-list').innerHTML = `<table class="dev-tbl dh-tbl"><colgroup><col style="width:96px"><col style="width:150px"><col><col style="width:30%"><col style="width:70px"></colgroup>
     <thead><tr><th>날짜</th><th>구분</th><th>내용</th><th>사용 파트</th><th>상태</th></tr></thead><tbody>
-    ${it.map(x => `<tr class="clickable" onclick="closeModal('modal-dev-history');${x.open_project ? `openProjectDetail('${x.open_project}','devices')` : `openEntry('${x.open_id}', undefined, ${x.kinds.includes('장애처리') ? "'report'" : 'undefined'})`}" title="눌러서 열기${x.legacy ? ' · 예전 기록: 장애 장비 칸의 이름·S/N 으로 찾음' : ''}">
+    ${it.map(x => `<tr class="clickable" onclick="closeModal('modal-dev-history');${x.open_inventory ? `invOpenFrom('${x.open_inventory}')` : x.open_project ? `openProjectDetail('${x.open_project}','devices')` : `openEntry('${x.open_id}', undefined, ${x.kinds.includes('장애처리') ? "'report'" : 'undefined'})`}" title="눌러서 열기${x.legacy ? ' · 예전 기록: 장애 장비 칸의 이름·S/N 으로 찾음' : ''}">
       <td>${esc((x.date || '').slice(0, 10))}</td>
       <td><div class="svc-kind">${[...new Set(x.kinds)].map(k => _svcKind(k)).join('')}</div></td>
       <td class="dev-name" style="white-space:normal">${esc(x.title)}${x.detail ? `<div class="wp-purpose">${esc(x.detail)}</div>` : ''}</td>

@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
 <title>SE Portal</title>
-<link rel="stylesheet" href="/static/css/style.css?v=179">
+<link rel="stylesheet" href="/static/css/style.css?v=180">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/9.1.2/marked.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/highlight.min.js"></script>
@@ -101,6 +101,9 @@
       </div>
       <div class="nav-item" data-page="checklist">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11"/></svg>사이트 체크리스트
+      </div>
+      <div class="nav-item" data-page="inventory">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><polyline points="3 8 12 13 21 8"/><line x1="12" y1="13" x2="12" y2="21"/></svg>재고 관리
       </div>
     </div>
     <!-- 업무 그룹: 점검·지원·장애(탭 넷) · 프로젝트 · 작업 이슈 · 주간보고서 -->
@@ -821,6 +824,21 @@
         </select>
       </div>
       <div id="vul-list"></div>
+    </div>
+
+    <!-- 재고 관리: 장비·부품 재고 (팀 공용, routers/inventory.py · 32-inventory.js) -->
+    <div class="page" id="page-inventory">
+      <div class="wr-top">
+        <div class="page-title">재고 관리</div>
+        <div class="svh-tabs" id="inv-tabs"></div>
+      </div>
+      <div class="wr-sum" id="inv-sum"></div>
+      <div class="sh-month sm-panel">
+        <div class="sm-panel-head" id="inv-head"></div>
+        <div id="inv-list"></div>
+      </div>
+      <div id="inv-page" class="pagination"></div>
+      <div class="cp-note" id="inv-note" style="margin-top:10px"></div>
     </div>
 
     <div class="page" id="page-license">
@@ -1932,6 +1950,107 @@
   </div>
 </div>
 
+<!-- 재고 관리: 품목 추가·수정 (재고 담당) -->
+<div class="overlay" id="modal-inv-item">
+  <div class="modal" style="width:min(640px,94vw)">
+    <div class="modal-head"><div class="modal-title" id="ivi-title">품목 추가</div><button class="btn btn-sm" onclick="closeModal('modal-inv-item')">✕</button></div>
+    <input type="hidden" id="ivi-id">
+    <div class="pjf-grid3">
+      <div class="form-row"><label>구분</label><select id="ivi-kind" onchange="_invCatOpts()"></select></div>
+      <div class="form-row"><label>분류</label><select id="ivi-cat"></select></div>
+      <div class="form-row"><label>관리 방식 <span class="en-hint">시리얼 = 한 대씩</span></label><select id="ivi-track" onchange="_invTrackRow()"><option>수량</option><option>시리얼</option></select></div>
+    </div>
+    <div class="grid2">
+      <div class="form-row"><label>제조사</label><input type="text" id="ivi-vendor" list="ivi-vendor-list" placeholder="예: Dell, HPE, Lenovo, IBM"><datalist id="ivi-vendor-list"></datalist></div>
+      <div class="form-row"><label>모델 · 품명 *</label><input type="text" id="ivi-model" placeholder="예: 1.2TB 10K SAS HDD, PowerEdge R760"></div>
+    </div>
+    <div class="grid2">
+      <div class="form-row"><label>파트 번호 <span class="en-hint">FRU · P/N</span></label><input type="text" id="ivi-pn"></div>
+      <div class="form-row"><label>사양</label><input type="text" id="ivi-spec" placeholder="예: 2.5인치, 32GB DDR5-4800"></div>
+    </div>
+    <div class="grid2">
+      <div class="form-row"><label>최소 수량 <span class="en-hint">이보다 적으면 '부족' · 0 = 안 봄</span></label><input type="number" id="ivi-min" min="0" value="0"></div>
+      <div class="form-row" id="ivi-loc-row"><label>보관 위치</label><select id="ivi-loc"></select></div>
+    </div>
+    <div class="form-row"><label>메모</label><textarea id="ivi-memo" rows="2"></textarea></div>
+    <div class="form-actions">
+      <button class="btn" id="ivi-del" style="margin-right:auto;color:var(--red-600)" onclick="deleteInvItem()">품목 삭제</button>
+      <button class="btn" onclick="closeModal('modal-inv-item')">취소</button>
+      <button class="btn btn-primary" onclick="saveInvItem()">저장</button>
+    </div>
+  </div>
+</div>
+
+<!-- 재고 관리: 품목 보기 (시리얼·이력 + 입고·출고·반납·조정) -->
+<div class="overlay" id="modal-inv-view">
+  <div class="modal" style="width:min(1000px,96vw)">
+    <div class="modal-head"><div class="modal-title" id="ivv-title">품목</div><button class="btn btn-sm" onclick="closeModal('modal-inv-view')">✕</button></div>
+    <div class="dh-info" id="ivv-info"></div>
+    <div id="ivv-body"></div>
+    <div class="form-actions" id="ivv-acts"></div>
+  </div>
+</div>
+
+<!-- 재고 관리: 입고·출고·반납·조정 -->
+<div class="overlay" id="modal-inv-move">
+  <div class="modal" style="width:min(620px,94vw)">
+    <div class="modal-head"><div class="modal-title" id="ivm-title">출고</div><button class="btn btn-sm" onclick="closeModal('modal-inv-move')">✕</button></div>
+    <div class="en-hint" id="ivm-item" style="margin:0 0 10px"></div>
+    <div class="form-row" id="ivm-qty-row"><label id="ivm-qty-l">수량</label><input type="number" id="ivm-qty" min="0" style="max-width:160px"></div>
+    <div class="form-row" id="ivm-sn-row"><label>시리얼 번호 * <span class="en-hint">한 줄에 하나 — 여러 개를 한 번에 입고</span></label><textarea id="ivm-sn" rows="4" class="mono"></textarea></div>
+    <div class="form-row" id="ivm-units-row"><label id="ivm-units-l">시리얼 고르기 *</label><div class="en-devlist" id="ivm-units" style="max-height:200px"></div></div>
+    <div class="form-row" id="ivm-st-row"><label>돌아온 상태</label><select id="ivm-st" style="max-width:260px"><option value="재고">재고 — 다시 쓸 수 있음</option><option value="불량">불량 — 회수한 고장품</option></select></div>
+    <div class="form-row" id="ivm-loc-row"><label>보관 위치</label><select id="ivm-loc"></select></div>
+    <div id="ivm-target">
+      <div class="grid2">
+        <div class="form-row"><label>사이트 <span class="en-hint">내 사이트</span></label><select id="ivm-site" onchange="invSitePicked()"></select></div>
+        <div class="form-row"><label>장비</label><select id="ivm-dev"></select></div>
+      </div>
+      <div class="form-row"><label>작업 <span class="en-hint">점검·기술지원·장애 — 사이트를 고르면 나옴</span></label><select id="ivm-entry"></select></div>
+      <div class="form-row"><label id="ivm-to-l">출고처 · 사유 <span class="en-hint">사이트가 없을 때 (예: 사내 테스트, 반품)</span></label><input type="text" id="ivm-to"></div>
+    </div>
+    <div class="form-row"><label>메모</label><input type="text" id="ivm-memo"></div>
+    <input type="hidden" id="ivm-mode"><input type="hidden" id="ivm-id">
+    <div class="form-actions">
+      <button class="btn" onclick="closeModal('modal-inv-move')">취소</button>
+      <button class="btn btn-primary" id="ivm-save" onclick="saveInvMove()">저장</button>
+    </div>
+  </div>
+</div>
+
+<!-- 재고 관리: 시리얼 고치기·상태 (재고 담당) -->
+<div class="overlay" id="modal-inv-unit">
+  <div class="modal" style="width:min(480px,94vw)">
+    <div class="modal-head"><div class="modal-title">시리얼 고치기</div><button class="btn btn-sm" onclick="closeModal('modal-inv-unit')">✕</button></div>
+    <input type="hidden" id="ivu-id">
+    <div class="form-row"><label>시리얼 번호 *</label><input type="text" id="ivu-sn" class="mono"></div>
+    <div class="grid2">
+      <div class="form-row"><label>상태</label><select id="ivu-st"></select></div>
+      <div class="form-row"><label>보관 위치</label><select id="ivu-loc"></select></div>
+    </div>
+    <div class="form-row"><label>메모</label><input type="text" id="ivu-memo"></div>
+    <div class="form-actions">
+      <button class="btn" onclick="closeModal('modal-inv-unit')">취소</button>
+      <button class="btn btn-primary" onclick="saveInvUnit()">저장</button>
+    </div>
+  </div>
+</div>
+
+<!-- 재고 관리: 보관 위치 (재고 담당) -->
+<div class="overlay" id="modal-inv-loc">
+  <div class="modal" style="width:min(460px,94vw)">
+    <div class="modal-head"><div class="modal-title" id="ivl-title">보관 위치 추가</div><button class="btn btn-sm" onclick="closeModal('modal-inv-loc')">✕</button></div>
+    <input type="hidden" id="ivl-id">
+    <div class="form-row"><label>위치 이름 *</label><input type="text" id="ivl-name" placeholder="예: 본사 창고 A-2 선반, 2층 자재실"></div>
+    <div class="form-row"><label>메모</label><input type="text" id="ivl-memo"></div>
+    <div class="form-actions">
+      <button class="btn" id="ivl-del" style="margin-right:auto;color:var(--red-600)" onclick="deleteInvLoc()">위치 삭제</button>
+      <button class="btn" onclick="closeModal('modal-inv-loc')">취소</button>
+      <button class="btn btn-primary" onclick="saveInvLoc()">저장</button>
+    </div>
+  </div>
+</div>
+
 <!-- 전산실 추가·수정 (배치도) -->
 <div class="overlay" id="modal-rack-room">
   <div class="modal" style="width:min(520px,94vw)">
@@ -2493,37 +2612,38 @@
 <div class="toast" id="toast"></div>
 
 <!-- 화면 스크립트: static/js/app/ 를 번호 순서대로 (일반 script — 전역 함수 공유, 99-boot 가 마지막). 바꾸면 v 를 함께 올린다 -->
-<script src="/static/js/app/01-core.js?v=284"></script>
-<script src="/static/js/app/02-dashboard.js?v=284"></script>
-<script src="/static/js/app/03-checklist.js?v=284"></script>
-<script src="/static/js/app/04-sites.js?v=284"></script>
-<script src="/static/js/app/05-svc-common.js?v=284"></script>
-<script src="/static/js/app/06-entry.js?v=284"></script>
-<script src="/static/js/app/07-incidents.js?v=284"></script>
-<script src="/static/js/app/08-svc-history.js?v=284"></script>
-<script src="/static/js/app/09-weekly.js?v=284"></script>
-<script src="/static/js/app/10-schedules.js?v=284"></script>
-<script src="/static/js/app/11-projects.js?v=284"></script>
-<script src="/static/js/app/12-technotes.js?v=284"></script>
-<script src="/static/js/app/13-gcal.js?v=284"></script>
-<script src="/static/js/app/14-admin.js?v=284"></script>
-<script src="/static/js/app/15-lab.js?v=284"></script>
-<script src="/static/js/app/16-docs.js?v=284"></script>
-<script src="/static/js/app/17-eos.js?v=284"></script>
-<script src="/static/js/app/18-licenses.js?v=284"></script>
-<script src="/static/js/app/19-project-detail.js?v=284"></script>
-<script src="/static/js/app/20-san.js?v=284"></script>
-<script src="/static/js/app/21-team-report.js?v=284"></script>
-<script src="/static/js/app/22-racks.js?v=284"></script>
-<script src="/static/js/app/23-contracts.js?v=284"></script>
-<script src="/static/js/app/24-rack-print.js?v=284"></script>
-<script src="/static/js/app/25-vulns.js?v=284"></script>
-<script src="/static/js/app/26-testvm.js?v=284"></script>
-<script src="/static/js/app/27-issuedocs.js?v=284"></script>
-<script src="/static/js/app/28-aixvm.js?v=284"></script>
-<script src="/static/js/app/29-checkscan.js?v=284"></script>
-<script src="/static/js/app/30-inspection.js?v=284"></script>
-<script src="/static/js/app/31-team-night.js?v=284"></script>
-<script src="/static/js/app/99-boot.js?v=284"></script>
+<script src="/static/js/app/01-core.js?v=285"></script>
+<script src="/static/js/app/02-dashboard.js?v=285"></script>
+<script src="/static/js/app/03-checklist.js?v=285"></script>
+<script src="/static/js/app/04-sites.js?v=285"></script>
+<script src="/static/js/app/05-svc-common.js?v=285"></script>
+<script src="/static/js/app/06-entry.js?v=285"></script>
+<script src="/static/js/app/07-incidents.js?v=285"></script>
+<script src="/static/js/app/08-svc-history.js?v=285"></script>
+<script src="/static/js/app/09-weekly.js?v=285"></script>
+<script src="/static/js/app/10-schedules.js?v=285"></script>
+<script src="/static/js/app/11-projects.js?v=285"></script>
+<script src="/static/js/app/12-technotes.js?v=285"></script>
+<script src="/static/js/app/13-gcal.js?v=285"></script>
+<script src="/static/js/app/14-admin.js?v=285"></script>
+<script src="/static/js/app/15-lab.js?v=285"></script>
+<script src="/static/js/app/16-docs.js?v=285"></script>
+<script src="/static/js/app/17-eos.js?v=285"></script>
+<script src="/static/js/app/18-licenses.js?v=285"></script>
+<script src="/static/js/app/19-project-detail.js?v=285"></script>
+<script src="/static/js/app/20-san.js?v=285"></script>
+<script src="/static/js/app/21-team-report.js?v=285"></script>
+<script src="/static/js/app/22-racks.js?v=285"></script>
+<script src="/static/js/app/23-contracts.js?v=285"></script>
+<script src="/static/js/app/24-rack-print.js?v=285"></script>
+<script src="/static/js/app/25-vulns.js?v=285"></script>
+<script src="/static/js/app/26-testvm.js?v=285"></script>
+<script src="/static/js/app/27-issuedocs.js?v=285"></script>
+<script src="/static/js/app/28-aixvm.js?v=285"></script>
+<script src="/static/js/app/29-checkscan.js?v=285"></script>
+<script src="/static/js/app/30-inspection.js?v=285"></script>
+<script src="/static/js/app/31-team-night.js?v=285"></script>
+<script src="/static/js/app/32-inventory.js?v=285"></script>
+<script src="/static/js/app/99-boot.js?v=285"></script>
 </body>
 </html>

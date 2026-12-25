@@ -186,15 +186,16 @@ async function renderUsers(){
     : u.is_admin ? '' : `<button class="btn btn-sm" onclick="userAct('${u.id}','suspend')">사용 중지</button>`;
   const row = u => `<tr class="${u.state === '사용 중지' ? 'done' : ''}">
     <td class="c"><span class="badge ${USER_ST_CLS[u.state]}">${u.state}</span></td>
-    <td>${esc(u.name)}${u.is_admin ? ' <span class="badge b-blue">관리자</span>' : ''}${u.is_lead ? ' <span class="badge b-purple">팀장</span>' : ''}</td>
+    <td>${esc(u.name)}${u.is_admin ? ' <span class="badge b-blue">관리자</span>' : ''}${u.is_lead ? ' <span class="badge b-purple">팀장</span>' : ''}${u.is_inv ? ' <span class="badge b-gray">재고 담당</span>' : ''}</td>
     <td>${esc(u.username)}</td><td>${esc(u.dept || '-')}</td><td>${esc(u.position || '-')}</td>
     <td title="${esc(u.email)}" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(u.email || '-')}</td>
     <td>${esc(u.created_at || '-')}</td>
     <td class="c">${u.state === '사용 중' ? `<input type="checkbox" ${u.is_lead ? 'checked' : ''} title="팀장: 팀 주간보고서(제출된 주간보고서 취합)를 봅니다" onchange="userLead('${u.id}', this.checked)">` : '-'}</td>
+    <td class="c">${u.state === '사용 중' ? `<input type="checkbox" ${u.is_inv ? 'checked' : ''} title="재고 담당: 재고 관리의 품목 추가·입고·수량 조정·보관 위치를 고칩니다 (출고·반납은 누구나)" onchange="userInv('${u.id}', this.checked)">` : '-'}</td>
     <td class="c">${act(u)}</td></tr>`;
   $('users-list').innerHTML = `<table class="cl-table sm-table sh-table sh-inhead">
-    <colgroup><col style="width:96px"><col style="width:15%"><col style="width:13%"><col style="width:13%"><col style="width:10%"><col><col style="width:140px"><col style="width:60px"><col style="width:150px"></colgroup>
-    <thead><tr><th class="c">상태</th><th>이름</th><th>아이디</th><th>부서</th><th>직급</th><th>이메일</th><th>가입 신청</th><th class="c">팀장</th><th class="c">관리</th></tr></thead>
+    <colgroup><col style="width:96px"><col style="width:15%"><col style="width:11%"><col style="width:11%"><col style="width:8%"><col><col style="width:130px"><col style="width:60px"><col style="width:76px"><col style="width:150px"></colgroup>
+    <thead><tr><th class="c">상태</th><th>이름</th><th>아이디</th><th>부서</th><th>직급</th><th>이메일</th><th>가입 신청</th><th class="c">팀장</th><th class="c">재고 담당</th><th class="c">관리</th></tr></thead>
     <tbody>${list.map(row).join('')}</tbody></table>`;
 }
 async function userLead(id, on){
@@ -202,6 +203,11 @@ async function userLead(id, on){
   catch(e){ toast('처리 실패: ' + e.message); }
   const me = await api.get('/api/auth/me').catch(() => null);
   if(me && IS_LEAD !== !!me.is_lead){ IS_LEAD = !!me.is_lead; document.querySelectorAll('.nav-item[data-lead]').forEach(n => n.style.display = IS_LEAD ? '' : 'none'); }
+  renderUsers();
+}
+async function userInv(id, on){
+  try { await _apiSend('POST', `/api/auth/users/${id}/inv`, {on}); toast(on ? '재고 담당으로 지정했습니다' : '재고 담당 지정을 풀었습니다'); }
+  catch(e){ toast('처리 실패: ' + e.message); }
   renderUsers();
 }
 async function userAct(id, what){
@@ -367,6 +373,7 @@ document.querySelectorAll('.nav-item').forEach(el=>{
     if(page==='lab')            renderLab();
     if(page==='eos')            renderEos();
     if(page==='license')        renderLicenses();
+    if(page==='inventory')      renderInventory();
     if(page==='vulns')          renderVulns();
     if(page==='docs')           renderDocs();
   });
