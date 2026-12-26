@@ -522,9 +522,9 @@ def test_team_history_companion(page, server):
                                          "dept": "기술지원팀", "position": "과장", "email": "mate@example.com"})
     a.call("POST", f"/api/auth/users/{next(u['id'] for u in a.call('GET', '/api/auth/users') if u['username'] == 'uimate')}/approve")
     mate = b.call("POST", "/api/auth/login", {"username": "uimate", "password": "uimate-pass-1"})["engineer_id"]
-    def add(api, eng, title, site, day, worker, types=("기술지원",)):
+    def add(api, eng, title, site, day, worker, types=("기술지원",), end=""):
         api.call("POST", f"/api/engineers/{eng}/entries", {"types": list(types), "title": title, "day": f"2024-03-{day}", "site_name": site,
-                                                           "worker": worker, "status": "완료", "memo": title + " 메모", "percall": "점검" in types})
+                                                           "worker": worker, "status": "완료", "memo": title + " 메모", "percall": "점검" in types, "end_date": end})
     add(a, info["eng"], "메모리 증설", "동행 병원", "05", "테스터")                          # 각자 등록, 제목·띄어쓰기가 다름
     add(b, mate, "메모리 증설 지원", "동행병원", "05", "테스터, 김동행")
     add(a, info["eng"], "디스크 교체", "동행 병원", "06", "테스터, 김동행")                  # 한 사람만 등록
@@ -538,6 +538,35 @@ def test_team_history_companion(page, server):
     assert page.locator("#th-list tbody tr").count() == 5
     assert "5건" in page.inner_text("#th-summary .total") and counts() == {"테스터": "4", "김동행": "4"}
     assert "테스터, 김동행" in page.inner_text("#th-list tbody tr:has-text('메모리 증설')")
+    # 투입 그래프: 막대 숫자 = 표의 건수(동행은 각자 1건), 날짜 칸은 여러 날 일정이면 날마다, 달을 넘은 날은 다음 달 칸에
+    page.click("#th-panes [data-thv=graph]")
+    assert page.is_visible("#th-graph") and not page.is_visible("#th-list")
+    bars = lambda who: page.locator(f"#th-graph .th-card:has-text('{who}') .th-donut-c b, #th-graph .th-card:has-text('{who}') .th-leg .n").all_inner_texts()
+    assert bars("테스터") == bars("김동행") == ["4", "1", "4", "0", "0"]        # 작업 / 점검·기술지원·장애처리 / 미완료
+    total = lambda: page.inner_text("#th-graph .th-total")
+    assert "팀 전체" in total() and "5건" in total()          # 큰 원 = 위 합계와 같음(동행은 1건)
+    heat = lambda who: page.locator(f"#th-when tbody tr:has-text('{who}') .th-heat span").all_inner_texts()
+    assert [i + 1 for i, v in enumerate(heat("김동행")) if v] == [5, 6, 7, 8] and len(heat("김동행")) == 31
+    add(b, mate, "이틀 작업", "연속 병원", "30", "김동행", end="2024-04-01")
+    page.evaluate("() => renderTeamHistory()"); _settle(page)
+    assert bars("김동행")[0] == "5" and [i + 1 for i, v in enumerate(heat("김동행")) if v] == [5, 6, 7, 8, 30, 31]
+    page.evaluate("() => thMove(1)"); _settle(page)
+    assert "투입한 기록이 없습니다" in page.inner_text("#th-graph") and heat("김동행")[0] == "1"
+    page.evaluate("() => { thMove(-1); thPeriod('year'); }"); _settle(page)
+    assert [i + 1 for i, v in enumerate(heat("김동행")) if v] == [3] and heat("김동행")[2] == "5"
+    page.click("#th-when tbody tr:has-text('김동행') .th-heat span[title]")          # 달 칸 → 그 달 월간
+    assert page.evaluate("() => _thPer + _thYM") == "month2024-03"
+    page.click("#th-graph .th-card:has-text('김동행')")                          # 그림 → 그 사람만, 나머지는 흐리게
+    assert page.locator("#th-graph .th-card.dim").count() == 1 and "김동행" in total() and "5건" in total()
+    page.evaluate("() => thCheckAll(true)")
+    page.route("**/api/team/history?year=2023", lambda r: r.fulfill(status=500, content_type="application/json", body='{"detail":"시험 오류"}'))
+    page.evaluate("() => { _thYM = '2023-05'; return renderTeamHistory(); }")            # 실패하면 고른 달 제목 + 오류
+    assert "2023년 5월" in page.inner_text("#th-graph-title") and "2023년 5월" in page.inner_text("#th-label") and "시험 오류" in page.inner_text("#th-graph")
+    page.unroute("**/api/team/history?year=2023"); page.problems[:] = [p for p in page.problems if "500" not in p]
+    page.evaluate("() => { _thYM = '2024-03'; }")
+    page.click("#th-panes [data-thv=list]")
+    b.call("DELETE", f"/api/engineers/{mate}/workplans/" + next(w["id"] for w in b.call("GET", f"/api/engineers/{mate}/workplans") if w["title"] == "이틀 작업"))
+    page.evaluate("() => renderTeamHistory()"); _settle(page)
     page.click("#th-list tbody tr:has-text('메모리 증설')")
     view = page.inner_text("#th-view-body")
     assert "메모리 증설 메모" in view and "메모리 증설 지원 메모" in view
@@ -561,6 +590,46 @@ def test_team_history_companion(page, server):
     page.evaluate("() => { closeModal('modal-team-entry'); svhMove(0); }")
     _settle(page)
     _check(page, "전체 이력 동행")
+
+
+def test_team_print(page):
+    """팀 투입 보고서 출력: 새 창 미리보기, 완료 기준 ↔ 미완료 포함, 부록 쪽 나눔, 의견 보관·넘침 경고, 인원이 많아도 잘리지 않음, 인쇄 = A4 가로."""
+    page.evaluate("() => { _thYM = '2024-05'; _navTo('team-history'); }"); _settle(page)
+    page.click("#th-panes [data-thv=graph]")
+    # 20명 · 한 사람만 미완료 1건 · 전월 기록 있음
+    page.evaluate("""() => { const E = Array.from({length: 20}, (_, i) => ({id: 'p' + i, name: '사람' + i, position: '', schedules: [], incidents: [], sched_plans: [],
+        plans: ['04', '05'].flatMap(m => Array.from({length: m === '05' ? 3 : 1}, (_, k) => ({id: `wp-${i}-${m}-${k}`, work_date: `2024-${m}-0${k + 1}`, site: `<b>곳</b>${i}`, title: '작업 '.repeat(k * 25 + 1),
+          support_type: '기술지원', worker: '', status: i === 0 && k === 2 ? '예정' : '완료'})))}));
+      _thData = {engineers: E, groups: svcGroup(E)}; _thOff.clear(); _thDraw(); }""")
+    with page.expect_popup() as pop:
+        page.click("#th-print")
+    p = pop.value
+    bad = []
+    p.on("pageerror", lambda e: bad.append(str(e)))
+    p.wait_for_selector("#tp-note")
+    p.wait_for_timeout(300)
+    assert "59건" in p.inner_text(".kpi .main") and "전월 20건 · +39건" in p.inner_text(".kpi .main") and p.inner_text(".kpi div:last-child b") == "1건"
+    assert p.locator(".card").count() == 20 and p.locator(".sheet").count() == 4 and "<b>곳</b>1" in p.inner_text(".sites")      # 1쪽 15명 + 이어서 + 언제 + 어디
+    p.check("#tp-open")
+    assert "60건" in p.inner_text(".kpi .main")
+    p.check("#tp-list")
+    assert p.locator(".sheet table.list:not(.sites) tbody tr").count() == 60
+    n = p.locator(".sheet").count()
+    assert p.inner_text(".sheet:last-child .pg") == f"{n} / {n}"
+    cut = "() => [...document.querySelectorAll('main, .split, .cb')].filter(x => x.scrollHeight > x.clientHeight + 1 || x.scrollWidth > x.clientWidth + 1).length"
+    assert p.evaluate(cut) == 0
+    p.click("#tp-note"); p.keyboard.insert_text("시험 의견")
+    p.uncheck("#tp-list")                                                   # 다시 그려도 의견은 남음
+    assert p.inner_text("#tp-note") == "시험 의견" and p.inner_text("#tp-warn") == ""
+    p.click("#tp-note"); p.keyboard.insert_text("줄\n" * 20)
+    assert "넘칩니다" in p.inner_text("#tp-warn")
+    pdf = p.pdf(prefer_css_page_size=True, print_background=True)
+    assert len(re.findall(rb"/Type\s*/Page\b", pdf)) == p.locator(".sheet").count()        # 빈 쪽이 끼지 않음
+    p.close()
+    assert not bad, bad
+    page.evaluate("() => { Object.keys(localStorage).filter(k => k.startsWith('thRepNote:')).forEach(k => localStorage.removeItem(k)); thPane('list'); thMove(0); }")
+    _settle(page)
+    _check(page, "팀 투입 보고서 출력")
 
 
 def test_service_tabs(page):

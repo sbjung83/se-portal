@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
 <title>SE Portal</title>
-<link rel="stylesheet" href="/static/css/style.css?v=182">
+<link rel="stylesheet" href="/static/css/style.css?v=185">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/9.1.2/marked.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/highlight.min.js"></script>
@@ -560,7 +560,7 @@
 
     <!-- 팀 지원이력 (팀장): 전체 이력과 같은 틀 + 엔지니어 체크 (33-team-history.js) -->
     <div class="page" id="page-team-history" data-lead>
-      <div class="page-title">팀 지원이력</div>
+      <div class="lab-top"><div class="page-title">팀 지원이력</div><div class="svh-tabs" id="th-panes"><button class="svh-tab active" data-thv="list" onclick="thPane('list')">이력</button><button class="svh-tab" data-thv="graph" onclick="thPane('graph')">투입 그래프</button></div></div>
       <div class="wr-top">
         <div class="svh-tabs" id="th-period">
           <button class="svh-tab active" data-thp="month" onclick="thPeriod('month')">월간</button>
@@ -579,8 +579,20 @@
           <button class="svh-tab" data-tht="incident" onclick="thSetTab('incident')">장애처리</button>
           <button class="svh-tab" data-tht="percall" onclick="thSetTab('percall')">퍼콜</button>
         </div>
+        <button class="btn btn-primary" id="th-print" style="display:none;margin-left:auto" onclick="thPrint()" title="A4 가로 보고서 — 고른 기간과 체크한 엔지니어 그대로">보고서 출력</button>
       </div>
       <div class="wr-sum" id="th-summary"></div>
+      <div id="th-pane-graph" style="display:none">
+        <div class="wr-box">
+          <div class="wr-box-head"><span id="th-graph-title">엔지니어별 투입</span><span class="wr-box-sub">많은 순 · 누르면 그 사람만 봅니다 (다시 누르면 팀 전체) · 동행은 각자 1건 · 함께 한 구분은 각각 셈</span></div>
+          <div id="th-graph"></div>
+        </div>
+        <div class="wr-box">
+          <div class="wr-box-head"><span id="th-when-title">언제 투입했나</span><span class="wr-box-sub" id="th-when-sub"></span></div>
+          <div id="th-when"></div>
+        </div>
+      </div>
+      <div id="th-pane-list">
       <div class="wr-box">
         <div class="wr-box-head"><span>엔지니어별</span><span class="wr-box-sub" id="th-eng-sub"></span></div>
         <div id="th-engs"></div>
@@ -592,6 +604,7 @@
         <div id="th-page" class="pagination"></div>
       </div>
       <div id="th-site-stats"></div>
+      </div>
     </div>
 
     <!-- TECH NOTES -->
@@ -2696,39 +2709,40 @@
 <div class="toast" id="toast"></div>
 
 <!-- 화면 스크립트: static/js/app/ 를 번호 순서대로 (일반 script — 전역 함수 공유, 99-boot 가 마지막). 바꾸면 v 를 함께 올린다 -->
-<script src="/static/js/app/01-core.js?v=296"></script>
-<script src="/static/js/app/02-dashboard.js?v=296"></script>
-<script src="/static/js/app/03-checklist.js?v=296"></script>
-<script src="/static/js/app/04-sites.js?v=296"></script>
-<script src="/static/js/app/05-svc-common.js?v=296"></script>
-<script src="/static/js/app/06-entry.js?v=296"></script>
-<script src="/static/js/app/07-incidents.js?v=296"></script>
-<script src="/static/js/app/08-svc-history.js?v=296"></script>
-<script src="/static/js/app/09-weekly.js?v=296"></script>
-<script src="/static/js/app/10-schedules.js?v=296"></script>
-<script src="/static/js/app/11-projects.js?v=296"></script>
-<script src="/static/js/app/12-technotes.js?v=296"></script>
-<script src="/static/js/app/13-gcal.js?v=296"></script>
-<script src="/static/js/app/14-admin.js?v=296"></script>
-<script src="/static/js/app/15-lab.js?v=296"></script>
-<script src="/static/js/app/16-docs.js?v=296"></script>
-<script src="/static/js/app/17-eos.js?v=296"></script>
-<script src="/static/js/app/18-licenses.js?v=296"></script>
-<script src="/static/js/app/19-project-detail.js?v=296"></script>
-<script src="/static/js/app/20-san.js?v=296"></script>
-<script src="/static/js/app/21-team-report.js?v=296"></script>
-<script src="/static/js/app/22-racks.js?v=296"></script>
-<script src="/static/js/app/23-contracts.js?v=296"></script>
-<script src="/static/js/app/24-rack-print.js?v=296"></script>
-<script src="/static/js/app/25-vulns.js?v=296"></script>
-<script src="/static/js/app/26-testvm.js?v=296"></script>
-<script src="/static/js/app/27-issuedocs.js?v=296"></script>
-<script src="/static/js/app/28-aixvm.js?v=296"></script>
-<script src="/static/js/app/29-checkscan.js?v=296"></script>
-<script src="/static/js/app/30-inspection.js?v=296"></script>
-<script src="/static/js/app/31-team-night.js?v=296"></script>
-<script src="/static/js/app/32-inventory.js?v=296"></script>
-<script src="/static/js/app/33-team-history.js?v=296"></script>
-<script src="/static/js/app/99-boot.js?v=296"></script>
+<script src="/static/js/app/01-core.js?v=300"></script>
+<script src="/static/js/app/02-dashboard.js?v=300"></script>
+<script src="/static/js/app/03-checklist.js?v=300"></script>
+<script src="/static/js/app/04-sites.js?v=300"></script>
+<script src="/static/js/app/05-svc-common.js?v=300"></script>
+<script src="/static/js/app/06-entry.js?v=300"></script>
+<script src="/static/js/app/07-incidents.js?v=300"></script>
+<script src="/static/js/app/08-svc-history.js?v=300"></script>
+<script src="/static/js/app/09-weekly.js?v=300"></script>
+<script src="/static/js/app/10-schedules.js?v=300"></script>
+<script src="/static/js/app/11-projects.js?v=300"></script>
+<script src="/static/js/app/12-technotes.js?v=300"></script>
+<script src="/static/js/app/13-gcal.js?v=300"></script>
+<script src="/static/js/app/14-admin.js?v=300"></script>
+<script src="/static/js/app/15-lab.js?v=300"></script>
+<script src="/static/js/app/16-docs.js?v=300"></script>
+<script src="/static/js/app/17-eos.js?v=300"></script>
+<script src="/static/js/app/18-licenses.js?v=300"></script>
+<script src="/static/js/app/19-project-detail.js?v=300"></script>
+<script src="/static/js/app/20-san.js?v=300"></script>
+<script src="/static/js/app/21-team-report.js?v=300"></script>
+<script src="/static/js/app/22-racks.js?v=300"></script>
+<script src="/static/js/app/23-contracts.js?v=300"></script>
+<script src="/static/js/app/24-rack-print.js?v=300"></script>
+<script src="/static/js/app/25-vulns.js?v=300"></script>
+<script src="/static/js/app/26-testvm.js?v=300"></script>
+<script src="/static/js/app/27-issuedocs.js?v=300"></script>
+<script src="/static/js/app/28-aixvm.js?v=300"></script>
+<script src="/static/js/app/29-checkscan.js?v=300"></script>
+<script src="/static/js/app/30-inspection.js?v=300"></script>
+<script src="/static/js/app/31-team-night.js?v=300"></script>
+<script src="/static/js/app/32-inventory.js?v=300"></script>
+<script src="/static/js/app/33-team-history.js?v=300"></script>
+<script src="/static/js/app/34-team-print.js?v=300"></script>
+<script src="/static/js/app/99-boot.js?v=300"></script>
 </body>
 </html>
