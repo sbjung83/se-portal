@@ -140,6 +140,13 @@ def _find(db, eng_id, entry_id):
             Incident(e) if e.inc_id else None)
 
 
+@router.get("/companions")
+def companions(eng_id: str, year: Optional[int] = None, db: Session = Depends(get_db)):
+    """본인 '전체 이력'에 함께 넣을 동행 기록 — 다른 엔지니어가 등록했지만 나도 함께 간 것 (보기 전용)."""
+    from routers.team import companion_records, _hist_year
+    return companion_records(db, eng_id, _hist_year(year))
+
+
 @router.get("/{entry_id}")
 def get_entry(eng_id: str, entry_id: str, db: Session = Depends(get_db)):
     sch, plan, inc = _find(db, eng_id, entry_id)

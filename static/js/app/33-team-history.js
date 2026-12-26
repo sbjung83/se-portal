@@ -40,24 +40,11 @@ async function renderTeamHistory(){
   const year = _thYM.slice(0, 4);
   let d;
   try { d = await _apiSend('GET', `/api/team/history?year=${year}`); }
-  catch(e){ _thData = null; $('th-engs').innerHTML = `<div class="empty" style="color:var(--red-600)">${esc(e.message)}</div>`; $('th-list').innerHTML = $('th-page').innerHTML = $('th-summary').innerHTML = $('th-site-stats').innerHTML = ''; return; }
+  catch(e){ if(year !== _thYM.slice(0, 4)) return; _thData = null; $('th-engs').innerHTML = `<div class="empty" style="color:var(--red-600)">${esc(e.message)}</div>`; $('th-list').innerHTML = $('th-page').innerHTML = $('th-summary').innerHTML = $('th-site-stats').innerHTML = ''; return; }
   if(year !== _thYM.slice(0, 4)) return;             // 기다리는 동안 다른 해로 옮김
-  d.engineers.forEach(e => {                         // 입력 1건 = 1줄 (전체 이력과 같은 규칙)
-    e.rows = buildSvcEntries(e.schedules, e.plans, e.incidents, e.sched_plans);
-    e.rows.forEach(r => { r.eng = e; });
-  });
+  d.groups = svcGroup(d.engineers);
   _thData = d;
   _thDraw();
-}
-
-// 한 엔지니어(또는 여럿)의 구분별 건수 — 전체 이력 위 숫자와 같은 셈
-function _thCount(engs, per){
-  const pick = (k, f) => engs.flatMap(e => e[k].filter(x => (x[f] || '').startsWith(per)));
-  const chk = pick('schedules', 'sched_date'), sup = pick('plans', 'work_date'), inc = pick('incidents', 'occurred_at');
-  const done = l => l.filter(x => x.status === '완료').length;
-  return {chk: chk.length, chkDone: done(chk), sup: sup.length, supDone: done(sup), inc: inc.length, open: inc.length - done(inc),
-          high: inc.filter(i => i.severity === '긴급' || i.severity === '높음').length,
-          down: inc.reduce((a, i) => a + (i.downtime_min || 0), 0), rows: pick('rows', 'date').length};
 }
 
 function _thDraw(){
@@ -72,7 +59,7 @@ function _thDraw(){
 
   const engs = d.engineers, on = engs.filter(e => !_thOff.has(e.id)), all = on.length === engs.length;
   const who = all ? '팀 전체' : on.length === 1 ? on[0].name : `${on.length}명`;
-  const t = _thCount(on, per);
+  const views = svcViews(d.groups, on, per), t = svcCount(views);
   const item = (name, val, sub, cls) => `<div class="wr-sum-i ${cls || ''}"><span>${name}${sub ? ` <em>${sub}</em>` : ''}</span><b>${val}</b></div>`;
   $('th-summary').innerHTML =
       item('엔지니어', `${on.length} / ${engs.length}`, '', on.length ? '' : 'zero')
@@ -81,16 +68,16 @@ function _thDraw(){
     + item('장애처리', t.inc, t.inc ? `긴급·높음 ${t.high}` : '', t.inc ? '' : 'zero')
     + item('미완료 장애', t.open, '', t.open ? 'red' : 'zero')
     + item('장애 시간 합계', t.down ? fmtDuration(t.down) : '-', '', t.down ? 'sm' : 'zero sm')
-    + item('합계', `${t.rows}건`, '함께 한 구분은 1건', 'total');
+    + item('합계', `${t.rows}건`, '동행은 1건', 'total');
 
   // 엔지니어별 (체크 = 아래 이력·위 숫자에 넣기)
   const n = v => v || '';
-  $('th-eng-sub').textContent = '체크한 엔지니어만 위 숫자와 아래 이력에 들어갑니다 · 맨 위 체크칸은 팀 전체 · 줄을 누르면 그 사람만 봅니다';
+  $('th-eng-sub').textContent = '체크한 엔지니어만 위 숫자와 아래 이력에 들어갑니다 · 맨 위 체크칸은 팀 전체 · 줄을 누르면 그 사람만 봅니다 · 동행은 각자 1건';
   $('th-engs').innerHTML = `<div class="svh-table-wrap"><table class="wr-tbl">
     <thead><tr><th class="c" style="width:44px"><input type="checkbox" id="th-all" aria-label="팀 전체" title="팀 전체 체크·해제" ${all ? 'checked' : ''} onchange="thCheckAll(this.checked)"></th>
       <th>엔지니어</th><th class="c" style="width:11%">점검</th><th class="c" style="width:11%">기술지원</th><th class="c" style="width:11%">장애처리</th>
       <th class="c" style="width:11%">미완료 장애</th><th class="c" style="width:13%">장애 시간</th><th class="c" style="width:11%">합계</th></tr></thead>
-    <tbody>${engs.map(e => { const c = _thCount([e], per), sel = !_thOff.has(e.id); return `<tr class="clickable${sel ? (all ? '' : ' tr-on') : ' tr-none'}" onclick="thOnly('${e.id}')">
+    <tbody>${engs.map(e => { const c = svcCount(svcViews(d.groups, [e], per)), sel = !_thOff.has(e.id); return `<tr class="clickable${sel ? (all ? '' : ' tr-on') : ' tr-none'}" onclick="thOnly('${e.id}')">
       <td class="c" onclick="event.stopPropagation()"><input type="checkbox" aria-label="${esc(e.name)}" ${sel ? 'checked' : ''} onchange="thCheck('${e.id}', this.checked)"></td>
       <td class="wr-site">${esc(e.name)}${e.position ? ` <span class="wr-dates">${esc(e.position)}</span>` : ''}</td>
       <td class="c">${n(c.chk)}</td><td class="c">${n(c.sup)}</td><td class="c">${n(c.inc)}</td>
@@ -101,10 +88,10 @@ function _thDraw(){
   const q = $('th-q').value.trim().toLowerCase(), words = q.split(/\s+/);
   const inTab = r => _thTab === 'all' || (_thTab === 'percall' ? r.percall : _thTab === 'check' ? r.kinds.includes('점검')
     : _thTab === 'incident' ? r.kinds.includes('장애처리') : r.kinds.some(k => k !== '점검' && k !== '장애처리'));
-  _thRows = on.flatMap(e => e.rows).filter(r => (r.date || '').startsWith(per) && inTab(r) && (!q || words.every(w => r.text.includes(w))))
-    .sort((a, b) => (b.date || '').slice(0, 10).localeCompare((a.date || '').slice(0, 10)) || (a.site || '').localeCompare(b.site || '', 'ko') || a.eng.name.localeCompare(b.eng.name, 'ko'));
+  _thRows = views.filter(r => inTab(r) && (!q || words.every(w => r.text.includes(w))))
+    .sort((a, b) => (b.date || '').slice(0, 10).localeCompare((a.date || '').slice(0, 10)) || (a.site || '').localeCompare(b.site || '', 'ko'));
   $('th-list-title').textContent = `${where} ${who} ${TH_TABS[_thTab] === '전체' ? '' : TH_TABS[_thTab] + ' '}${q ? '검색 결과' : '이력'}`;
-  $('th-list-sub').textContent = _thRows.length ? `${_thRows.length}건 · 함께 간 작업은 엔지니어마다 한 줄 · 줄을 누르면 내용을 봅니다` : '';
+  $('th-list-sub').textContent = _thRows.length ? `${_thRows.length}건 · 동행한 작업은 한 줄 · 줄을 누르면 내용을 봅니다` : '';
   const key = [per, _thTab, q, on.map(e => e.id)].join('|');
   if(key !== _thKey){ _thKey = key; _thPage = 1; }
   if(_thRows.length) thGoPage(_thPage);
@@ -113,8 +100,7 @@ function _thDraw(){
     $('th-list').innerHTML = `<div class="empty">${!on.length ? '체크한 엔지니어가 없습니다 — 위 표에서 고르세요' : q ? `${where}에 "${esc($('th-q').value.trim())}"(으)로 찾은 이력이 없습니다` : `${where}에 등록된 이력이 없습니다`}</div>`;
   }
   // 사이트별 투입 횟수 (전체 이력과 같은 표, 기록이 있는 사이트만)
-  renderSvhSiteStats(on.flatMap(e => e.plans), on.flatMap(e => e.incidents), on.flatMap(e => e.schedules), _thYM, [], year,
-                     {el: 'th-site-stats', tab: _thTab, go: 'thGoMonth'});
+  _svcStats(svcViews(d.groups, on, ty), _thYM, [], year, {el: 'th-site-stats', tab: _thTab, go: 'thGoMonth'});
 }
 
 function thGoPage(p){
@@ -123,9 +109,9 @@ function thGoPage(p){
   renderPagination('th-page', _thRows.length, _thPage, 'thGoPage', SVH_PAGE_SIZE);
   const from = (_thPage - 1) * SVH_PAGE_SIZE;
   $('th-list').innerHTML = `<div class="svh-table-wrap"><table class="wr-tbl sv-list">
-    <thead><tr><th style="width:100px">엔지니어</th><th style="width:220px">구분</th><th style="width:100px">일자</th><th style="width:16%">사이트</th><th>제목</th><th style="width:110px">작업자</th><th style="width:200px">상태</th></tr></thead>
+    <thead><tr><th style="width:130px">엔지니어</th><th style="width:220px">구분</th><th style="width:100px">일자</th><th style="width:16%">사이트</th><th>제목</th><th style="width:110px">작업자</th><th style="width:200px">상태</th></tr></thead>
     <tbody>${_thRows.slice(from, from + SVH_PAGE_SIZE).map((r, i) => `<tr onclick="thOpen(${from + i})">
-      <td>${esc(r.eng.name)}</td>
+      <td>${esc(r.people.map(e => e.name).join(', '))}</td>
       <td><div class="svc-kind">${_thKinds(r)}</div></td>
       <td class="wr-date">${_smDateLabel(r.date.slice(0, 10))}</td>
       <td class="wr-site">${esc(r.site || '-')}</td>
@@ -133,26 +119,31 @@ function thGoPage(p){
       <td>${esc(r.worker || '-')}</td>
       <td>${_thState(r)}</td></tr>`).join('')}</tbody></table></div>`;
 }
-const _thKinds = r => r.kinds.map(k => _svcKind(k)).join('') + _leadBadge(r) + _pcBadge(r);
+const _thKinds = r => r.kinds.map(k => _svcKind(k)).join('') + (r.people.length > 1 ? '' : _leadBadge(r)) + _pcBadge(r);
 const _thState = r => `<span class="badge ${r.stCls}">${esc(r.status)}</span>` + (r.inc ? ` <span class="badge ${INC_SEV_CLS[r.inc.severity] || 'b-gray'}">${esc(r.inc.severity)}</span>`
   + (r.inc.downtime_min != null ? ` <span class="sv-down">장애 ${fmtDuration(r.inc.downtime_min)}</span>` : '') : '');
 
 // 내용 보기 (다른 엔지니어의 기록이라 고치지 않고 보기만)
-function thOpen(i){
-  const r = _thRows[i]; if(!r) return;
-  const e = r.eng, s = e.schedules.find(x => x.id === r.id), p = e.plans.find(x => x.id === r.id), c = r.inc;
-  const dt = v => (v || '').replace('T', ' '), end = (s || p || {}).end_date;
-  const parts = c ? (c.parts || []).map(x => [x.name, x.part_no && `PN ${x.part_no}`, x.qty && `${x.qty}개`, x.old_sn && `제거 ${x.old_sn}`, x.new_sn && `장착 ${x.new_sn}`].filter(Boolean).join(' · ')).join('\n') : '';
-  const line = (k, v) => v ? `<tr><th style="width:120px">${k}</th><td class="wr-pre">${v}</td></tr>` : '';
+function thOpen(i){ if(_thRows[i]) svcShowRow(_thRows[i]); }
+function svcShowRow(r){                       // 본인 '전체 이력'의 동행 건도 이 창으로 본다 (08-svc-history.js)
+  const dt = v => (v || '').replace('T', ' '), many = r.recs.length > 1;
+  const line = (k, v) => v ? `<tr><th style="width:150px">${k}</th><td class="wr-pre">${v}</td></tr>` : '';
   const txt = v => esc((v || '').trim()).replace(/\n/g, '<br>');
+  const src = x => x.eng.schedules.find(v => v.id === x.id) || x.eng.plans.find(v => v.id === x.id) || {};
+  const end = r.recs.map(x => src(x).end_date || '').sort().pop();
+  // 동행을 각자 등록했으면 기록마다 이름을 붙여 나눠 보여 준다
+  const body = x => { const s = src(x), c = x.inc, by = many ? ` (${esc(x.eng.name)})` : '';
+    const parts = c ? (c.parts || []).map(v => [v.name, v.part_no && `PN ${v.part_no}`, v.qty && `${v.qty}개`, v.old_sn && `제거 ${v.old_sn}`, v.new_sn && `장착 ${v.new_sn}`].filter(Boolean).join(' · ')).join('\n') : '';
+    return (many ? line('제목' + by, `${txt(x.title)} <span class="badge ${x.stCls}">${esc(x.status)}</span>`) : '')
+      + line((s.sched_date ? '점검 메모' : '작업 내용') + by, txt(s.sched_date ? s.memo : s.purpose))
+      + (c ? line('장애명' + by, txt(c.title)) + line('장애 장비', txt(c.device)) + line('발생 ~ 복구', esc(dt(c.occurred_at) + ' ~ ' + dt(c.recovered_at)))
+        + line('증상', txt(c.symptom)) + line('원인', txt(c.cause)) + line('조치', txt(c.action)) + line('사용 파트', txt(parts)) + line('재발 방지', txt(c.prevention)) : ''); };
   $('th-view-title').textContent = r.title;
   $('th-view-body').innerHTML = `<table class="wr-tbl"><tbody>
-    ${line('엔지니어', esc(e.name))}${line('구분', `<div class="svc-kind" style="justify-content:flex-start">${_thKinds(r)}</div>`)}
+    ${line('엔지니어', esc(r.people.map(e => e.name).join(', ')))}${line('구분', `<div class="svc-kind" style="justify-content:flex-start">${_thKinds(r)}</div>`)}
     ${line('일자', esc(_smDateLabel(r.date.slice(0, 10)) + (r.date.slice(11, 16) ? ' ' + r.date.slice(11, 16) : '') + (end ? ` ~ ${_smDateLabel(end)}` : '')))}
     ${line('사이트', esc(r.site || '-'))}${line('작업자', esc(r.worker || '-'))}${line('상태', _thState(r))}
-    ${line(s ? '점검 메모' : '작업 내용', txt(s ? s.memo : p ? p.purpose : ''))}
-    ${c ? line('장애명', txt(c.title)) + line('장애 장비', txt(c.device)) + line('발생 ~ 복구', esc(dt(c.occurred_at) + ' ~ ' + dt(c.recovered_at)))
-      + line('증상', txt(c.symptom)) + line('원인', txt(c.cause)) + line('조치', txt(c.action)) + line('사용 파트', txt(parts)) + line('재발 방지', txt(c.prevention)) : ''}
+    ${r.recs.map(body).join('')}
   </tbody></table>`;
   openModal('modal-team-entry');
 }

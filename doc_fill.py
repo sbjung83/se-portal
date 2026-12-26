@@ -26,6 +26,14 @@ class TemplateError(Exception):
     pass
 
 
+_CTRL = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
+
+
+def _clean(v):
+    """XML 에 넣을 수 없는 제어 문자(붙여 넣은 터미널 출력의 ESC 등)를 뺀다 — 그대로 두면 문서 받기가 500."""
+    return _CTRL.sub("", v) if isinstance(v, str) else v
+
+
 def _open(data: bytes, ext: str) -> zipfile.ZipFile:
     if ext not in ("xlsx", "docx"):
         raise TemplateError("xlsx 또는 docx 파일만 쓸 수 있습니다")
@@ -79,6 +87,7 @@ def apply(data: bytes, ext: str, edits: dict, force: frozenset = frozenset()) ->
     """edits: 엑셀 {"시트이름!B3": "값"}, 워드 {"p12": "값"} (preview 가 준 key 그대로).
     force: 수식이 있어도 값으로 덮어쓸 엑셀 칸 key (기본은 수식 칸을 그대로 둠)."""
     zf = _open(data, ext)
+    edits = {k: _clean(v) for k, v in edits.items()}
     return _xlsx_apply(zf, edits, force) if ext == "xlsx" else _docx_apply(zf, edits)
 
 
@@ -444,6 +453,7 @@ def _docx_preview(data: bytes) -> dict:
 
 
 def _docx_set(p, val: str):
+    val = _clean(val)
     nodes = _p_nodes(p)
     if any(n.tag in (W + "drawing", W + "fldChar", W + "pict", W + "object") for n in nodes):
         return

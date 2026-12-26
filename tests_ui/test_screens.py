@@ -513,6 +513,56 @@ def test_team_history(page):
     _check(page, "팀 지원이력")
 
 
+def test_team_history_companion(page, server):
+    """팀 지원이력: 동행은 팀 이력에 한 줄·합계 1건, 엔지니어별로는 각자 1건 (각자 등록 / 한 사람만 등록하고 작업자에 둘 다)."""
+    base, info = server
+    a, b = Api(base), Api(base)
+    a.cookie = info["cookie"]
+    b.call("POST", "/api/auth/register", {"username": "uimate", "password": "uimate-pass-1", "engineer_name": "김동행",
+                                         "dept": "기술지원팀", "position": "과장", "email": "mate@example.com"})
+    a.call("POST", f"/api/auth/users/{next(u['id'] for u in a.call('GET', '/api/auth/users') if u['username'] == 'uimate')}/approve")
+    mate = b.call("POST", "/api/auth/login", {"username": "uimate", "password": "uimate-pass-1"})["engineer_id"]
+    def add(api, eng, title, site, day, worker, types=("기술지원",)):
+        api.call("POST", f"/api/engineers/{eng}/entries", {"types": list(types), "title": title, "day": f"2024-03-{day}", "site_name": site,
+                                                           "worker": worker, "status": "완료", "memo": title + " 메모", "percall": "점검" in types})
+    add(a, info["eng"], "메모리 증설", "동행 병원", "05", "테스터")                          # 각자 등록, 제목·띄어쓰기가 다름
+    add(b, mate, "메모리 증설 지원", "동행병원", "05", "테스터, 김동행")
+    add(a, info["eng"], "디스크 교체", "동행 병원", "06", "테스터, 김동행")                  # 한 사람만 등록
+    add(b, mate, "혼자 작업", "동행 병원", "07", "김동행")
+    add(b, mate, "정기점검 동행", "동행 병원", "08", "테스터, 김동행", ("점검", "기술지원"))       # 상대만 등록 → 두 사람 모두 점검 1·기술지원 1
+    add(a, info["eng"], "다른 고객사", "다른 병원", "07", "테스터")                          # 같은 날 다른 고객사 = 따로
+    page.evaluate("() => { _thYM = '2024-03'; _navTo('team-history'); }")
+    _settle(page)
+    def counts():
+        return {k: page.inner_text(f"#th-engs tbody tr:has-text('{k}') td >> nth=7") for k in ("테스터", "김동행")}
+    assert page.locator("#th-list tbody tr").count() == 5
+    assert "5건" in page.inner_text("#th-summary .total") and counts() == {"테스터": "4", "김동행": "4"}
+    assert "테스터, 김동행" in page.inner_text("#th-list tbody tr:has-text('메모리 증설')")
+    page.click("#th-list tbody tr:has-text('메모리 증설')")
+    view = page.inner_text("#th-view-body")
+    assert "메모리 증설 메모" in view and "메모리 증설 지원 메모" in view
+    page.evaluate("() => closeModal('modal-team-entry')")
+    page.click("#th-engs tbody tr:has-text('김동행') .wr-site")
+    assert page.locator("#th-list tbody tr").count() == 4 and "디스크 교체" in page.inner_text("#th-list")
+    assert "다른 고객사" not in page.inner_text("#th-list") and "4건" in page.inner_text("#th-summary .total")
+    page.evaluate("() => { thCheckAll(true); thMove(0); }")
+    _settle(page)
+    _check(page, "팀 지원이력 동행")
+    # 본인 '전체 이력'에도 상대가 등록한 동행 건이 나오고 센다 (줄을 누르면 보기 창), 상대의 혼자 한 일은 안 나옴
+    page.evaluate("() => { $('svh-month').value = '2024-03'; _navTo('service-history'); }")
+    _settle(page)
+    page.wait_for_selector("#svh-list tr:has-text('정기점검 동행')")          # 자료를 다 받아 그릴 때까지
+    rows = page.inner_text("#svh-list")
+    assert page.locator("#svh-list tbody tr").count() == 4 and "정기점검 동행" in rows and "혼자 작업" not in rows
+    nums = page.locator("#svh-summary .wr-sum-i b").all_inner_texts()
+    assert nums[0] == "1" and nums[1] == "4" and nums[-1] == "4건", nums
+    page.click("#svh-list tbody tr:has-text('정기점검 동행')")
+    assert page.is_visible("#modal-team-entry") and "정기점검 동행 메모" in page.inner_text("#th-view-body")
+    page.evaluate("() => { closeModal('modal-team-entry'); svhMove(0); }")
+    _settle(page)
+    _check(page, "전체 이력 동행")
+
+
 def test_service_tabs(page):
     """점검·지원·장애: 사이드바는 메뉴 하나, 화면 위 탭으로 네 화면을 오가며 메뉴는 계속 켜져 있음."""
     page.evaluate("p => _navTo(p)", "dashboard")
@@ -1118,3 +1168,93 @@ def test_review_5_screens(page):
     page.unroute("**/todos")
     page.evaluate("() => loadTodos()"); _settle(page)
     page.problems[:] = [p for p in page.problems if "/todos" not in p]     # 일부러 낸 500
+
+
+def test_review_work_team_screens(page):
+    """업무·팀 관리 리뷰 수정: 조회가 늦거나 실패해도 화면에 그려진 주·달과 저장·제출되는 주·달이 같다."""
+    E = f"/api/engineers/{page.info['eng']}"
+    fail = {"status": 500, "content_type": "application/json", "body": '{"detail":"시험 오류"}'}
+    sent = []
+    page.on("request", lambda r: sent.append((r.method, r.url, r.post_data)) if r.method in ("PUT", "POST") else None)
+
+    # ① 주간보고서: 다음 주 조회 실패 → 앞 주 글이 남지 않고 저장·제출이 막힘
+    page.evaluate("() => { _wrStart = '2026-11-30'; _navTo('weekly-report'); }"); _settle(page)
+    page.fill("#wr-notes", "앞 주 특이사항")
+    page.route("**/reports/weekly?start=2026-12-07", lambda r: r.fulfill(**fail))
+    page.evaluate("() => wrMove(1)"); _settle(page)
+    assert page.input_value("#wr-notes") == "" and page.is_disabled("#wr-submit") and page.is_disabled("#wr-notes")
+    page.evaluate("() => submitWeeklyReport()"); _settle(page)
+    assert not [s for s in sent if "weekly/submit" in s[1]]
+    page.unroute("**/reports/weekly?start=2026-12-07")
+    page.evaluate("() => wrMove(-1)"); _settle(page)
+    assert page.input_value("#wr-notes") == "앞 주 특이사항" and page.is_enabled("#wr-submit")
+    # 넘기는 중(응답 전)에 제출하면 화면에 보이는 앞 주로 간다
+    page.evaluate("() => { const f = window.renderWeeklyReport; window.renderWeeklyReport = () => {}; wrMove(1); window.renderWeeklyReport = f; }")
+    page.evaluate("() => { _wrData.rows.length || (window.confirm = () => true); return submitWeeklyReport(); }"); _settle(page)
+    assert json.loads([s for s in sent if "weekly/submit" in s[1]][-1][2])["start"] == "2026-11-30"
+    # 글은 엔지니어마다 따로
+    assert page.evaluate("() => localStorage.getItem('wrTexts') === null && localStorage.getItem('wrTexts:' + ENG_ID).includes('앞 주 특이사항')")
+    page.evaluate("() => { localStorage.setItem('wrTexts', '{\"2026-01-05\":{\"notes\":\"예전 글\"}}'); localStorage.removeItem('wrTexts:' + ENG_ID); }")
+    assert page.evaluate("() => _wrText('notes', '2026-01-05')") == "예전 글"
+
+    # ② 팀 주간보고서·팀 야간: 실패하면 앞 기간 내용을 지움
+    page.evaluate("() => { _trStart = '2026-11-30'; _navTo('team-report'); }"); _settle(page)
+    page.route("**/api/team/weekly?start=2026-12-07", lambda r: r.fulfill(**fail))
+    page.evaluate("() => trMove(1)"); _settle(page)
+    assert page.is_disabled("#tr-notes") and page.is_disabled("#tr-download") and page.inner_text("#tr-engs") == ""
+    page.unroute("**/api/team/weekly?start=2026-12-07")
+    page.evaluate("() => { _tnwYM = '2026-11'; _navTo('team-night'); }"); _settle(page)
+    page.route("**/api/team/nightwork?month=2026-12", lambda r: r.fulfill(**fail))
+    page.evaluate("() => tnwMove(1)"); _settle(page)
+    assert "2026년 12월" in page.inner_text("#tnw-month") and page.inner_text("#tnw-rows") == ""
+    page.unroute("**/api/team/nightwork?month=2026-12")
+
+    # ③ 전체 이력: 앞 달 조회 중에 달을 넘기면 마지막 달로 그림 / 점검 조회가 실패하면 적은 건수 대신 오류
+    page.evaluate("() => _navTo('service-history')"); _settle(page)
+    page.evaluate("""() => { if(_svhPer !== 'month') svhPeriod('month'); _svhCache = null; $('svh-month').value = '2026-10';
+        const a = renderServiceHistory(); $('svh-month').value = '2026-09'; return Promise.all([a, renderServiceHistory()]); }"""); _settle(page)
+    assert page.inner_text("#svh-list-title").startswith("9월") and "9월" in page.inner_text("#svh-label")
+    page.route("**/schedules/all?year=*", lambda r: r.fulfill(**fail))
+    page.evaluate("() => renderServiceHistory()"); _settle(page)
+    assert "불러오지 못했습니다" in page.inner_text("#svh-list")
+    page.unroute("**/schedules/all?year=*")
+
+    # ④ 개인 경비: 칸을 고치고 바로 달을 넘기면 늦게 온 앞 달 응답이 새 달 합계를 덮지 않음
+    page.evaluate("() => { _exYM = '2026-10'; _navTo('docs'); docTab('expense'); }"); _settle(page)
+    page.evaluate("() => exAdd()"); _settle(page)
+    page.evaluate("""async () => { const id = _exData.items[0].id, real = window.fetch;
+        window.fetch = async (u, o) => { const r = await real(u, o); if(o && o.method === 'PATCH') await new Promise(k => setTimeout(k, 700)); return r; };
+        exEdit(id, 'card_amount', '12,000'); exMove(1); await new Promise(k => setTimeout(k, 1200)); window.fetch = real; }"""); _settle(page)
+    assert page.inner_text("#ex-month") == "2026년 11월" and "12,000" not in page.inner_text("#ex-summary")
+    # 운행 일지: 불러오지 못한 달에는 자동 계산을 보내지 않음
+    page.evaluate("() => { _carYM = '2026-10'; docTab('car'); }"); _settle(page)
+    page.route("**/carlog?month=2026-11", lambda r: r.fulfill(**fail))
+    page.evaluate("() => carMove(1)"); _settle(page)
+    page.evaluate("() => { $('car-start').value = 1; $('car-end').value = 100; return carDistribute(); }"); _settle(page)
+    assert not [s for s in sent if "/distribute" in s[1]] and page.inner_text("#car-month") == "2026년 11월"
+    page.unroute("**/carlog?month=2026-11")
+
+    # ⑤ 삭제·구분 변경 전에 지워질 것을 알림
+    api = "([m, u, b]) => _apiSend(m, u, b)"
+    e = page.evaluate(api, ["POST", f"{E}/entries", {"types": ["기술지원"], "title": "문서 붙은 작업", "day": "2026-10-05", "site_name": "라라병원", "memo": "지워지면 안 되는 메모"}])
+    page.evaluate("""([u]) => { const f = new FormData(); f.append('file', new File(['로그'], 'a.txt')); return fetch(u, {method: 'POST', body: f}).then(r => r.ok); }""",
+                  [f"{E}/entries/{e['id']}/files"])
+    page.evaluate("() => { window._cf = window.confirm; window._asked = []; window.confirm = m => { window._asked.push(m); return false; }; }")
+    page.evaluate("id => deleteWorkPlan(id)", e["id"]); _settle(page)
+    page.evaluate("id => openEntry(id)", e["id"]); _settle(page)
+    page.evaluate("() => { document.querySelectorAll('#wp-types input').forEach(c => { c.checked = c.value === '장애처리'; }); entryTypesChanged(); }")
+    page.evaluate("() => saveEntry()"); _settle(page)
+    asked = page.evaluate("() => window._asked")
+    page.evaluate("() => { window.confirm = window._cf; closeModal('modal-add-workplan'); }")
+    assert len(asked) == 2 and "이슈 문서 1건" in asked[0] and "점검 메모·작업 내용" in asked[1], asked
+    assert page.evaluate("u => _apiSend('GET', u)", f"{E}/entries/{e['id']}")["memo"] == "지워지면 안 되는 메모"
+
+    # ⑥ 작업 이슈: 늦게 온 앞 검색 결과는 버림
+    page.evaluate("() => { _wiFollow = false; _navTo('work-issues'); }"); _settle(page)
+    page.evaluate("""async () => { const real = window.fetch;
+        window.fetch = async (u, o) => { const r = await real(u, o); if(String(u).includes('q=a.txt')) await new Promise(k => setTimeout(k, 600)); return r; };
+        $('wi-q').value = 'a.txt'; const p = renderWorkIssues(); $('wi-q').value = '없는말'; await renderWorkIssues(); await p; window.fetch = real; }""")
+    assert "없습니다" in page.inner_text("#wi-list")
+    page.evaluate("() => { $('wi-q').value = ''; }")
+    page.problems[:] = [p for p in page.problems if "500" not in p and "시험 오류" not in p]      # 일부러 낸 500
+    _check(page, "업무·팀 관리 리뷰")

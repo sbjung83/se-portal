@@ -9,8 +9,19 @@ function tnwMove(d){
 function tnwSetEng(id){ _tnwEng = _tnwEng === id ? '' : id; _tnwDraw(); }
 async function renderTeamNight(){
   if(!_tnwYM) _tnwYM = _ymd(new Date()).slice(0, 7);
-  try { _tnwData = await _apiSend('GET', `/api/team/nightwork?month=${_tnwYM}`); }
-  catch(e){ $('tnw-engs').innerHTML = `<div class="empty" style="color:var(--red-600)">${esc(e.message)}</div>`; return; }
+  const want = _tnwYM;        // 늦게 온 앞 달 응답은 버림
+  let d;
+  try { d = await _apiSend('GET', `/api/team/nightwork?month=${want}`); }
+  catch(e){
+    if(want !== _tnwYM) return;
+    _tnwData = null;          // 앞 달 내역이 새 달 것처럼 남지 않게
+    $('tnw-month').textContent = `${want.slice(0, 4)}년 ${Number(want.slice(5))}월`;
+    $('tnw-summary').innerHTML = $('tnw-eng-sub').innerHTML = $('tnw-rows-sub').innerHTML = $('tnw-rows').innerHTML = '';
+    $('tnw-engs').innerHTML = `<div class="empty" style="color:var(--red-600)">${esc(e.message)}</div>`;
+    return;
+  }
+  if(want !== _tnwYM) return;
+  _tnwData = d;
   _tnwDraw();
 }
 function _tnwBadge(e){
@@ -60,4 +71,4 @@ function _tnwDraw(){
       <td class="c">${r.hours_text ? esc(r.hours_text) : '<span class="badge b-amber">미입력</span>'}</td>
       <td class="tr-cc">${esc(r.workers)}</td><td class="tr-cc">${esc(r.sales || '-')}</td><td class="tr-cc">${esc(r.engineer)}</td></tr>`).join('')}</tbody></table></div>`;
 }
-function tnwDownload(id){ location.href = `/api/team/nightwork/xlsx?month=${_tnwYM}&eng=${encodeURIComponent(id)}`; }
+function tnwDownload(id){ if(_tnwData) location.href = `/api/team/nightwork/xlsx?month=${_tnwData.month}&eng=${encodeURIComponent(id)}`; }

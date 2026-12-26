@@ -341,6 +341,10 @@ async function _entrySave(){
   if(body.types.includes('장애처리')){
     const occ = body.inc_occurred_at || (body.day + (body.time ? 'T' + body.time : ''));
     if(body.inc_recovered_at && body.inc_recovered_at < occ){ entryTab('report', true); toast('복구 일시가 발생 일시보다 빠릅니다'); return null; }
+    // 장애처리만 남기면 서버가 일정 쪽 칸(메모·세부 작업계획)을 비운다 — 적어 둔 내용이 있으면 먼저 묻는다
+    const lost = body.types.length > 1 ? [] : [[body.memo, '점검 메모·작업 내용'],
+      [[body.prerequisites, body.mop_content, body.verification, body.rollback_plan].join(''), '세부 작업계획']].filter(x => (x[0] || '').trim()).map(x => x[1]);
+    if(lost.length && !confirm(`구분을 '장애처리'만으로 저장하면 적어 둔 ${lost.join('과 ')}이(가) 지워집니다. 계속할까요?`)) return null;
   } else if(_entryIncId && !confirm('장애처리 체크를 풀고 저장하면 작성해 둔 장애처리 보고서가 지워집니다. 계속할까요?')) return null;
   const id = $('wp-id').value;
   try {
@@ -391,7 +395,8 @@ async function downloadEntryIncReport(){
 
 async function deleteWorkPlan(id) {
   const p = _allWorkPlans.find(x => x.id === id);
-  if(!confirm(`${p ? `"${p.site ? p.site + ' - ' : ''}${p.title}" ` : ''}기술지원을 삭제하시겠습니까?${_incByEntry[id] ? '\n함께 등록된 장애 기록은 장애처리에 그대로 남습니다.' : ''}`)) return;
+  const more = _incByEntry[id] ? '\n함께 등록된 장애 기록은 장애처리에 그대로 남습니다.' : await idocDelWarn(id);      // 장애가 남으면 문서도 그쪽에 남음
+  if(!confirm(`${p ? `"${p.site ? p.site + ' - ' : ''}${p.title}" ` : ''}기술지원을 삭제하시겠습니까?${more}`)) return;
   try { await _apiSend('DELETE', `/api/engineers/${ENG_ID}/workplans/${id}`); }
   catch(e){ toast('삭제 실패: ' + e.message); return; }
   renderWorkPlans(); _refreshSvcHistory(); _refreshDash(); toast('삭제됨');

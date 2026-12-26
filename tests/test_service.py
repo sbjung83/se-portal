@@ -127,3 +127,26 @@ def test_team_api_is_lead_only():
     with pytest.raises(HTTPException) as e:
         require_lead({"is_lead": False})
     assert e.value.status_code == 403
+
+
+def test_companion_records_only_joint_work(db, eng, make_site):
+    """본인 '전체 이력'에 넣을 동행 기록: 작업자에 내 이름이 있거나 같은 날·고객사에 함께 등록한 것만 — 남의 다른 기록은 주지 않는다."""
+    import database
+    from routers.entries import companions
+    site = make_site("가나 병원")
+    db.add(database.Engineer(id="e2", name="둘째"))
+    db.commit()
+    def wp(eid, title, day, place, worker, kind="기술지원"):
+        database.new_workplan(db, eid, title, work_date=day, site=place, status="완료", support_type=kind, worker=worker)
+    wp("e2", "작업자에 나", "2026-12-01", "다라병원", "둘째, 테스터")
+    wp("e2", "남의 일", "2026-12-02", "다라병원", "둘째")
+    wp(eng.id, "증설", "2026-12-03", site.name, "테스터")
+    wp("e2", "증설 지원", "2026-12-03", "가나병원", "둘째")                    # 각자 등록 (띄어쓰기 다름, 구분 겹침)
+    wp("e2", "비슷한 이름", "2026-12-04", "다라병원", "둘째, 테스터2")
+    wp("e2", "작년", "2025-12-01", "다라병원", "둘째, 테스터")
+    db.commit()
+    got = companions(eng.id, 2026, db)
+    assert [m["name"] for m in got] == ["둘째"]
+    assert sorted(p["title"] for p in got[0]["plans"]) == ["작업자에 나", "증설 지원"]
+    assert "mop_content" not in got[0]["plans"][0]
+    assert [p["title"] for p in companions("e2", 2026, db)[0]["plans"]] == ["증설"]

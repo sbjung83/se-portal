@@ -16,8 +16,11 @@ const _idocFollowBtn = (d, fn) => `<button type="button" class="badge ${d.follow
 let _entryDocs = [];
 async function entryDocsLoad(){
   const id = $('wp-id').value;
+  let docs = [];
   _entryDocs = [];
-  if(id){ try { _entryDocs = await _apiSend('GET', `/api/engineers/${ENG_ID}/entries/${id}/files`); } catch(e){} }
+  if(id){ try { docs = await _apiSend('GET', `/api/engineers/${ENG_ID}/entries/${id}/files`); } catch(e){} }
+  if($('wp-id').value !== id) return;      // 기다리는 동안 다른 일정을 열었음 → 그 일정 목록에 섞지 않음
+  _entryDocs = docs;
   _entryDocsDraw();
 }
 function _entryDocsDraw(){
@@ -65,9 +68,20 @@ async function entryDocsUpload(files){
 let _mopDocs = [], _mopPending = [];
 async function mopDocsLoad(){
   const id = $('wp-id').value;
+  let docs = [];
   _mopDocs = [];
-  if(id){ try { _mopDocs = await _apiSend('GET', `/api/engineers/${ENG_ID}/entries/${id}/files?kind=mop`); } catch(e){} }
+  if(id){ try { docs = await _apiSend('GET', `/api/engineers/${ENG_ID}/entries/${id}/files?kind=mop`); } catch(e){} }
+  if($('wp-id').value !== id) return;
+  _mopDocs = docs;
   _mopDocsDraw();
+}
+// 일정·장애를 지우기 전 확인 문구: 붙은 문서도 함께 지워진다 (서버가 다음 시작 때 파일까지 지움 — 되돌릴 수 없음)
+async function idocDelWarn(id){
+  const cnt = k => _apiSend('GET', `/api/engineers/${ENG_ID}/entries/${id}/files${k}`).then(l => l.length);
+  try {
+    const [n, m] = await Promise.all([cnt(''), cnt('?kind=mop')]);
+    return n + m ? `\n붙여 둔 ${[n && `이슈 문서 ${n}건`, m && `작업계획 문서 ${m}건`].filter(Boolean).join('·')}도 함께 지워지고 되돌릴 수 없습니다.` : '';
+  } catch(e){ return '\n붙여 둔 문서가 있으면 함께 지워집니다.'; }
 }
 function _mopDocsDraw(){
   if(!$('wp-mopdoc-list')) return;
@@ -259,14 +273,14 @@ function idocPrint(){
 let _wiRows = [], _wiFollow = false, _wiPage = 1, _wiCounts = {all: 0, follow: 0};
 const WI_PAGE_SIZE = 15;
 async function renderWorkIssues(){
-  const q = $('wi-q').value.trim();
+  const q = $('wi-q').value.trim(), follow = _wiFollow;
+  const old = () => q !== $('wi-q').value.trim() || follow !== _wiFollow;      // 검색어·탭이 바뀌었으면 늦게 온 앞 결과는 버림
   try {
-    const [rows, all] = await Promise.all([
-      _apiSend('GET', `${_idocBase()}?q=${encodeURIComponent(q)}&follow=${_wiFollow}`),
-      _apiSend('GET', `${_idocBase()}?q=${encodeURIComponent(q)}`)]);
-    _wiRows = rows;
+    const all = await _apiSend('GET', `${_idocBase()}?q=${encodeURIComponent(q)}`);
+    if(old()) return;
+    _wiRows = follow ? all.filter(d => d.follow_up) : all;
     _wiCounts = {all: all.length, follow: all.filter(d => d.follow_up).length};
-  } catch(e){ $('wi-list').innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  } catch(e){ if(!old()) $('wi-list').innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   $('wi-tabs').innerHTML = [['all', '전체', _wiCounts.all], ['follow', '후속 조치 남음', _wiCounts.follow]].map(([k, t, n]) =>
     `<button class="svh-tab ${(k === 'follow') === _wiFollow ? 'active' : ''}" onclick="wiTab(${k === 'follow'})">${t} ${n}</button>`).join('');
   $('wi-info').innerHTML = q ? `<span class="sh-mon-note">"${esc(q)}" 검색 ${_wiRows.length}건</span>` : '';

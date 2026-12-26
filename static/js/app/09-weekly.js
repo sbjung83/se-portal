@@ -18,8 +18,9 @@ function _wrRemarkPut(start, key, text){
     .catch(e => { const st = $('wr-remark-st'); if(st) st.textContent = ''; toast('비고 저장 실패: ' + e.message); });
 }
 function wrSaveRemark(el){
-  const key = el.dataset.key, start = _wrStart, text = el.value;
-  const r = _wrData && _wrData.rows.find(x => x.key === key); if(r) r.remark = text;
+  if(!_wrData) return;
+  const key = el.dataset.key, start = _wrData.start, text = el.value;      // 저장하는 주 = 화면에 그려진 주 (_wrStart 는 넘기는 중이면 이미 다음 주)
+  const r = _wrData.rows.find(x => x.key === key); if(r) r.remark = text;
   $('wr-remark-st').textContent = '저장 중…';
   clearTimeout(_wrRemarkT[key]);
   _wrRemarkT[key] = setTimeout(() => _wrRemarkPut(start, key, text), 600);
@@ -40,8 +41,9 @@ function _wrEditVal(el){             // 저장할 값: 자동 내용과 같으�
   return cur === auto ? null : el.value;
 }
 function wrSaveEdit(el){
-  const key = el.dataset.key, field = el.dataset.field, start = _wrStart, text = _wrEditVal(el);
-  const r = _wrData && _wrData.rows.find(x => x.key === key);
+  if(!_wrData) return;
+  const key = el.dataset.key, field = el.dataset.field, start = _wrData.start, text = _wrEditVal(el);
+  const r = _wrData.rows.find(x => x.key === key);
   if(r){ r.edited = (r.edited || []).filter(f => f !== field).concat(text === null ? [] : [field]); }
   el.closest('td').classList.toggle('wr-ed-on', text !== null);
   $('wr-remark-st').textContent = '저장 중…';
@@ -74,14 +76,24 @@ async function _wrRemarkMigrate(d){
 // 특이사항(직접 입력, 자동 내용 = 빈칸)·확정사항을 고쳐 쓰면 주별로 기억 (자동 내용과 같아지면 지움)
 // '수정됨' 배지(wr-*-ed)는 자동 내용이 있는 확정사항에만 있다
 function _wrEdMark(which, on){ const b = $(`wr-${which}-ed`); if(b) b.classList.toggle('on', on); }
-function _wrTextStore(){ try { return JSON.parse(localStorage.getItem('wrTexts') || '{}'); } catch(e){ return {}; } }
-function _wrText(which){ const m = _wrTextStore()[_wrStart] || {}; return which in m ? m[which] : null; }
+// 엔지니어마다 따로('wrTexts:<엔지니어 id>') — 예전에는 하나라 같은 브라우저에서 다른 계정으로 로그인하면 앞 사람 글이 보이고 제출됐음.
+// 예전 'wrTexts' 는 이 브라우저에서 처음 여는 계정의 것으로 한 번만 옮긴다
+const _wrTextKey = () => `wrTexts:${ENG_ID}`;
+function _wrTextStore(){
+  try {
+    const old = localStorage.getItem('wrTexts');
+    if(old !== null){ if(localStorage.getItem(_wrTextKey()) === null) localStorage.setItem(_wrTextKey(), old); localStorage.removeItem('wrTexts'); }
+    return JSON.parse(localStorage.getItem(_wrTextKey()) || '{}');
+  } catch(e){ return {}; }
+}
+function _wrText(which, start){ const m = _wrTextStore()[start] || {}; return which in m ? m[which] : null; }
 function wrSaveText(which){
-  const el = $('wr-' + which), all = _wrTextStore(), cur = all[_wrStart] = all[_wrStart] || {};
-  if(_wrData && el.value === _wrData[which]) delete cur[which]; else cur[which] = el.value;
-  if(!Object.keys(cur).length) delete all[_wrStart];
+  if(!_wrData) return;
+  const el = $('wr-' + which), start = _wrData.start, all = _wrTextStore(), cur = all[start] = all[start] || {};
+  if(el.value === _wrData[which]) delete cur[which]; else cur[which] = el.value;
+  if(!Object.keys(cur).length) delete all[start];
   const out = {}; Object.keys(all).sort().slice(-12).forEach(k => out[k] = all[k]);
-  try { localStorage.setItem('wrTexts', JSON.stringify(out)); } catch(e){}
+  try { localStorage.setItem(_wrTextKey(), JSON.stringify(out)); } catch(e){}
   _wrEdMark(which, which in cur);
 }
 // 주차: 월요일 기준 — 그 주 월요일이 든 달의 n번째 월요일 = n주차
@@ -121,23 +133,36 @@ document.addEventListener('click', e => {
   const w = $('wr-pick-wrap'); if(w && !$('wr-pick').hidden && !w.contains(e.target)) $('wr-pick').hidden = true;
 });
 function wrGrow(el){ el.style.height = 'auto'; el.style.height = Math.max(34, el.scrollHeight + 2) + 'px'; }
+// 조회 실패: 앞 주 내용을 남기지 않고 저장·제출·내려받기를 막는다 (남기면 앞 주 특이·확정사항이 이 주 것으로 제출됐음)
+function _wrFail(start, msg){
+  _wrData = null;
+  const wk = _wrWeekNo(start);
+  $('wr-range').innerHTML = `${wk.y}년 ${wk.m}월 ${wk.no}주차<span class="wr-caret">▾</span>`;
+  $('wr-today').disabled = start === _ymd(_wrMonday(new Date()));
+  $('wr-summary').innerHTML = $('wr-pending').innerHTML = $('wr-rows-sub').innerHTML = $('wr-sub-st').innerHTML = '';
+  ['notes', 'confirmed'].forEach(w => { $('wr-' + w).value = ''; $('wr-' + w).disabled = true; _wrEdMark(w, false); });
+  $('wr-submit').disabled = $('wr-download').disabled = true;
+  $('wr-rows').innerHTML = `<div class="empty" style="color:var(--red-600)">주간보고서를 불러오지 못했습니다 (${esc(msg)})</div>`;
+}
 async function renderWeeklyReport(){
   if(!_wrStart) _wrStart = _ymd(_wrMonday(new Date()));
   const el = $('wr-rows');
   const want = _wrStart;      // 주를 빠르게 넘기면 늦게 온 앞 주 응답이 화면을 덮어, 보이는 주와 저장·제출되는 주(_wrStart)가 달라졌음
   let d;
   try { d = await _apiSend('GET', `/api/engineers/${ENG_ID}/reports/weekly?start=${want}`); }
-  catch(e){ if(want === _wrStart) el.innerHTML = `<div class="empty" style="color:#dc2626">${esc(e.message)}</div>`; return; }
+  catch(e){ if(want === _wrStart) _wrFail(want, e.message); return; }
   if(want !== _wrStart) return;      // 그사이 다른 주를 골랐음 → 이 응답은 버림
-  _wrData = d;
   await _wrRemarkMigrate(d);
+  if(want !== _wrStart) return;
+  _wrData = d;
+  ['wr-notes', 'wr-confirmed'].forEach(i => { $(i).disabled = false; }); $('wr-submit').disabled = false;
   const fmt = x => `${Number(x.slice(5,7))}/${Number(x.slice(8,10))}`;
   const thisWeek = d.start === _ymd(_wrMonday(new Date()));
   const wk = _wrWeekNo(d.start);
   $('wr-range').innerHTML = `${wk.y}년 ${wk.m}월 ${wk.no}주차 <span class="wr-dates">${fmt(d.start)} (월) ~ ${fmt(d.end)} (일)</span>${thisWeek ? ' <span class="wr-now">이번 주</span>' : ''}<span class="wr-caret">▾</span>`;
   $('wr-today').disabled = thisWeek;
   ['notes', 'confirmed'].forEach(w => {
-    const saved = _wrText(w);
+    const saved = _wrText(w, d.start);
     $('wr-' + w).value = saved === null ? d[w] : saved;
     _wrEdMark(w, saved !== null);
   });
@@ -206,7 +231,7 @@ function wrReset(which){
 const _wrBody = () => {
   const edits = {};
   document.querySelectorAll('#wr-rows .wr-edit-in').forEach(t => { (edits[t.dataset.key] = edits[t.dataset.key] || {})[t.dataset.field] = _wrEditVal(t); });
-  return { start: _wrStart, notes: $('wr-notes').value, confirmed: $('wr-confirmed').value, edits,
+  return { start: _wrData.start, notes: $('wr-notes').value, confirmed: $('wr-confirmed').value, edits,
     remarks: Object.fromEntries([...document.querySelectorAll('#wr-rows .wr-remark-in:not(.wr-edit-in)')].map(t => [t.dataset.key, t.value])) };
 };
 // 제출 상태: 미제출 / 제출함(시각) / 제출 뒤 포털 내용이 바뀜 → 다시 제출
@@ -227,12 +252,17 @@ async function _wrSubLoad(){
 async function submitWeeklyReport(){
   if(!_wrData) return;
   if(!_wrData.rows.length && !confirm('이 주에 집계된 지원 내역이 없습니다. 그래도 제출할까요?')) return;
-  const btn = $('wr-submit'); btn.disabled = true;
-  try { _wrSubShow(await _apiSend('POST', `/api/engineers/${ENG_ID}/reports/weekly/submit`, _wrBody())); toast('주간보고서를 제출했습니다'); }
+  const btn = $('wr-submit'), body = _wrBody(); btn.disabled = true;
+  try {
+    const st = await _apiSend('POST', `/api/engineers/${ENG_ID}/reports/weekly/submit`, body);
+    if(_wrData && _wrData.start === body.start) _wrSubShow(st);      // 기다리는 동안 다른 주로 넘겼으면 그 주 상태를 덮지 않음
+    toast('주간보고서를 제출했습니다');
+  }
   catch(e){ toast('제출 실패: ' + e.message); }
-  finally { btn.disabled = false; }
+  finally { btn.disabled = !_wrData; }
 }
 async function downloadWeeklyReport(){
+  if(!_wrData) return;
   const btn = $('wr-download');
   btn.disabled = true; const label = btn.textContent; btn.textContent = '생성 중...';
   try {
@@ -253,7 +283,7 @@ async function downloadWeeklyReport(){
     console.error('주간보고서 생성 실패:', e);
     toast('생성 실패: ' + e.message);
   } finally {
-    btn.disabled = false; btn.textContent = label;
+    btn.disabled = !_wrData || !_wrData.template_ok; btn.textContent = label;
   }
 }
 

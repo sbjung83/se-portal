@@ -57,52 +57,57 @@ async function renderServiceHistory(reuse){
   $('svh-label').innerHTML = `${ty}년${yearMode ? '' : ` ${Number(tm)}월`}${isNow ? ` <span class="wr-now">${yearMode ? '올해' : '이번 달'}</span>` : ''}`;
   $('svh-today').disabled = isNow;
   const el = $('svh-list');
-  let plans, incs, sites, scheds, schedPlans;
-  if(reuse === true && _svhCache && _svhCache.year === ty && _svhCache.eng === ENG_ID) ({plans, incs, sites, scheds, schedPlans} = _svhCache);
+  let plans, incs, sites, scheds, schedPlans, mates;
+  if(reuse === true && _svhCache && _svhCache.year === ty && _svhCache.eng === ENG_ID) ({plans, incs, sites, scheds, schedPlans, mates} = _svhCache);
   else {
+    // 기다리는 동안 달·기간을 바꿨으면 이 호출은 그리지 않는다 (앞 달 숫자가 새 달 제목 아래 나왔음)
+    const moved = () => $('svh-month').value !== ym || (_svhPer === 'year') !== yearMode;
     try {
-      [plans, incs, sites, scheds, schedPlans] = await Promise.all([
-        api.get(`/api/engineers/${ENG_ID}/workplans`),
-        api.get(`/api/engineers/${ENG_ID}/incidents`),
-        api.get(`/api/engineers/${ENG_ID}/sites`).catch(() => []),
-        api.get(`/api/engineers/${ENG_ID}/schedules/all?year=${ty}`).catch(() => []),
-        api.get(`/api/engineers/${ENG_ID}/workplans?scope=schedule`).catch(() => []),   // 점검 작업자(연동 레코드)
+      // 점검·동행 조회 실패를 빈 목록으로 삼키면 건수가 적게 나온다 → 하나라도 실패하면 실패로 알림 (사이트 이름 목록만 예외)
+      const get = p => _apiSend('GET', `/api/engineers/${ENG_ID}/${p}`);
+      [plans, incs, sites, scheds, schedPlans, mates] = await Promise.all([
+        get('workplans'),
+        get('incidents'),
+        get('sites').catch(() => []),
+        get(`schedules/all?year=${ty}`),
+        get('workplans?scope=schedule'),                 // 점검 작업자(연동 레코드)
+        get(`entries/companions?year=${ty}`),            // 다른 엔지니어가 등록한 동행 건
         _loadDocLinks(),
       ]);
     } catch(e) {
+      if(moved()) return;
       console.error('서비스 지원 이력 조회 실패:', e);
-      el.innerHTML = '<div class="empty" style="color:#dc2626">이력을 불러오지 못했습니다.</div>';
+      $('svh-summary').innerHTML = $('svh-site-stats').innerHTML = $('svh-page').innerHTML = $('svh-list-sub').innerHTML = '';
+      el.innerHTML = `<div class="empty" style="color:var(--red-600)">이력을 불러오지 못했습니다 (${esc(e.message)})</div>`;
       return;
     }
-    _svhCache = {year: ty, eng: ENG_ID, plans, incs, sites, scheds, schedPlans};
+    const now = $('svh-month').value.slice(0, 4);
+    if(now === ty) _svhCache = {year: ty, eng: ENG_ID, plans, incs, sites, scheds, schedPlans, mates};
+    if(moved()) return now === ty ? renderServiceHistory(true) : undefined;      // 같은 해의 다른 달이면 받은 자료로 그 달을 그림
   }
   plans = plans.filter(isSupportPlan);
   scheds = Array.isArray(scheds) ? scheds : [];
   _allWorkPlans = plans;
   _allIncidents = incs;
-  renderSvhSiteStats(plans, incs, scheds, ym, (sites || []).map(x => (x.name || '').trim()).filter(Boolean), yearMode);
   // 검색은 고른 기간(월간 = 그 달, 연간 = 그 해) 안에서
   const q = $('svh-q').value.trim().toLowerCase();
   const hit = txt => q.split(/\s+/).every(w => txt.includes(w));
-  incs = incs.filter(i => (i.occurred_at || '').startsWith(per));
-  const sup = plans.filter(p => (p.work_date || '').startsWith(per));
-  const chk = scheds.filter(x => (x.sched_date || '').startsWith(per));
 
-  // 입력 1건 = 1줄: 점검 일정 / 기술지원(wp-*) / 장애처리만 한 건. 함께 등록한 장애(entry_id)와 점검에 함께 체크한 지원은 그 줄에 합친다.
-  const entries = buildSvcEntries(scheds, plans.filter(p => (p.work_date || '').startsWith(ty)), (_svhCache.incs || []).filter(i => (i.occurred_at || '').startsWith(ty)), schedPlans || []);
-  const monthRows = entries.filter(r => (r.date || '').startsWith(per));
+  // 입력 1건 = 1줄 (함께 등록한 장애·점검에 함께 체크한 지원은 그 줄에 합침). 동행은 각자 등록했든 한 사람만 등록했든 내 이력에 1줄·1건
+  const me = {id: ENG_ID, name: ENG_NAME, schedules: scheds, plans: plans.filter(p => (p.work_date || '').startsWith(ty)),
+              incidents: incs.filter(i => (i.occurred_at || '').startsWith(ty)), sched_plans: schedPlans || []};
+  const groups = svcGroup([me, ...(Array.isArray(mates) ? mates : [])]);
+  const monthRows = svcViews(groups, [me], per), t = svcCount(monthRows);
+  _svcStats(svcViews(groups, [me], ty), ym, (sites || []).map(x => (x.name || '').trim()).filter(Boolean), yearMode);
 
-  const downMin = incs.reduce((a, i) => a + (i.downtime_min || 0), 0);
-  const openInc = incs.filter(i => i.status !== '완료').length;
-  const done = list => list.filter(x => x.status === '완료').length;
   const item = (name, val, sub, cls) => `<div class="wr-sum-i ${cls || ''}"><span>${name}${sub ? ` <em>${sub}</em>` : ''}</span><b>${val}</b></div>`;
   $('svh-summary').innerHTML =
-      item('점검', chk.length, chk.length ? `완료 ${done(chk)}` : '', chk.length ? '' : 'zero')
-    + item('기술지원', sup.length, sup.length ? `완료 ${done(sup)}` : '', sup.length ? '' : 'zero')
-    + item('장애처리', incs.length, incs.length ? `긴급·높음 ${incs.filter(i => i.severity==='긴급'||i.severity==='높음').length}` : '', incs.length ? '' : 'zero')
-    + item('미완료 장애', openInc, '', openInc ? 'red' : 'zero')
-    + item('장애 시간 합계', downMin ? fmtDuration(downMin) : '-', '', downMin ? 'sm' : 'zero sm')
-    + item('합계', `${monthRows.length}건`, '함께 한 구분은 1건', 'total');
+      item('점검', t.chk, t.chk ? `완료 ${t.chkDone}` : '', t.chk ? '' : 'zero')
+    + item('기술지원', t.sup, t.sup ? `완료 ${t.supDone}` : '', t.sup ? '' : 'zero')
+    + item('장애처리', t.inc, t.inc ? `긴급·높음 ${t.high}` : '', t.inc ? '' : 'zero')
+    + item('미완료 장애', t.open, '', t.open ? 'red' : 'zero')
+    + item('장애 시간 합계', t.down ? fmtDuration(t.down) : '-', '', t.down ? 'sm' : 'zero sm')
+    + item('합계', `${t.rows}건`, '함께 한 구분은 1건', 'total');
 
   const tabName = {all:'전체', check:'점검', support:'기술지원', incident:'장애처리', percall:'퍼콜'}[_svhTab];
   const perName = yearMode ? `${ty}년` : `${Number(tm)}월`;
@@ -112,7 +117,7 @@ async function renderServiceHistory(reuse){
     : _svhTab === 'incident' ? r.kinds.includes('장애처리') : r.kinds.some(k => k !== '점검' && k !== '장애처리'));
   const rows = (q ? monthRows.filter(r => hit(r.text)) : monthRows).filter(inTab);
   const where = yearMode ? `${ty}년` : `${ty}년 ${Number(tm)}월`;
-  $('svh-list-sub').textContent = rows.length ? `${rows.length}건${q ? ` · ${where}에서 찾음` : ''} · 함께 등록한 구분은 한 줄 · 줄을 누르면 입력 창이 열립니다` : '';
+  $('svh-list-sub').textContent = rows.length ? `${rows.length}건${q ? ` · ${where}에서 찾음` : ''} · 함께 등록한 구분은 한 줄 · 동행 포함 · 줄을 누르면 입력 창이 열립니다` : '';
   // 같은 기간·구분·검색어면 보던 쪽 유지(입력 창 저장 뒤 다시 그릴 때), 바뀌면 1쪽부터
   const key = [per, _svhTab, q].join('|');
   if(key !== _svhKey){ _svhKey = key; _svhPage = 1; }
@@ -137,14 +142,72 @@ function svhGoPage(n){
     return `${Number(d.slice(5,7))}/${Number(d.slice(8,10))} (${w})`; };   // 시간은 목록에 넣지 않음 (기술지원·장애처리 목록과 같게)
   el.innerHTML = `<div class="svh-table-wrap"><table class="wr-tbl sv-list">
     <thead><tr><th style="width:250px">구분</th><th style="width:100px">일자</th><th style="width:16%">사이트</th><th>제목</th><th style="width:100px">작업자</th><th style="width:200px">상태</th></tr></thead>
-    <tbody>${part.map(r => `<tr onclick="openEntry('${r.id}')">
-      <td><div class="svc-kind">${r.kinds.map(k => _svcKind(k)).join('')}${_leadBadge(r)}${_pcBadge(r)}</div></td>
+    <tbody>${part.map((r, i) => `<tr onclick="svhOpen(${(_svhPage - 1) * SVH_PAGE_SIZE + i})">
+      <td><div class="svc-kind">${r.kinds.map(k => _svcKind(k)).join('')}${r.mine ? _leadBadge(r) : `<span class="badge b-gray" title="${esc(r.eng.name)} 엔지니어가 등록한 동행 작업 (보기만)">동행</span>`}${_pcBadge(r)}</div></td>
       <td class="wr-date">${day(r.date)}</td>
       <td class="wr-site">${esc(r.site || '-')}</td>
       <td>${esc(r.title)}${_svcDocs(r.id)}${r.sub ? `<div class="wp-purpose" title="${esc(r.sub)}">${esc(r.sub)}</div>` : ''}</td>
       <td>${esc(r.worker || '-')}</td>
       <td><span class="badge ${r.stCls}">${esc(r.status)}</span>${r.inc ? ` <span class="badge ${INC_SEV_CLS[r.inc.severity] || 'b-gray'}">${esc(r.inc.severity)}</span>${r.inc.downtime_min !== null && r.inc.downtime_min !== undefined ? ` <span class="sv-down">장애 ${fmtDuration(r.inc.downtime_min)}</span>` : ''}` : ''}</td>
     </tr>`).join('')}</tbody></table></div>`;
+}
+
+// 줄 누르기: 내가 등록한 건은 입력 창, 다른 엔지니어가 등록한 동행 건은 보기 창
+function svhOpen(i){ const r = _svhRows[i]; if(r) r.mine ? openEntry(r.id) : svcShowRow(r); }
+
+// ── 동행 묶기 (전체 이력·팀 지원이력 공용): 함께 간 작업은 한 줄, 함께 간 사람마다 1건 ──
+// 묶음 = {recs: 등록한 기록들(엔지니어마다 많아야 하나), people: 함께 간 엔지니어}
+//  ① 같은 날·같은 고객사에 서로 다른 엔지니어가 등록했고 제목이나 구분이 겹치거나 작업자 칸에 상대 이름이 있으면 같은 작업
+//  ② 한 사람만 등록했어도 작업자 칸에 적힌 엔지니어는 함께 간 것 (서버 team.companion_records 와 같은 기준)
+const _svcNames = v => String(v || '').split(/[,\/·]/).map(x => x.trim()).filter(Boolean);
+const _svcEngName = e => e.name.replace(/ \(사용 중지\)$/, '').trim();
+const _svcRecNames = r => [..._svcNames(r.worker), ..._svcNames(r.inc && r.inc.worker)];
+function svcGroup(engs){
+  const groups = [], bySite = {};
+  engs.forEach(e => buildSvcEntries(e.schedules, e.plans, e.incidents, e.sched_plans).forEach(r => {
+    r.eng = e;
+    const site = (r.site || '').replace(/\s/g, ''), key = `${(r.date || '').slice(0, 10)}|${site}`, names = _svcRecNames(r);
+    const score = g => g.recs.some(x => x.eng === e) ? 0 : Math.max(...g.recs.map(x =>
+      x.title.trim() === r.title.trim() ? 3 : x.kinds.some(k => r.kinds.includes(k)) ? 2
+        : names.includes(_svcEngName(x.eng)) || _svcRecNames(x).includes(_svcEngName(e)) ? 1 : 0));
+    const best = site ? (bySite[key] || []).map(g => [score(g), g]).filter(x => x[0]).sort((a, b) => b[0] - a[0])[0] : null;
+    if(best){ best[1].recs.push(r); return; }
+    const g = {recs: [r]};
+    groups.push(g); (bySite[key] = bySite[key] || []).push(g);
+  }));
+  groups.forEach(g => {
+    const names = g.recs.flatMap(_svcRecNames);
+    g.people = engs.filter(e => g.recs.some(r => r.eng === e) || names.includes(_svcEngName(e)));
+  });
+  return groups;
+}
+// engs 가 함께 간 줄 (최신이 위). 구분·작업자는 묶음 전체를 합치고(한쪽만 '기술지원'을 체크했어도 모두 1건), 제목·상태는 engs 가 등록한 기록이 먼저
+function svcViews(groups, engs, per){
+  const has = new Set(engs), uniq = l => [...new Set(l.filter(Boolean))];
+  return groups.filter(g => (g.recs[0].date || '').startsWith(per) && g.people.some(e => has.has(e))).map(g => {
+    const recs = g.recs, own = recs.filter(r => has.has(r.eng)), first = [...own, ...recs];
+    const main = own.find(r => r.inc) || own.find(r => r.status === '완료') || first[0], st = first.find(r => r.inc) || main;
+    const kinds = uniq([main, ...recs].flatMap(r => r.kinds));
+    return {...main, recs, people: g.people, mine: own.length > 0, kinds, inc: st.inc, status: st.status, stCls: st.stCls,
+            percall: recs.some(r => r.percall), night: recs.some(r => r.night),
+            sub: uniq([...recs.filter(r => r.title.trim() !== main.title.trim()).map(r => r.title), ...recs.map(r => r.sub)]).join(' · '),
+            worker: uniq(recs.flatMap(r => _svcNames(r.worker))).join(', '), text: recs.map(r => r.text).join(' '),
+            chk: kinds.includes('점검'), sup: kinds.some(k => k !== '점검' && k !== '장애처리')};
+  }).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+}
+// 구분별 건수 — 한 줄에 든 구분마다 1건
+function svcCount(rows){
+  const chk = rows.filter(r => r.chk), sup = rows.filter(r => r.sup), inc = rows.filter(r => r.inc);
+  const done = l => l.filter(r => r.status === '완료').length;
+  return {chk: chk.length, chkDone: done(chk), sup: sup.length, supDone: done(sup), inc: inc.length, open: inc.length - done(inc),
+          high: inc.filter(r => r.inc.severity === '긴급' || r.inc.severity === '높음').length,
+          down: inc.reduce((a, r) => a + (r.inc.downtime_min || 0), 0), rows: rows.length};
+}
+function _svcStats(rows, ym, siteNames, yearMode, o){
+  renderSvhSiteStats(rows.filter(r => r.sup).map(r => ({site: r.site, work_date: r.date, percall: r.percall})),
+                     rows.filter(r => r.inc).map(r => ({site: r.site, occurred_at: r.date, percall: r.percall})),
+                     rows.filter(r => r.chk).map(r => ({site_name: r.site, sched_date: r.date, status: r.status, percall: r.percall})),
+                     ym, siteNames, yearMode, o);
 }
 
 // 서비스 지원 이력의 줄 목록 — 공통 입력 창 1건이 1줄. kinds = 함께 등록한 구분(점검·지원 구분·장애처리), 상태는 하나(장애가 있으면 장애 처리 상태).

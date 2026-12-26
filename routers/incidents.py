@@ -243,6 +243,7 @@ def _fmt_min(m) -> str:
 def build_incident_workbook(inc: Incident, engineer_name: str):
     from openpyxl import Workbook
     from openpyxl.styles import Font, Border, Side, Alignment, PatternFill
+    from routers.reports import set_text
     from routers.technotes import _fit       # 칸 폭에 맞춰 직접 줄 나눔 → 행 높이 = 줄 수 (작업계획서와 같음)
 
     wb = Workbook()
@@ -276,7 +277,8 @@ def build_incident_workbook(inc: Incident, engineer_name: str):
         if ":" in rng:
             ws.merge_cells(rng)
         tl = ws[rng.split(":")[0]]
-        tl.value, tl.font, tl.alignment = value, font, align
+        set_text(tl, value)
+        tl.font, tl.alignment = font, align
 
     def height(r, lines, min_h=22):
         ws.row_dimensions[r].height = min(max(min_h, lines * 15 + 6, ws.row_dimensions[r].height or 0), 409)

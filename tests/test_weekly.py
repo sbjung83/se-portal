@@ -266,3 +266,37 @@ def test_row_edit_rejects_unknown_field(db, eng):
     from routers.reports import save_row_edit, RowEditIn
     with pytest.raises(HTTPException):
         save_row_edit(eng.id, RowEditIn(start=MON, key="2026-12-01|x", field="counts", text="1"), db)
+
+
+# ── 엑셀: '=' 로 시작하는 글·터미널 제어 문자 ──
+@pytest.mark.skipif(not __import__("os").path.exists(__import__("routers.reports").reports.TEMPLATE_PATH), reason="양식 파일 없음")
+def test_excel_keeps_equals_and_drops_control_chars(db, eng, make_site):
+    """비고·특이사항에 '===' 나 붙여 넣은 터미널 출력(ESC)이 있어도 계산식이 되거나 500 이 나지 않는다 (개인·팀 엑셀)."""
+    import io
+    import openpyxl
+    from routers.reports import WeeklyExportIn, _weekly_full, weekly_submit, write_weekly_xlsx
+    from routers.team import _team_workbook, build_team
+    sched(db, eng, make_site("가병원"), "2026-12-01")
+    key = "2026-12-01|가병원"
+    body = WeeklyExportIn(start=MON, notes="=특이\x1b[31m", remarks={key: "=== 재방문 ===\x1b[0m"}, edits={key: {"workers": "=홍길동"}})
+    ws = openpyxl.load_workbook(io.BytesIO(write_weekly_xlsx(_weekly_full(eng.id, MON, db, body), body.notes, ""))).worksheets[0]
+    assert (ws["O4"].value, ws["O4"].data_type) == ("=== 재방문 ===[0m", "s")
+    assert (ws["N4"].value, ws["N4"].data_type) == ("=홍길동", "s")
+    assert ws["F13"].data_type != "s" and ws["F15"].data_type == "f"           # 합계는 그대로 계산식
+    weekly_submit(eng.id, body, db)
+    data = build_team(MON, db)
+    data["engineers"] = [{"id": eng.id, "name": eng.name, "position": "", "submitted": True, "submitted_at": "2026-12-01 10:00",
+                          "totals": data["totals"], "total": 1, "notes": "=특이", "rows": 1}]
+    wb = openpyxl.load_workbook(io.BytesIO(_team_workbook({**data, "notes": "=팀 특이"})))
+    assert not [c.coordinate for row in wb["팀 주간보고서"].iter_rows() for c in row if c.data_type == "f"]
+    assert wb.worksheets[1]["O4"].data_type == "s"
+
+
+def test_incident_report_keeps_equals(db, eng, make_site):
+    import types
+    from routers.incidents import build_incident_workbook
+    inc = types.SimpleNamespace(title="장애", site="가병원", severity="보통", device="", status="완료", occurred_at="2026-12-01T10:00",
+                                recovered_at="", worker="", symptom="==== errpt ====\n\x1b[31mDISK", cause="", action="=조치", prevention="", parts="")
+    ws = build_incident_workbook(inc, "테스터").active
+    vals = {c.value: c.data_type for row in ws.iter_rows() for c in row if c.value}
+    assert vals["=조치"] == "s" and vals["==== errpt ====\n[31mDISK"] == "s"

@@ -84,3 +84,18 @@ def test_document_marks_team_lead_delegation():
     assert re.search(r"<w:tcBorders><w:tr2bl w:val=\"single\"[^>]*/></w:tcBorders><w:vAlign w:val=\"center\"/>", sign[1])   # vAlign 앞
     assert "전결" not in x
     assert "tr2bl" not in sign[0] + sign[2]
+
+
+def test_doc_fill_drops_control_chars():
+    """붙여 넣은 터미널 출력의 ESC 등이 있어도 결재 문서(엑셀·워드) 채우기가 멈추지 않는다."""
+    import io
+    import openpyxl
+    from lxml import etree
+    import doc_fill
+    wb, buf = openpyxl.Workbook(), io.BytesIO()
+    wb.save(buf)
+    out = doc_fill.apply(buf.getvalue(), "xlsx", {"Sheet!A1": "\x1b[31m경고\n둘째 줄"})
+    assert openpyxl.load_workbook(io.BytesIO(out)).active["A1"].value == "[31m경고\n둘째 줄"
+    p = etree.Element(doc_fill.W + "p")
+    doc_fill.p_set(p, "사유\x00\x0b 끝")
+    assert doc_fill.p_text(p) == "사유 끝"

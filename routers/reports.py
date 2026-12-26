@@ -555,6 +555,17 @@ def date_span(start: str, end: str) -> str:
     return f"{s:%Y/%m/%d}~{e:%m/%d}" if s.year == e.year else f"{s:%Y/%m/%d}~{e:%Y/%m/%d}"
 
 
+def set_text(cell, value):
+    """사용자가 적은 값을 칸에: 엑셀이 못 받는 제어 문자(붙여 넣은 터미널 출력의 ESC 등)는 빼고(그대로면 500),
+    '=' 로 시작해도 계산식이 아닌 글자로(계산식이면 엑셀이 복구 안내 후 빈칸). 주간·팀 주간·장애 보고서가 함께 쓴다."""
+    if isinstance(value, str):
+        from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+        value = ILLEGAL_CHARACTERS_RE.sub("", value)
+    cell.value = value
+    if isinstance(value, str) and value.startswith("="):
+        cell.data_type = "s"
+
+
 def write_weekly_xlsx(data: dict, notes: str, confirmed: str) -> bytes:
     import openpyxl
     if not os.path.exists(TEMPLATE_PATH):
@@ -579,19 +590,19 @@ def write_weekly_xlsx(data: dict, notes: str, confirmed: str) -> bytes:
 
     for idx, item in enumerate(rows):
         r = DATA_START + idx
-        ws[f"B{r}"] = item["site"]
+        set_text(ws[f"B{r}"], item["site"])
         if item.get("end"):                                 # 여러 날: 글자로 '2026/11/30~12/01'
             ws[f"C{r}"] = date_span(item["date"], item["end"])
         else:
             ws[f"C{r}"] = date.fromisoformat(item["date"])
             ws[f"C{r}"].number_format = "yyyy/mm/dd"
-        ws[f"D{r}"] = _bullets(item["summary"], _avail_px(ws, "D", 1), 15)
-        ws[f"E{r}"] = "\n".join(item.get("parts") or []) or None
+        set_text(ws[f"D{r}"], _bullets(item["summary"], _avail_px(ws, "D", 1), 15))
+        set_text(ws[f"E{r}"], "\n".join(item.get("parts") or []) or None)
         for col in COUNT_COLS:
             ws[f"{col}{r}"] = item["counts"][col] or None
-        ws[f"N{r}"] = item["workers"]
+        set_text(ws[f"N{r}"], item["workers"])
         remark = (item.get("remark") or "").strip()
-        ws[f"O{r}"] = remark or None
+        set_text(ws[f"O{r}"], remark or None)
         # 정렬은 양식 값을 따르지 않고 칸마다 하나로 맞춘다 (양식은 줄마다 지원요약 들여쓰기가 달라 10행부터 0)
         for col in "BCDEFGHIJKLMNO":
             c = ws[f"{col}{r}"]
@@ -613,8 +624,8 @@ def write_weekly_xlsx(data: dict, notes: str, confirmed: str) -> bytes:
     # 특이사항·확정사항 칸(두 행 병합, 20pt): 제목·내용이 같은 자리에서 시작하게 들여쓰기 1, 긴 줄은 '- '·번호 뒤에 맞춰 나눔,
     # 줄이 많으면 두 행 높이를 늘림
     nsz = ws[f"C{note_row}"].font.sz or 20
-    ws[f"C{note_row}"] = "특이사항\n" + _hang_text(notes or "", _avail_px(ws, "CDEFGH", 1), nsz)
-    ws[f"I{note_row}"] = "확정사항\n" + _hang_text(confirmed or "", _avail_px(ws, "IJKLMNO", 1), nsz)
+    set_text(ws[f"C{note_row}"], "특이사항\n" + _hang_text(notes or "", _avail_px(ws, "CDEFGH", 1), nsz))
+    set_text(ws[f"I{note_row}"], "확정사항\n" + _hang_text(confirmed or "", _avail_px(ws, "IJKLMNO", 1), nsz))
     for a in (f"C{note_row}", f"I{note_row}"):
         al = copy(ws[a].alignment); al.indent, al.horizontal, al.vertical, al.wrap_text = 1, "left", "top", True
         ws[a].alignment = al

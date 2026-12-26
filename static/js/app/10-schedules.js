@@ -127,7 +127,8 @@ async function toggleSchedStatusMgmt(id){
 
 async function deleteSchedAndRefresh(id){
   const s = _schedById[id];
-  if(!confirm(`${s ? `"${s.site_name} - ${s.title}" ` : ''}점검 일정을 삭제하시겠습니까?${_incByEntry[id] ? '\n함께 등록된 장애 기록은 장애처리에 그대로 남습니다.' : ''}`)) return;
+  const more = _incByEntry[id] ? '\n함께 등록된 장애 기록은 장애처리에 그대로 남습니다.' : await idocDelWarn(id);
+  if(!confirm(`${s ? `"${s.site_name} - ${s.title}" ` : ''}점검 일정을 삭제하시겠습니까?${more}`)) return;
   try { await _apiSend('DELETE', `${_schedBase()}/${id}`); }
   catch(e){ toast('삭제 실패: ' + e.message); return; }
   _schedWpLoaded = false;

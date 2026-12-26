@@ -13,9 +13,19 @@ async function renderTeamReport(){
   const want = _trStart;      // 늦게 온 앞 주 응답은 버림 (보이는 주와 팀장 특이사항이 저장되는 주가 달라졌음)
   let d;
   try { d = await _apiSend('GET', `/api/team/weekly?start=${want}`); }
-  catch(e){ if(want === _trStart) $('tr-rows').innerHTML = `<div class="empty" style="color:var(--red-600)">${esc(e.message)}</div>`; return; }
+  catch(e){ if(want === _trStart) _trFail(want, e.message); return; }
   if(want !== _trStart) return;
-  _trData = d; _trDraw();
+  _trData = d; $('tr-notes').disabled = false; _trDraw();
+}
+// 조회 실패: 앞 주 내용을 남기지 않고 특이사항 저장·내려받기를 막는다
+function _trFail(start, msg){
+  _trData = null;
+  const wk = _wrWeekNo(start);
+  $('tr-range').textContent = `${wk.y}년 ${wk.m}월 ${wk.no}주차`;
+  $('tr-today').disabled = start === _ymd(_wrMonday(new Date()));
+  $('tr-summary').innerHTML = $('tr-eng-sub').innerHTML = $('tr-engs').innerHTML = $('tr-rows-sub').innerHTML = $('tr-confirmed').innerHTML = $('tr-notes-st').innerHTML = '';
+  $('tr-notes').value = ''; $('tr-notes').disabled = $('tr-download').disabled = true;
+  $('tr-rows').innerHTML = `<div class="empty" style="color:var(--red-600)">팀 주간보고서를 불러오지 못했습니다 (${esc(msg)})</div>`;
 }
 function _trDraw(){
   const d = _trData; if(!d) return;
@@ -72,8 +82,9 @@ function _trDraw(){
 // 팀 특이사항: 입력을 멈추면 0.6초 뒤 서버에 저장 (주마다, 비우면 지움)
 let _trNotesT = 0;
 function trSaveNotes(){
-  const start = _trStart, text = $('tr-notes').value;
-  if(_trData && _trData.start === start) _trData.notes = text;
+  if(!_trData) return;
+  const start = _trData.start, text = $('tr-notes').value;      // 저장하는 주 = 화면에 그려진 주
+  _trData.notes = text;
   $('tr-notes-st').textContent = '저장 중…';
   clearTimeout(_trNotesT);
   _trNotesT = setTimeout(() => _apiSend('PUT', '/api/team/weekly/notes', {start, text})
@@ -81,9 +92,10 @@ function trSaveNotes(){
     .catch(e => { $('tr-notes-st').textContent = ''; toast('특이사항 저장 실패: ' + e.message); }), 600);
 }
 async function downloadTeamReport(){
+  if(!_trData) return;
   const btn = $('tr-download'); btn.disabled = true;
   try {
-    const r = await fetch(`/api/team/weekly/xlsx?start=${_trStart}`);
+    const r = await fetch(`/api/team/weekly/xlsx?start=${_trData.start}`);
     if(!r.ok){ let m = `HTTP ${r.status}`; try { m = (await r.json()).detail || m; } catch(e){} throw new Error(m); }
     const blob = await r.blob(), m = (r.headers.get('Content-Disposition') || '').match(/filename\*=UTF-8''([^;]+)/);
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
@@ -91,6 +103,6 @@ async function downloadTeamReport(){
     document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     toast('팀 주간보고서를 내려받았습니다');
   } catch(e){ toast('생성 실패: ' + e.message); }
-  finally { btn.disabled = false; }
+  finally { btn.disabled = !_trData || !_trData.submitted || !_trData.template_ok; }
 }
 

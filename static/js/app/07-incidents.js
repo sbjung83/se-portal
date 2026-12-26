@@ -118,7 +118,8 @@ function openEditIncident(id){ return openEntry(id, undefined, 'report'); }
 
 async function deleteIncident(id){
   const i = _allIncidents.find(x => x.id === id);
-  if(!confirm(`${i ? `"${i.site ? i.site + ' - ' : ''}${i.title}" ` : ''}장애 기록을 삭제하시겠습니까?${i && i.entry_id ? '\n함께 등록된 점검 일정/기술지원은 그대로 남습니다.' : ''}`)) return;
+  const more = i && i.entry_id ? '\n함께 등록된 점검 일정/기술지원은 그대로 남습니다.' : await idocDelWarn(id);
+  if(!confirm(`${i ? `"${i.site ? i.site + ' - ' : ''}${i.title}" ` : ''}장애 기록을 삭제하시겠습니까?${more}`)) return;
   try { await _apiSend('DELETE', `/api/engineers/${ENG_ID}/incidents/${id}`); }
   catch(e){ toast('삭제 실패: ' + e.message); return; }
   renderIncidents(); _refreshSvcHistory(); _refreshDash(); toast('삭제됨');

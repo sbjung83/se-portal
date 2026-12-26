@@ -20,7 +20,7 @@ from database import get_db, User, Engineer, WeeklySubmission, TeamWeeklyNote
 from routers.auth import require_lead
 from pydantic import BaseModel
 from datetime import datetime
-from routers.reports import _week, write_weekly_xlsx, COUNT_COLS, WD, TEMPLATE_PATH, _wrap, _hang_text, _count_lines, _text_px, LINE_PT
+from routers.reports import _week, write_weekly_xlsx, set_text, COUNT_COLS, WD, TEMPLATE_PATH, _wrap, _hang_text, _count_lines, _text_px, LINE_PT
 import os
 
 router = APIRouter(prefix="/api/team", tags=["team"])
@@ -147,7 +147,7 @@ def _page_sheet(wb, data: dict):
 
     def put(r, col, v, fill=None, font=None, al=C, border=True):
         c = ws[f"{col}{r}"]
-        c.value = v
+        set_text(c, v)
         if fill: c.fill = fill
         c.font = font or Font(size=10, color="1E293B")
         c.alignment = al
@@ -323,34 +323,75 @@ def save_team_notes(body: TeamNoteIn, user: dict = Depends(require_lead), db: Se
 _PLAN_HIDE = ("prerequisites", "mop_content", "verification", "rollback_plan", "impact", "reviewer")   # 이력 화면에 쓰지 않는 긴 칸
 
 
-@router.get("/history")
-def team_history(year: Optional[int] = None, db: Session = Depends(get_db)):
-    """팀 지원이력: 엔지니어마다 그 해 점검·기술지원·장애 (제출과 상관없이 포털에 등록된 그대로, 보기 전용).
-    모양은 엔지니어 본인 화면(전체 이력)이 부르는 목록 API 와 같다 — 화면이 같은 함수(buildSvcEntries)로 줄을 만든다."""
-    from database import Entry, Schedule, WorkPlan, Incident
+def year_records(db: Session, eid: str, y: str) -> dict:
+    """한 엔지니어의 그 해 점검·기술지원·장애 — 본인 화면(전체 이력)이 부르는 목록 API 와 같은 모양."""
+    from database import Schedule, WorkPlan, Incident
     from routers.schedules import _sch_list
     from routers.technotes import _wp_dict, _sched_as_plans, SUPPORT_ID_PREFIX
     from routers.incidents import _inc_dict
+    slim = lambda p: {k: v for k, v in p.items() if k not in _PLAN_HIDE}
+    plans = [_wp_dict(p) for p in WorkPlan.query(db).filter(WorkPlan.engineer_id == eid, WorkPlan.work_date.startswith(y))]
+    return {
+        "schedules": _sch_list(Schedule.query(db).filter(Schedule.engineer_id == eid, Schedule.sched_date.startswith(y)).all(), db, eid),
+        "plans": [slim(p) for p in plans if p["id"].startswith(SUPPORT_ID_PREFIX)]
+                 + [slim(p) for p in _sched_as_plans(db, eid) if (p["work_date"] or "").startswith(y)],
+        "sched_plans": [slim(p) for p in plans if not p["id"].startswith(SUPPORT_ID_PREFIX)],     # 점검 작업자
+        "incidents": [_inc_dict(i) for i in Incident.query(db).filter(Incident.engineer_id == eid, Incident.occurred_at.startswith(y))],
+    }
+
+
+def _hist_year(year: Optional[int]) -> str:
     y = str(year or date.today().year)
     if not re.fullmatch(r"\d{4}", y):
         raise HTTPException(400, detail="년도가 올바르지 않습니다")
+    return y
+
+
+def _worker_names(e) -> set:
+    return {x.strip() for x in re.split(r"[,/·]", f"{e.worker or ''},{e.inc_worker or ''}") if x.strip()}
+
+
+def companion_records(db: Session, eng_id: str, y: str) -> list:
+    """다른 엔지니어가 등록한 기록 중 eng_id 와 함께 간 것만 (본인 '전체 이력'용 — 그 밖의 남의 기록은 주지 않는다).
+    ① 작업자 칸에 내 이름이 있음 ② 같은 날·같은 고객사(띄어쓰기 무시)에 나도 등록했고 제목·구분이 겹치거나 내 작업자 칸에 그 사람 이름이 있음.
+    화면의 묶기 규칙(08-svc-history.js svcGroup)과 같은 기준."""
+    from database import Entry, site_label
+    names = {e.id: (e.name or "").strip() for e in db.query(Engineer).all()}
+    me = names.get(eng_id)
+    if not me:
+        return []
+    key = lambda e: ((e.day or "")[:10], re.sub(r"\s", "", site_label(e) or ""))
+    def kinds(e):
+        sup = {t for t in (e.support or "").split(",") if t}
+        return sup | ({"점검"} if e.is_check else set()) | ({"장애처리"} if e.inc_id else set()) \
+            | ({"기술지원"} if e.has_plan and not e.is_check and not sup else set())
+    mine, ids = {}, {}
+    rows = db.query(Entry).filter(Entry.day.startswith(y)).all()
+    for e in rows:
+        if e.engineer_id == eng_id and key(e)[1]:
+            mine.setdefault(key(e), []).append(e)
+    for e in rows:
+        if e.engineer_id == eng_id:
+            continue
+        if me in _worker_names(e) or any((m.title or "").strip() == (e.title or "").strip() or kinds(m) & kinds(e)
+                                         or names.get(e.engineer_id) in _worker_names(m) for m in mine.get(key(e), [])):
+            ids.setdefault(e.engineer_id, set()).update(x for x in (e.id, e.inc_id) if x)
+    out = []
+    for eid, ok in ids.items():
+        out.append({"id": eid, "name": names.get(eid, ""), **{k: [r for r in v if r["id"] in ok] for k, v in year_records(db, eid, y).items()}})
+    return sorted(out, key=lambda x: x["name"])
+
+
+@router.get("/history")
+def team_history(year: Optional[int] = None, db: Session = Depends(get_db)):
+    """팀 지원이력: 엔지니어마다 그 해 점검·기술지원·장애 (제출과 상관없이 포털에 등록된 그대로, 보기 전용)."""
+    from database import Entry
+    y = _hist_year(year)
     members = _members(db)
     known = {m["id"] for m in members}
     used = [x for (x,) in db.query(Entry.engineer_id).filter(Entry.day.startswith(y)).distinct()]
-    slim = lambda p: {k: v for k, v in p.items() if k not in _PLAN_HIDE}
-    out = []
-    for m in members + [_gone(db, eid) for eid in used if eid not in known]:
-        eid = m["id"]
-        plans = [_wp_dict(p) for p in WorkPlan.query(db).filter(WorkPlan.engineer_id == eid, WorkPlan.work_date.startswith(y))]
-        out.append({
-            "id": eid, "name": m["name"], "position": m["position"],
-            "schedules": _sch_list(Schedule.query(db).filter(Schedule.engineer_id == eid, Schedule.sched_date.startswith(y)).all(), db, eid),
-            "plans": [slim(p) for p in plans if p["id"].startswith(SUPPORT_ID_PREFIX)]
-                     + [slim(p) for p in _sched_as_plans(db, eid) if (p["work_date"] or "").startswith(y)],
-            "sched_plans": [slim(p) for p in plans if not p["id"].startswith(SUPPORT_ID_PREFIX)],     # 점검 작업자
-            "incidents": [_inc_dict(i) for i in Incident.query(db).filter(Incident.engineer_id == eid, Incident.occurred_at.startswith(y))],
-        })
-    return {"year": y, "engineers": out}
+    return {"year": y, "engineers": [{"id": m["id"], "name": m["name"], "position": m["position"], **year_records(db, m["id"], y)}
+                                     for m in members + [_gone(db, eid) for eid in used if eid not in known]]}
 
 
 @router.get("/nightwork")
