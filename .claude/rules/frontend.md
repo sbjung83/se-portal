@@ -10,7 +10,7 @@ paths:
 - 파일을 불러오는 순간 실행되는 최상위 코드에서 **뒤 번호 파일의 함수·변수를 쓰지 않는다**(아직 없음). 시작 처리는 `99-boot.js`(반드시 마지막)에만.
 - 새 화면은 새 파일(99 앞 빈 번호)을 만들고 `index.html` script 목록에 같은 순서로 넣는다. 문서의 'app.js `함수`' 는 `grep -n "function 이름" static/js/app/*.js` 로 찾는다.
 - JS·CSS 를 고치면 `index.html` 의 `static/js/app/*.js?v=N` 을 **모두 같은 번호로** 올리고, `style.css?v=N` 도 올린다.
-- 외부 라이브러리는 CDN(cdnjs): marked, highlight.js.
+- 외부 라이브러리는 CDN(cdnjs): marked, highlight.js. (`templates/remote.html` 은 `static/vendor/` 것만 — `00-markdown.js` 도 함께 쓰니 번호를 올리면 그 `?v=` 도)
 
 ## 화면·메뉴
 - 화면 추가: ① 사이드바 `<div class="nav-item" data-page="xxx">` ② `<div class="page" id="page-xxx">` ③ `01-core.js` NAV 핸들러에 `if(page==='xxx') renderXxx();`. 새 화면·탭·창은 `tests_ui/test_screens.py` 에도 넣는다.

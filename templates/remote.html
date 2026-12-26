@@ -8,17 +8,19 @@
 <style>
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;background:#0b1220;color:#e2e8f0;font-family:'Noto Sans KR','Malgun Gothic',sans-serif;overflow:hidden}
-#bar{height:40px;display:flex;align-items:center;gap:10px;padding:0 12px;background:#1e3a5f;border-bottom:1px solid #0f2540;font-size:13px}
+/* 오른쪽 칸(작업 매뉴얼 또는 파일 — 막대 버튼으로 바꿈) 폭 = --side (remote-manual.js sideDraw). 막대와 터미널은 그만큼 왼쪽으로 */
+:root{--side:0px}
+#bar{margin-right:var(--side);height:40px;display:flex;align-items:center;gap:10px;padding:0 12px;background:#1e3a5f;border-bottom:1px solid #0f2540;font-size:13px}
 #bar .kind{font-size:11px;font-weight:700;background:#dbeafe;color:#1d4ed8;border-radius:4px;padding:1px 7px}
-#bar .name{font-weight:700;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#bar .target{color:#b6c6da;font-family:'SF Mono','Fira Code',Consolas,monospace;font-size:12px;white-space:nowrap}
+#bar .name{flex-shrink:0;max-width:40%;font-weight:700;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#bar .target{min-width:0;overflow:hidden;text-overflow:ellipsis;color:#b6c6da;font-family:'SF Mono','Fira Code',Consolas,monospace;font-size:12px;white-space:nowrap}
 #state{font-size:12px;font-weight:700;border-radius:999px;padding:1px 10px;background:#475569;color:#fff;white-space:nowrap}
 #state.ok{background:#15803d}#state.bad{background:#b91c1c}
 #bar .sp{flex:1}
 #bar button{background:#2c4f7c;color:#fff;border:1px solid #47698f;border-radius:5px;padding:4px 10px;font-size:12px;font-family:inherit;cursor:pointer;white-space:nowrap}
 #bar button:hover{background:#3a618f}
 .xterm .xterm-viewport{scrollbar-width:thin;scrollbar-color:var(--t-thumb,#334155) var(--t-bg,#0b1220)}
-#view{position:absolute;top:40px;left:0;right:0;bottom:0}
+#view{position:absolute;top:40px;left:0;right:var(--side);bottom:0}
 #term-box{position:absolute;inset:0;box-sizing:content-box;padding:6px 4px 22px 8px;background:var(--t-bg,#0b1220)}
 /* 터미널 테마 고르기 (TERM_THEMES, localStorage termTheme) */
 #b-theme{background:#2c4f7c;color:#fff;border:1px solid #47698f;border-radius:5px;padding:3px 6px;font-size:12px;font-family:inherit;cursor:pointer}
@@ -36,16 +38,44 @@ html,body{margin:0;height:100%;background:#0b1220;color:#e2e8f0;font-family:'Not
 #rec{font-size:12px;color:#fca5a5;white-space:nowrap;cursor:help}
 #rec.err{color:#fbbf24}
 #bar button:disabled{opacity:.5;cursor:default}
-#ft{position:absolute;top:0;right:0;bottom:0;width:440px;display:none;flex-direction:column;background:#111a2e;border-left:1px solid #26354f;font-size:12.5px;z-index:5}
-#ft.on{display:flex}
-#view.ft-open #term-box{right:440px}
-#ft .ft-head{display:flex;align-items:center;gap:8px;padding:9px 10px 7px;font-weight:700;font-size:13px}
-#ft .ft-head .sp{flex:1}
-#ft .ft-head small{font-weight:400;color:#8ea3bf}
+#side{position:fixed;top:0;right:0;bottom:0;width:var(--side);display:flex;flex-direction:column;background:#111a2e;border-left:1px solid #26354f;font-size:12.5px;z-index:5}
+#side-grip{position:absolute;left:-4px;top:0;bottom:0;width:8px;cursor:col-resize;z-index:6;touch-action:none}#side-grip:hover,#side-grip.on{background:#3b82f6;opacity:.6}
+#side-head{height:40px;flex:none;display:flex;align-items:center;background:#1e3a5f;border-bottom:1px solid #0f2540;padding:0 4px 0 14px;font-size:13px}
+#side-head button{background:none;border:none;color:#b6c6da;font:600 13px inherit;font-family:inherit;padding:0 12px;cursor:pointer}
+#side-head .sp{flex:1}#side-head button:hover{color:#fff}
+#mn{flex:1;min-height:0;display:flex;flex-direction:column}
+#mn .find{display:flex;gap:6px;padding:10px 12px}
+#mn .find input{flex:1;min-width:0;background:#0b1220;color:#e2e8f0;border:1px solid #47698f;border-radius:5px;padding:7px 9px;font:13px inherit;font-family:inherit}
+#mn select{background:#0b1220;color:#e2e8f0;border:1px solid #334766;border-radius:5px;padding:4px 6px;font:12px inherit;font-family:inherit;max-width:60%}
+#mn button{background:#2c4f7c;color:#fff;border:1px solid #47698f;border-radius:5px;padding:3px 9px;font-size:12px;font-family:inherit;cursor:pointer;white-space:nowrap}#mn button:hover{background:#3a618f}
+#mn-body{flex:1;min-height:0;overflow:auto;border-top:1px solid #26354f;scrollbar-width:thin;scrollbar-color:#334155 #111a2e}
+#mn .empty{padding:28px 20px;text-align:center;color:#8ea3bf;line-height:1.7}#mn .err{padding:16px;color:#fca5a5;line-height:1.6}
+.mn-info{padding:8px 12px;color:#8ea3bf;font-size:12px}
+.mn-hit{padding:9px 12px;border-top:1px solid #1b2840;cursor:pointer;line-height:1.5}.mn-hit:hover,.mn-hit:focus{background:#1a2a45;outline:none}
+.mn-hit .t{font-size:13.5px;font-weight:600;color:#eef2f8}.mn-hit .t em{font:600 11px inherit;font-family:inherit;color:#b6c6da;border:1px solid #47698f;border-radius:3px;padding:0 5px;margin-right:6px}
+.mn-hit .p{color:#8ea3bf;font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.mn-hit .s{color:#b6c6da;font-size:12px;overflow-wrap:anywhere}.mn-hit b{color:#fbbf24;font-weight:700}
+.mn-top{position:sticky;top:0;z-index:2;display:flex;gap:6px;align-items:center;padding:8px 12px;background:#111a2e;border-bottom:1px solid #26354f}.mn-top .sp{flex:1}
+.mn-path{padding:9px 14px 0;color:#8ea3bf;font-size:11.5px;line-height:1.5}
+.mn-md{padding:0 14px 40px;color:#d5dbe6;font-size:13.5px;line-height:1.7;overflow-wrap:anywhere}
+.mn-md h1,.mn-md h2,.mn-md h3,.mn-md h4,.mn-md h5{color:#fff;line-height:1.4;margin:18px 0 8px;scroll-margin-top:46px}.mn-md h1{font-size:17px}.mn-md h2{font-size:16px}.mn-md h3{font-size:14.5px}.mn-md h4,.mn-md h5{font-size:13.5px}
+.mn-md p{margin:8px 0}.mn-md ul,.mn-md ol{margin:8px 0;padding-left:22px}.mn-md a{color:#93c5fd}.mn-md hr{border:0;border-top:1px solid #26354f;margin:16px 0}.mn-md img{max-width:100%}
+.mn-md blockquote{margin:10px 0;padding:6px 12px;border-left:3px solid #d97706;background:#1b2438}
+.mn-md table{display:block;overflow-x:auto;border-collapse:collapse;margin:10px 0;font-size:12.5px;line-height:1.5}.mn-md th,.mn-md td{border:1px solid #2c3d5a;padding:4px 8px;text-align:left;vertical-align:top;overflow-wrap:normal}.mn-md th{background:#1a2a45;color:#eef2f8}
+.mn-md code.i{font:12.5px 'D2Coding',Consolas,'SF Mono',monospace;background:#0b1220;color:#fcd9a0;border-radius:3px;padding:1px 5px;cursor:copy}.mn-md code.i:hover{background:#24385a}
+.mn-cmd,.mn-out{position:relative;margin:10px 0;background:#0b1220;border:1px solid #2c3d5a;font:13px/1.6 'D2Coding','Cascadia Mono',Consolas,'SF Mono',monospace}
+.mn-cmd{border-left:3px solid #60a5fa;color:#eef2f8}.mn-cmd div{padding:2px 12px;white-space:pre-wrap;overflow-wrap:anywhere}
+.mn-cmd .c{color:#8ea3bf}.mn-cmd .u{cursor:copy}.mn-cmd .u:hover,.mn-cmd .u:focus{background:#24385a;outline:none}
+.mn-cmd .risk{box-shadow:inset 3px 0 #ef4444;color:#fca5a5}.mn-cmd .risk::after{content:'주의';float:right;font:700 11px 'Noto Sans KR','Malgun Gothic',sans-serif;line-height:20px;color:#fff;background:#b91c1c;border-radius:3px;padding:0 6px;margin-left:8px}
+.mn-out pre{margin:0;padding:8px 12px;overflow-x:auto;color:#a9b7cb;font:12px/1.5 'D2Coding','Cascadia Mono',Consolas,'SF Mono',monospace}
+.mn-cmd .all,.mn-out .all{display:block;margin:0 0 0 auto;font-size:11px!important;padding:1px 8px!important;border-width:0 0 1px 1px!important;border-radius:0!important;background:#1a2a45!important;color:#b6c6da!important}
+.mn-out .all{position:absolute;top:0;right:0;opacity:0}.mn-out:hover .all,.mn-out .all:focus{opacity:1}
+.done,.mn-md code.i.done{background:#166534!important}
+#mn-msg{flex:none;display:none;padding:8px 12px;font-size:12px;line-height:1.5;background:#14532d;color:#fff}#mn-msg.on,#mn-msg.warn{display:block}#mn-msg.warn{background:#92400e}
+#ft{flex:1;min-height:0;display:none;flex-direction:column}
 #ft button{background:#2c4f7c;color:#fff;border:1px solid #47698f;border-radius:5px;padding:3px 9px;font-size:12px;font-family:inherit;cursor:pointer;white-space:nowrap}
 #ft button:hover{background:#3a618f}
 #ft button.x{background:none;border:none;font-size:16px;color:#b6c6da;padding:0 4px}
-#ft .ft-path{display:flex;gap:5px;padding:0 10px 8px}
+#ft .ft-path{display:flex;gap:5px;padding:10px 10px 8px}
 #ft .ft-path input{flex:1;min-width:0;background:#0b1220;color:#e2e8f0;border:1px solid #334766;border-radius:5px;padding:4px 7px;font-family:'SF Mono','Fira Code',Consolas,monospace;font-size:12px}
 #ft .ft-list{flex:1;overflow:auto;border-top:1px solid #26354f;border-bottom:1px solid #26354f;position:relative;scrollbar-width:thin;scrollbar-color:#334155 #111a2e}
 #ft table{width:100%;border-collapse:collapse;table-layout:fixed}
@@ -79,6 +109,7 @@ html,body{margin:0;height:100%;background:#0b1220;color:#e2e8f0;font-family:'Not
   <button id="b-cad" style="display:none" onclick="sendCAD()" title="원격 서버에 Ctrl+Alt+Del 보내기">Ctrl+Alt+Del</button>
   <button id="b-paste" style="display:none" onclick="pushClipboard(true)" title="내 PC 클립보드 내용을 원격 서버로 보내기">클립보드 보내기</button>
   <button id="b-ask" style="display:none" onclick="askToggle()" title="누르면 지금까지 이 접속에서 한 작업을 바로 분석해 더 나은 방법·작업계획서·매뉴얼을 만듭니다 (창을 닫지 않아도 됨, 누른 뒤의 작업은 안 들어감)">개선·매뉴얼 요청</button>
+  <button id="b-mn" style="display:none" onclick="manToggle()" title="오른쪽에 내 기술 노트를 띄워 절차와 명령을 찾아봅니다">매뉴얼</button>
   <button id="b-ft" style="display:none" onclick="ftToggle()" title="이 서버와 파일 주고받기 (SFTP — 지금 로그인한 계정 권한)">파일</button>
   <button onclick="toggleFull()">전체 화면</button>
   <button onclick="reconnect()">다시 접속</button>
@@ -88,8 +119,17 @@ html,body{margin:0;height:100%;background:#0b1220;color:#e2e8f0;font-family:'Not
   <div id="term-box" style="display:none"></div>
   <div id="rdp-box" style="display:none"></div>
   <div id="msg"><div class="t" id="msg-t"></div><div class="d" id="msg-d"></div><div class="b"><button onclick="reconnect()">다시 접속</button><button id="msg-key" class="warn" style="display:none" onclick="acceptKey()">새 키로 접속</button></div></div>
+</div>
+<div id="side" style="display:none">
+  <div id="side-grip" title="끌어서 폭 바꾸기 · 두 번 누르면 처음 폭(1/3)으로"></div>
+  <div id="side-head"><b id="side-t"></b><span class="sp"></span><button onclick="sideClose()" title="오른쪽 칸 접기 — 왼쪽 위 [매뉴얼]·[파일]로 다시 엽니다">접기 ✕</button></div>
+  <div id="mn">
+    <div class="find"><input id="mn-q" type="search" spellcheck="false" autocomplete="off" placeholder="작업·명령으로 찾기 (예: lvm 확장, nmcli)" aria-label="작업 매뉴얼 찾기">
+      <select id="mn-os" onchange="mnSearch()" aria-label="OS"><option value="">모든 OS</option><option value="L">Linux</option><option value="A">AIX</option></select><button onclick="mnLoad()" title="포털에서 고친 노트 다시 읽기">↻</button></div>
+    <div id="mn-body"></div>
+    <div id="mn-msg" role="status"></div>
+  </div>
   <div id="ft">
-    <div class="ft-head">파일 주고받기 <small id="ft-who"></small><span class="sp"></span><button class="x" onclick="ftToggle(false)" title="닫기">✕</button></div>
     <div class="ft-path">
       <button onclick="ftUp()" title="위 폴더">↑</button>
       <input id="ft-path" spellcheck="false" onkeydown="if(event.key==='Enter') ftGo(this.value.trim())" title="경로를 적고 Enter">
@@ -111,6 +151,9 @@ html,body{margin:0;height:100%;background:#0b1220;color:#e2e8f0;font-family:'Not
 <script src="/static/vendor/xterm.js?v=1"></script>
 <script src="/static/vendor/xterm-addon-fit.js?v=1"></script>
 <script src="/static/vendor/guacamole-common.min.js?v=1"></script>
+<script src="/static/vendor/marked.min.js?v=9.1.2"></script>
+<script src="/static/js/app/00-markdown.js?v=301"></script>
+<script src="/static/js/remote-manual.js?v=2"></script>
 <script>
 const Q = new URLSearchParams(location.search);
 const CONN = Q.get('c') || '', KIND = (Q.get('k') || 'ssh').toLowerCase();
@@ -167,6 +210,7 @@ var term, fit, sock, bsKey = '\x7f';
 function startSSH(){
   $('term-box').style.display = '';
   $('b-theme').style.display = '';
+  sideStart();
   const {_thumb, ...theme} = TERM_THEMES[_termTheme()];
   term = new Terminal({cursorBlink: true, fontSize: 14, scrollback: 10000,
     fontFamily: "'D2Coding','Cascadia Mono',Consolas,'SF Mono','Fira Code','Noto Sans Mono CJK KR',monospace", theme});
@@ -192,7 +236,7 @@ function startSSH(){
       bsKey = m.os === 'AIX' ? '\b' : '\x7f';
       ready = true; setState('연결됨', 'ok'); send({t: 'r', c: term.cols, r: term.rows});
       if(m.ft){ FT = m.ft; $('b-ft').style.display = ''; }
-      recShow(m); }
+      mnSetOs(m.os); sideDraw(); recShow(m); }
     else if(m.t === 'ask') askDone(m);
     else if(m.t === 'error'){ failed = true; setState('접속 실패', 'bad');
       newKey = m.hostkey || ''; $('msg-key').style.display = newKey ? '' : 'none';
@@ -264,10 +308,11 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;',
 const fsize = n => n < 1024 ? n + 'B' : n < 1048576 ? (n / 1024).toFixed(1) + 'KB' : n < 1073741824 ? (n / 1048576).toFixed(1) + 'MB' : (n / 1073741824).toFixed(2) + 'GB';
 function ftOff(){ FT = ''; $('b-ft').style.display = 'none'; ftToggle(false); }
 function ftToggle(on){
-  on = on === undefined ? !$('ft').classList.contains('on') : on;
+  on = on === undefined ? !($('ft').classList.contains('on') && sideTab === 'ft') : on;
   if(on && !FT) return;
-  $('ft').classList.toggle('on', on); $('view').classList.toggle('ft-open', on); $('b-ft').classList.toggle('on', on);
-  if(fit) setTimeout(() => fit.fit(), 30);
+  $('ft').classList.toggle('on', on);
+  if(on) sideTab = 'ft';
+  sideDraw();
   if(on && !ftItems.length) ftGo(ftPath);
   if(!on && term) term.focus();
 }
@@ -329,7 +374,7 @@ function ftUploadOne(file, overwrite){
 }
 async function ftUpload(files){
   if(!FT || !files.length) return;
-  if(!$('ft').classList.contains('on')) ftToggle(true);
+  if(!$('ft').classList.contains('on') || sideTab !== 'ft') ftToggle(true);
   if(!ftPath) await ftGo('');
   for(const f of files) await ftUploadOne(f);
   ftGo(ftPath);

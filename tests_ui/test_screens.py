@@ -988,6 +988,77 @@ def test_remote_terminal_theme(page):
     _check(page, "원격 접속 터미널 색")
 
 
+MANUAL_NOTES = [
+    {"id": "m1", "title": "Rocky LVM 매뉴얼", "category": "OS/서버구축", "tags": "linux, lvm", "body":
+     "# LVM\n\n머리말\n\n## 1. 확인\n\n```sh\n# 제목 아님\nlsblk\n```\n\n## 2. 용량 확장\n\n순서대로 한다. `pvs` 로 확인\n\n### 2.1 VG 확장\n\n```sh\npvcreate /dev/sdc   # 새 디스크\n"
+     "vgextend vg_data \\\n  /dev/sdc\ncat > /tmp/a <<EOF\n# 안쪽\nEOF\n```\n\n```\n  Physical volume created\n```\n\n<img src='data:,' onerror=\"window.__xss=1\">\n\n## 3. 확인\n\n끝 확인"},
+    {"id": "m2", "title": "AIX 파일시스템 확장", "category": "OS/서버구축", "tags": "AIX", "body": "## 확장\n\n```bash\nchfs -a size=+1G /data\n```"},
+]
+
+
+def test_remote_manual(page):
+    """SSH 창 오른쪽 작업 매뉴얼: 1/3 로 열린 채 시작, 절차 단위 검색, 명령만 복사(터미널로 보내지 않음), 전체 문서·새로고침 기억, 파일 탭, 접기."""
+    base = page.url.split("/#")[0].split("/remote")[0].rstrip("/")
+    sent = []
+
+    def ws(route):
+        route.send('{"t":"ready","os":"AIX","ft":"tok"}')
+        route.on_message(lambda m: sent.append(m))
+    page.route_web_socket(re.compile(r".*/ssh.*"), ws)
+    page.route("**/technotes", lambda r: r.fulfill(json=MANUAL_NOTES))
+    page.route("**/api/remote/ft/**", lambda r: r.fulfill(json={"path": "/root", "items": [], "more": False}))
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=base)
+    clip = lambda: page.evaluate("() => navigator.clipboard.readText()")
+    w = lambda s: page.evaluate("s => Math.round(document.querySelector(s).getBoundingClientRect().width)", s)
+    page.goto(base + "/remote?c=x&k=ssh&n=test&t=root@test")
+    page.wait_for_selector(".mn-hit")
+    assert w("#side") == round(1600 / 3) and w("#bar") == 1600 - w("#side") == w("#view")
+    assert page.inner_text(".mn-hit >> nth=0").find("AIX") >= 0                   # 접속한 서버 OS 문서 먼저
+    cols = page.evaluate("() => term.cols")
+    page.fill("#mn-q", "lvm 확장")
+    page.wait_for_function("() => document.querySelector('.mn-info').textContent.startsWith('절차 2곳')")
+    assert "용량 확장" in page.inner_text(".mn-hit >> nth=0") or "VG 확장" in page.inner_text(".mn-hit >> nth=0")
+    page.locator(".mn-hit").filter(has=page.locator(".t", has_text=re.compile(r"^2\. 용량 확장$"))).click()
+    md = page.inner_text("#mn-md")
+    assert "pvcreate" in md and "끝 확인" not in md and "머리말" not in md              # 그 절차만 (하위 제목은 함께)
+    assert page.locator(".mn-cmd .u").count() == 3 and page.locator(".mn-cmd .risk").count() == 1
+    sent.clear()
+    page.click(".mn-cmd .u >> nth=1")
+    page.wait_for_selector("#mn-msg.warn")
+    assert clip() == "vgextend vg_data \\\n  /dev/sdc"
+    page.click(".mn-cmd .u >> nth=2")
+    page.wait_for_timeout(100)
+    assert clip() == "cat > /tmp/a <<EOF\n# 안쪽\nEOF"
+    page.click("#mn-md code.i")
+    page.wait_for_timeout(100)
+    assert clip() == "pvs" and not [m for m in sent if '"t":"i"' in m]               # 복사만 — 터미널에는 아무것도 안 들어감
+    assert page.evaluate("() => document.activeElement.classList.contains('xterm-helper-textarea')")
+    page.click("text=전체 문서")
+    assert "끝 확인" in page.inner_text("#mn-md") and page.locator("#mn-toc option").count() == 5
+    page.reload()                                                                  # [다시 접속]
+    page.wait_for_selector("#mn-toc")
+    assert page.input_value("#mn-q") == "lvm 확장" and page.input_value("#mn-toc") == "2"
+    assert not page.evaluate("() => window.__xss")
+    # 파일 ↔ 매뉴얼 ↔ 접기 (접힘은 기억)
+    page.click("#b-ft")
+    assert page.is_visible("#ft-path") and not page.is_visible("#mn-q") and page.inner_text("#side-t") == "파일 주고받기"
+    assert page.locator("button:visible", has_text=re.compile("^파일$")).count() == 1       # 여는 버튼은 막대에 하나만
+    page.click("#b-mn")
+    assert page.is_visible("#mn-q") and not page.is_visible("#ft-path")
+    page.click("text=접기 ✕")
+    page.wait_for_function("c => term.cols > c", arg=cols)
+    assert w("#view") == 1600
+    page.reload()
+    page.wait_for_selector(".xterm-screen")
+    assert not page.is_visible("#side")
+    page.click("#b-mn")
+    page.wait_for_selector("#mn-toc")
+    page.mouse.move(1600 - w("#side"), 500); page.mouse.down(); page.mouse.move(900, 500, steps=4); page.mouse.up()
+    assert abs(w("#side") - 700) <= 3
+    page.evaluate("() => { ['termSide', 'termSideW'].forEach(k => localStorage.removeItem(k)); sessionStorage.removeItem('termManual'); }")
+    _check(page, "SSH 창 작업 매뉴얼")
+
+
 def test_remote_host_key_changed(page):
     """SSH 서버 키가 바뀌었다는 오류 → [새 키로 접속] 이 보이고, 누르면 그 지문(accept)으로 다시 붙음.
     주소에서는 바로 지워 [다시 접속]·새로고침이 같은 값을 보내지 않음."""

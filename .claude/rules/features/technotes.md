@@ -2,6 +2,7 @@
 paths:
   - "routers/technotes.py"
   - "static/js/app/12-technotes.js"
+  - "static/js/app/00-markdown.js"
   - "tests/test_technotes.py"
 ---
 # 기술 노트 (`page-technotes`)
@@ -26,7 +27,7 @@ paths:
 - 첨부 칸은 작성 창(`tn-files`)·보기 창(`view-tn-files`)이 `_tnFilesDraw` 를 같이 씀. 새 노트는 `_tnPending` 에 두었다가 저장 뒤 올리고, 저장한 노트는 고르는 즉시 올린다([취소]해도 남음). 바뀌면 `tnFilesReload`(쓰던 본문은 건드리지 않음). 복제는 첨부를 옮기지 않는다.
 - 목록: 분류·태그·정렬(`tn-sort`: 최근 수정순/작성순/제목순, 고정은 늘 위)·검색(띄어 쓴 낱말 모두 포함, 제목·본문·태그·분류·첨부 파일 이름). 고정 노트는 제목 앞 `고정` 배지, 관리 칸 `icon-btn pin`(누르면 고정/해제). 만든 작업이 있으면 미리보기 줄 앞에 '작업 12/01 사이트 - 제목'.
 - 작성 창: '양식 넣기'(`TN_TEMPLATES` 트러블슈팅·작업 절차·명령어 모음 — 빈 본문이면 그대로, 아니면 커서 자리에), Tab = 빈칸 2개 들여쓰기(여러 줄 선택 시 줄마다 — 줄바꿈까지 고르면 그 뒤 줄은 빼고, Shift+Tab 내어쓰기), Ctrl+S = 저장. 작업에서 만든 초안이면 위에 안내(`tn-from`)와 숨은 `tn-entry-id`.
-- **본문 그리기 `_tnRender`**(marked → `_tnClean`): **남길 것 목록**으로 거른다 — 태그 `_TN_TAGS`(마크다운이 만드는 것 + `details`/`summary`, 체크칸 input 은 보기만), 속성 `_TN_ATTRS`, 주소 `_tnSafeUrl`(제어 문자·공백을 뺀 뒤 http·https·mailto·상대 주소만), `_TN_DROP`(svg·base·meta·form·button 등)은 내용째 지우고 그 밖의 모르는 태그(`<vmid>` 같은 글)는 글자만 남김. 지울 것 목록이던 예전 방식은 svg 링크·`<base>`(이후 API 요청이 다른 서버로)·'java<탭>script:' 가 빠져나갔음. 프로젝트 설명·라이선스 설명(관리자가 쓰고 모두가 봄)·포털 기획서도 이 함수를 쓰고, 노트 초안에는 구글 캘린더 일정 설명이 들어오므로 허용 목록을 넓힐 때 조심(시험 tests_ui `test_markdown_render_is_sanitized`).
+- **본문 그리기 `_tnRender`**(`00-markdown.js` — SSH 창 작업 매뉴얼 `remote.html` 도 불러오므로 다른 화면 파일의 함수를 쓰지 않음, marked → `_tnClean`): **남길 것 목록**으로 거른다 — 태그 `_TN_TAGS`(마크다운이 만드는 것 + `details`/`summary`, 체크칸 input 은 보기만), 속성 `_TN_ATTRS`, 주소 `_tnSafeUrl`(제어 문자·공백을 뺀 뒤 http·https·mailto·상대 주소만), `_TN_DROP`(svg·base·meta·form·button 등)은 내용째 지우고 그 밖의 모르는 태그(`<vmid>` 같은 글)는 글자만 남김. 지울 것 목록이던 예전 방식은 svg 링크·`<base>`(이후 API 요청이 다른 서버로)·'java<탭>script:' 가 빠져나갔음. 프로젝트 설명·라이선스 설명(관리자가 쓰고 모두가 봄)·포털 기획서도 이 함수를 쓰고, 노트 초안에는 구글 캘린더 일정 설명이 들어오므로 허용 목록을 넓힐 때 조심(시험 tests_ui `test_markdown_render_is_sanitized`).
 - 저장은 `_tnSaving` 으로 한 번만(응답 전에 Ctrl+S·버튼을 또 누르면 같은 노트가 두 건 생겼음). 분류를 null·빈 값으로 보내면 '기타'.
 - 보기 창: 작성·수정일, 만든 작업 줄 + [작업 열기](`openEntry`), [맨 위에 고정], [.md 내려받기](브라우저에서 만듦), [복제](사본으로 작성 창), [본문 복사], [수정].
 - 테스트 VM SSH 작업 분석 5단계의 [기술 노트로 남기기](`15-lab.js` `labRecToNote`)도 이 작성 창을 매뉴얼 초안으로 연다(`lab.md`).
