@@ -10,6 +10,8 @@
  - 후속 조치:  PATCH /issue-docs/{id} {follow_up, follow_note} → 대시보드 '확인할 것'(follow_count)
  - 종류(kind): issue = 이슈 문서, mop = 세부 작업계획을 정리한 문서(입력 창 '세부 작업계획' 탭의 '문서 첨부', 2026-12-15).
    올리기·목록은 ?kind= 로 나누고, 모아 보기·검색·배지·후속 조치는 이슈 문서만 센다. 보기·받기·삭제는 같은 API.
+ - 기술 노트 첨부(kind=note): POST|GET /technotes/{note_id}/files — entry_id 칸에 노트 id 를 넣는다. 보기·받기·바꾸기·삭제는 같은 API,
+   모아 보기·배지·후속 조치에는 안 들어감. 스크립트·설정 파일·압축(NOTE_TEXTS·NOTE_ETC)도 받는다.
 파일: uploads/<eng_id>/entries/<uuid+확장자> (database.entry_file_path). 표: entry_files (마이그레이션 0013).
 """
 import os
@@ -22,11 +24,11 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from lxml import html as LH
 from pydantic import BaseModel
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 import database
 import docpdf
-from database import Entry, EntryFile, Site, entry_of, get_db
+from database import Entry, EntryFile, Site, TechNote, entry_of, get_db
 
 router = APIRouter(prefix="/api/engineers/{eng_id}", tags=["issuedocs"])
 
@@ -36,8 +38,11 @@ DOCX, TEXTS = {".docx"}, {".txt", ".log", ".md", ".csv"}
 INLINE = {".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
           ".gif": "image/gif", ".webp": "image/webp"}
 ALLOWED = DOCX | TEXTS | set(INLINE) | {".doc", ".hwp", ".hwpx", ".xlsx", ".xls", ".pptx", ".zip"}
+# 기술 노트에는 스크립트·설정 파일도 붙인다 (보기 창은 글자로만 보여 줌)
+NOTE_TEXTS = {".sh", ".ps1", ".bat", ".cmd", ".py", ".sql", ".conf", ".cfg", ".ini", ".yaml", ".yml", ".json", ".xml"}
+NOTE_ETC = {".tar", ".gz", ".tgz", ".7z"}
 KINDS = ("issue", "mop")
-ISSUE = "issue"
+ISSUE, NOTE = "issue", "note"
 
 
 def _ext(name: str) -> str:
@@ -219,7 +224,7 @@ def _dict(f: EntryFile, e: Optional[Entry] = None, sites: Optional[dict] = None)
     # doc_kind = 문서 종류(issue/mop). 보기 응답의 kind(html/text/pdf…)와 이름이 겹치지 않게 따로 둔다
     d = {"id": f.id, "entry_id": f.entry_id, "doc_kind": f.kind or ISSUE, "filename": f.filename, "size": f.size or 0, "ext": _ext(f.filename),
          "uploaded_at": f.uploaded_at or "", "follow_up": bool(f.follow_up), "follow_note": f.follow_note or "",
-         "viewable": _ext(f.filename) in DOCX | TEXTS | set(INLINE)}
+         "viewable": _ext(f.filename) in DOCX | TEXTS | NOTE_TEXTS | set(INLINE)}
     if e is not None:
         d.update({"day": e.day or "", "title": e.title or "", "types": entry_types(e), "inc_id": e.inc_id or "",
                   "site_name": (sites or {}).get(e.site_id) or e.customer or "", "site_id": e.site_id or ""})
@@ -261,14 +266,15 @@ def mop_doc_names(db, eng_id, entry_id) -> list:
                                                              EntryFile.kind == "mop").order_by(EntryFile.uploaded_at, EntryFile.filename)]
 
 
-def _receive(eng_id: str, file: UploadFile):
+def _receive(eng_id: str, file: UploadFile, kind: str = ISSUE):
     """올린 파일을 uploads 에 저장 → (원래 이름, 저장 이름, 경로, 크기). 형식·크기 검사."""
     name = os.path.basename((file.filename or "").replace("\\", "/")).strip()
     if not name:
         raise HTTPException(400, detail="파일 이름이 없습니다")
     ext = _ext(name)
-    if ext not in ALLOWED:
-        raise HTTPException(400, detail="올릴 수 있는 파일: 워드(.docx/.doc)·한글·PDF·그림·텍스트·엑셀·파워포인트·zip")
+    if ext not in (ALLOWED | NOTE_TEXTS | NOTE_ETC if kind == NOTE else ALLOWED):
+        raise HTTPException(400, detail="올릴 수 있는 파일: 워드(.docx/.doc)·한글·PDF·그림·텍스트·엑셀·파워포인트·zip"
+                            + ("·스크립트(.sh/.ps1 등)·설정 파일·tar/gz/7z" if kind == NOTE else ""))
     stored = f"{uuid.uuid4()}{ext}"
     path = database.entry_file_path(eng_id, stored)
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -329,16 +335,58 @@ def list_entry_files(eng_id: str, entry_id: str, db: Session = Depends(get_db), 
 @router.post("/entries/{entry_id}/files")
 def upload_entry_file(eng_id: str, entry_id: str, file: UploadFile = File(...), db: Session = Depends(get_db), kind: str = ISSUE):
     kind = _kind(kind)
-    e = _entry(db, eng_id, entry_id)
-    name, stored, path, size = _receive(eng_id, file)
+    return _add_file(db, eng_id, _entry(db, eng_id, entry_id).id, file, kind)
+
+
+def _add_file(db, eng_id, owner_id, file: UploadFile, kind: str) -> dict:
+    name, stored, path, size = _receive(eng_id, file, kind)
     ext = _ext(name)
-    f = EntryFile(id=str(uuid.uuid4()), engineer_id=eng_id, entry_id=e.id, filename=name, stored_name=stored,
+    f = EntryFile(id=str(uuid.uuid4()), engineer_id=eng_id, entry_id=owner_id, filename=name, stored_name=stored,
                   size=size, text=extract_text(path, ext), follow_up=False, follow_note="", kind=kind,
                   uploaded_at=datetime.now().strftime("%Y-%m-%d %H:%M"))
     db.add(f)
     db.commit()
     _ensure_pdf(f)                                       # 워드면 보기용 PDF 사본 (몇 초)
     return _dict(f)
+
+
+# ── 기술 노트 첨부 ───────────────────────────────────
+def note_files(db, eng_id, note_ids=None) -> dict:
+    """노트 id → 첨부 목록 (올린 순). 목록 응답에 실으므로 검색용 본문(text)은 읽지 않는다."""
+    q = db.query(EntryFile).options(defer(EntryFile.text)).filter(EntryFile.engineer_id == eng_id, EntryFile.kind == NOTE)
+    if note_ids is not None:
+        q = q.filter(EntryFile.entry_id.in_(note_ids))
+    out = {}
+    for f in q.order_by(EntryFile.uploaded_at, EntryFile.filename):
+        out.setdefault(f.entry_id, []).append(_dict(f))
+    return out
+
+
+def delete_note_files(db, eng_id, note_id) -> list:
+    """노트를 지울 때: 첨부 줄을 지우고(commit 은 부른 쪽) 저장 이름을 돌려준다 — commit 뒤 _remove_files 로 파일을 지운다."""
+    rows = db.query(EntryFile).filter(EntryFile.engineer_id == eng_id, EntryFile.entry_id == note_id, EntryFile.kind == NOTE).all()
+    stored = [f.stored_name for f in rows]
+    for f in rows:
+        db.delete(f)
+    return stored
+
+
+def _note(db, eng_id, note_id) -> TechNote:
+    n = db.query(TechNote).filter(TechNote.id == note_id, TechNote.engineer_id == eng_id).first()
+    if not n:
+        raise HTTPException(404, detail="기술 노트를 찾을 수 없습니다")
+    return n
+
+
+@router.get("/technotes/{note_id}/files")
+def list_note_files(eng_id: str, note_id: str, db: Session = Depends(get_db)):
+    _note(db, eng_id, note_id)
+    return note_files(db, eng_id, [note_id]).get(note_id, [])
+
+
+@router.post("/technotes/{note_id}/files")
+def upload_note_file(eng_id: str, note_id: str, file: UploadFile = File(...), db: Session = Depends(get_db)):
+    return _add_file(db, eng_id, _note(db, eng_id, note_id).id, file, NOTE)
 
 
 # ── 모아 보기·검색 ───────────────────────────────────
@@ -406,7 +454,7 @@ def view_issue_doc(eng_id: str, fid: str, db: Session = Depends(get_db)):
             d.update(kind="html", html=docx_html(path))
         except Exception:
             d.update(kind="none", reason="워드 파일을 읽지 못했습니다 — 원본을 받아 확인하세요")
-    elif ext in TEXTS:
+    elif ext in TEXTS | NOTE_TEXTS:
         d.update(kind="text", text=_read_text(path))
     elif ext == ".pdf":
         d.update(kind="pdf")
@@ -445,7 +493,7 @@ def issue_doc_pdf(eng_id: str, fid: str, db: Session = Depends(get_db)):
 def replace_issue_doc(eng_id: str, fid: str, file: UploadFile = File(...), db: Session = Depends(get_db)):
     """파일 바꾸기: 같은 줄(입력·종류·후속 조치는 그대로)의 파일을 새것으로. 예전 파일·PDF 사본은 지운다."""
     f = _get(db, eng_id, fid)
-    name, stored, path, size = _receive(eng_id, file)
+    name, stored, path, size = _receive(eng_id, file, f.kind or ISSUE)
     old = f.stored_name
     f.filename, f.stored_name, f.size = name, stored, size
     f.text = extract_text(path, _ext(name))

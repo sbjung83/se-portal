@@ -270,7 +270,8 @@ def build_weekly(eng_id: str, start: Optional[str], db: Session):
         r["counts"]["F"] += n
         for t in (s.extra_types or "").split(","):          # 점검과 함께 한 지원(체크한 구분마다 1건 × 날 수)
             if t in SUPPORT_COL:
-                r["counts"][SUPPORT_COL[t]] += n
+                with_check = r.setdefault("with_check", {})
+                with_check[SUPPORT_COL[t]] = with_check.get(SUPPORT_COL[t], 0) + n
         lp = linked.get(s.id)
         r["workers"] += _workers(lp.worker if lp else "")
 
@@ -289,6 +290,11 @@ def build_weekly(eng_id: str, start: Optional[str], db: Session):
         for c in cols:
             r["counts"][c] += n
         r["workers"] += _workers(p.worker)
+
+    # 점검에 체크한 지원과 같은 날·같은 고객사에 따로 등록한 같은 열의 지원은 같은 작업으로 보고 큰 쪽만 센다
+    for r in rows.values():
+        for c, n in r.get("with_check", {}).items():
+            r["counts"][c] = max(r["counts"][c], n)
 
     # 장애지원: 이번 주 발생한 장애 전체
     for i in Incident.query(db).filter(Incident.engineer_id == eng_id).all():
@@ -325,7 +331,7 @@ def build_weekly(eng_id: str, start: Optional[str], db: Session):
 
     # 특이사항은 자동으로 채우지 않는다 — 엔지니어가 직접 쓴다(사용자 결정 2026-12-21, 예전엔 미해결 이슈·진행 중 장애)
 
-    # 확정사항 기본값: 다음 주(월~일)에 등록된 점검 · 기술지원 · 장애처리 (구분은 [점검·장애처리] 처럼 함께 표시)
+    # 확정사항 기본값: 다음 주(월~일)에 등록된 점검 · 기술지원 · 장애처리 (구분은 [점검/장애처리] 처럼 함께 표시)
     # 점검·기술지원과 함께 등록한 장애는 그 일정 줄에 구분만 붙이고, 장애처리만 한 건은 따로 한 줄
     nxt = []      # (날짜, 사이트, 제목, 구분 목록, 일정 id)
     for s in Schedule.query(db).filter(Schedule.engineer_id == eng_id).all():
@@ -345,8 +351,25 @@ def build_weekly(eng_id: str, start: Optional[str], db: Session):
                 by_id[i.entry_id][3].append("장애처리")
         else:
             nxt.append((i.occurred_at[:10], i.site or "", i.title, ["장애처리"], i.id))
+    # 같은 날·같은 고객사의 점검과 기술지원은 한 줄로: [점검/기술지원] 사이트 : 점검 제목 및 작업 제목
+    checks = {}
+    for x in nxt:
+        if x[1] and "점검" in x[3]:
+            checks.setdefault((x[0], x[1]), x)
+    joined, works = [], {}
+    for x in nxt:
+        host = checks.get((x[0], x[1]))
+        if host is None or "점검" in x[3] or x[3] == ["장애처리"]:
+            joined.append(x)
+            continue
+        host[3].extend(k for k in x[3] if k not in host[3])
+        titles = works.setdefault(host[4], [])
+        if x[2] != host[2] and x[2] not in titles:
+            titles.append(x[2])
+    nxt = [(d, site, title + (" 및 " + ", ".join(works[i]) if works.get(i) else ""), kinds, i)
+           for d, site, title, kinds, i in joined]
     nxt.sort(key=lambda x: (x[0], x[1], x[2]))
-    confirmed = [f"{n}. [{'·'.join(kinds)}] {site} : {title} ({d[5:7].lstrip('0')}/{d[8:10].lstrip('0')})"
+    confirmed = [f"{n}. [{'/'.join(kinds)}] {site} : {title} ({d[5:7].lstrip('0')}/{d[8:10].lstrip('0')})"
                  for n, (d, site, title, kinds, _id) in enumerate(nxt, 1)]
 
     totals = {c: sum(r["counts"][c] for r in out) for c in COUNT_COLS}

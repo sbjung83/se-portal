@@ -190,7 +190,7 @@ async function renderUsers(){
     <td>${esc(u.username)}</td><td>${esc(u.dept || '-')}</td><td>${esc(u.position || '-')}</td>
     <td title="${esc(u.email)}" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(u.email || '-')}</td>
     <td>${esc(u.created_at || '-')}</td>
-    <td class="c">${u.state === '사용 중' ? `<input type="checkbox" ${u.is_lead ? 'checked' : ''} title="팀장: 팀 주간보고서(제출된 주간보고서 취합)를 봅니다" onchange="userLead('${u.id}', this.checked)">` : '-'}</td>
+    <td class="c">${u.state === '사용 중' ? `<input type="checkbox" ${u.is_lead ? 'checked' : ''} title="팀장: '팀 관리' 메뉴(팀 주간보고서·팀 야간·휴일 지원·팀 지원이력)를 봅니다" onchange="userLead('${u.id}', this.checked)">` : '-'}</td>
     <td class="c">${u.state === '사용 중' ? `<input type="checkbox" ${u.is_inv ? 'checked' : ''} title="재고 담당: 재고 관리의 품목 추가·입고·수량 조정·보관 위치를 고칩니다 (출고·반납은 누구나)" onchange="userInv('${u.id}', this.checked)">` : '-'}</td>
     <td class="c">${act(u)}</td></tr>`;
   $('users-list').innerHTML = `<table class="cl-table sm-table sh-table sh-inhead">
@@ -202,7 +202,7 @@ async function userLead(id, on){
   try { await _apiSend('POST', `/api/auth/users/${id}/lead`, {on}); toast(on ? '팀장으로 지정했습니다 (그 계정은 다시 로그인하거나 새로고침하면 메뉴가 보입니다)' : '팀장 지정을 풀었습니다'); }
   catch(e){ toast('처리 실패: ' + e.message); }
   const me = await api.get('/api/auth/me').catch(() => null);
-  if(me && IS_LEAD !== !!me.is_lead){ IS_LEAD = !!me.is_lead; document.querySelectorAll('.nav-item[data-lead]').forEach(n => n.style.display = IS_LEAD ? '' : 'none'); }
+  if(me && IS_LEAD !== !!me.is_lead){ IS_LEAD = !!me.is_lead; document.querySelectorAll('.nav-item[data-lead], .nav-group[data-lead]').forEach(n => n.style.display = IS_LEAD ? '' : 'none'); }
   renderUsers();
 }
 async function userInv(id, on){
@@ -309,8 +309,8 @@ function initApp(){
   // 관리자 전용 메뉴(개발 체크리스트)는 관리자에게만 보인다. 서버도 관리자가 아니면 거절한다
   document.querySelectorAll('.nav-item[data-admin], .nav-group[data-admin]').forEach(n => n.style.display = IS_ADMIN ? '' : 'none');
   if(!IS_ADMIN && document.querySelector('.page.active[data-admin]')){ const n = document.querySelector('.nav-item[data-page="dashboard"]'); if(n) n.click(); }
-  // 팀장 메뉴(팀 주간보고서)는 팀장에게만 (계정 관리에서 관리자가 지정, 서버도 팀장이 아니면 거절)
-  document.querySelectorAll('.nav-item[data-lead]').forEach(n => n.style.display = IS_LEAD ? '' : 'none');
+  // 팀장 메뉴('팀 관리' 묶음)는 팀장에게만 (계정 관리에서 관리자가 지정, 서버도 팀장이 아니면 거절)
+  document.querySelectorAll('.nav-item[data-lead], .nav-group[data-lead]').forEach(n => n.style.display = IS_LEAD ? '' : 'none');
   if(!IS_LEAD && document.querySelector('.page.active[data-lead]')){ const n = document.querySelector('.nav-item[data-page="dashboard"]'); if(n) n.click(); }
   if(IS_ADMIN) _usersBadge();
   _dashHead();
@@ -368,6 +368,7 @@ document.querySelectorAll('.nav-item').forEach(el=>{
     if(page==='weekly-report')  renderWeeklyReport();
     if(page==='team-report')    renderTeamReport();
     if(page==='team-night')     renderTeamNight();
+    if(page==='team-history')   renderTeamHistory();
     if(page==='dev-checklist')  loadDevChecklist();
     if(page==='portal-plan')    renderPortalPlan();
     if(page==='users')          renderUsers();

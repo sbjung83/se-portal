@@ -70,6 +70,61 @@ function _tnRender(el, body){
   if(window.hljs) el.querySelectorAll('pre code').forEach(c => hljs.highlightElement(c));
 }
 
+// ── 첨부 파일 (서버는 이슈 문서와 같은 entry_files, kind=note) ──
+// 저장한 노트는 고르는 즉시 올리고, 새 노트는 _tnPending 에 두었다가 저장 뒤 올린다. 보기·받기·바꾸기·삭제는 27-issuedocs.js.
+let _tnPending = [];
+const _tnFilesUrl = id => `/api/engineers/${ENG_ID}/technotes/${id}/files`;
+function _tnFindFile(id){ return _allTechNotes.flatMap(n => n.files || []).find(f => f.id === id); }
+function _tnFilesDraw(box, id){
+  const files = (_allTechNotes.find(x => x.id === id) || {}).files || [], pend = id ? [] : _tnPending;
+  const n = files.length + pend.length;
+  $(box + '-cnt').textContent = n ? ` ${n}` : '';
+  const rows = files.map(d => `<tr style="cursor:pointer" onclick="openIssueDoc('${d.id}')">
+      <td class="idoc-name" title="${esc(d.filename)}">${esc(d.filename)}</td><td class="c">${_idocSize(d.size)}</td><td>${esc(d.uploaded_at)}</td>
+      <td class="c cl-act" onclick="event.stopPropagation()"><button type="button" class="icon-btn edit" title="원본 받기" onclick="idocDownload('${d.id}')">${ICO_DOWN}</button><button type="button" class="icon-btn edit" title="파일 바꾸기 — 고친 파일로 바꿉니다" onclick="idocSwap('${d.id}')">${ICO_SWAP}</button><button type="button" class="icon-btn del" title="삭제" onclick="idocDelete('${d.id}')">${ICO_DEL}</button></td></tr>`)
+    .concat(pend.map((f, i) => `<tr><td class="idoc-name" title="${esc(f.name)}">${esc(f.name)}</td><td class="c">${_idocSize(f.size)}</td>
+      <td><span class="badge b-gray">저장하면 올림</span></td>
+      <td class="c cl-act"><button type="button" class="icon-btn del" title="빼기" onclick="tnFileDrop(${i})">${ICO_DEL}</button></td></tr>`));
+  $(box + '-list').innerHTML = !n ? '' : `<div class="cl-panel pj-panel"><table class="cl-table">
+    <colgroup><col><col style="width:80px"><col style="width:160px"><col style="width:120px"></colgroup>
+    <thead><tr><th>파일</th><th class="c">크기</th><th>올린 때</th><th class="c">관리</th></tr></thead>
+    <tbody>${rows.join('')}</tbody></table></div>`;
+}
+function _tnFilesDrawOpen(){
+  if($('modal-view-technote').classList.contains('open')) _tnFilesDraw('view-tn-files', _tnViewId);
+  if($('modal-add-technote').classList.contains('open')) _tnFilesDraw('tn-files', $('tn-id').value);
+}
+// 첨부가 바뀐 뒤: 노트 목록을 다시 읽고(보던 쪽 그대로) 열린 창의 첨부만 다시 그림 — 쓰던 본문은 건드리지 않음
+async function tnFilesReload(){
+  try { _allTechNotes = await _apiSend('GET', `/api/engineers/${ENG_ID}/technotes`); } catch(e){ toast(e.message); return; }
+  drawTechNotes();
+  _tnFilesDrawOpen();
+}
+function tnFileDrop(i){ _tnPending.splice(i, 1); _tnFilesDraw('tn-files', ''); }
+// 올리는 중에는 첨부 단추를 막는다. 올린 개수를 돌려줌
+async function _tnFilesSend(id, files){
+  const btns = [$('tn-files-up'), $('view-tn-files-up')];
+  btns.forEach(b => b.disabled = true);
+  try { return await _idocSend(_tnFilesUrl(id), files, '첨부 파일'); }
+  finally { btns.forEach(b => b.disabled = false); }
+}
+async function tnFilesAdd(files, id){
+  files = [...(files || [])];                       // 입력 칸을 비우면 원래 목록도 비므로 먼저 복사
+  $('tn-files-file').value = ''; $('view-tn-files-file').value = '';
+  if(!files.length) return;
+  if(!id){ _tnPending.push(...files); _tnFilesDraw('tn-files', ''); return; }
+  const ok = await _tnFilesSend(id, files);
+  if(ok) toast(`파일 ${ok}개를 첨부했습니다`);
+  await tnFilesReload();
+}
+// 창에 끌어다 놓기
+[['modal-add-technote', () => $('tn-id').value], ['modal-view-technote', () => _tnViewId]].forEach(([m, id]) =>
+  ['dragover', 'drop'].forEach(ev => $(m).addEventListener(ev, e => {
+    if(!e.dataTransfer?.types?.includes('Files')) return;
+    e.preventDefault();
+    if(ev === 'drop' && !_tnSaving) tnFilesAdd(e.dataTransfer.files, id());
+  })));
+
 async function renderTechNotes(){
   try {
     const res = await api.get(`/api/engineers/${ENG_ID}/technotes`);
@@ -104,10 +159,10 @@ function _tnSorted(list){
 
 function drawTechNotes(page){
   if(page) _tnPage = page;
-  // 검색: 띄어쓴 낱말이 모두 들어간 노트 (제목·본문·태그·분류)
+  // 검색: 띄어쓴 낱말이 모두 들어간 노트 (제목·본문·태그·분류·첨부 파일 이름)
   const words = $('tn-search').value.toLowerCase().split(/\s+/).filter(Boolean);
   const base = _allTechNotes.filter(n => {
-    const hay = [n.title, n.body, n.tags, n.category].join('\n').toLowerCase();
+    const hay = [n.title, n.body, n.tags, n.category, ...(n.files || []).map(f => f.filename)].join('\n').toLowerCase();
     return words.every(w => hay.includes(w));
   });
 
@@ -142,9 +197,10 @@ function drawTechNotes(page){
   const body = rows.map(n => {
     const c = n.category || '기타', pv = _tnPreview(n.body);
     const src = n.entry ? `<span class="tn-src">작업 ${esc(_tnEntryLabel(n.entry))}</span>` : '';
+    const att = (n.files || []).length ? `<span class="tn-src" title="${esc(n.files.map(f => f.filename).join('\n'))}">첨부 ${n.files.length}</span>` : '';
     return `<tr onclick="openViewTechNote('${n.id}')">
       <td class="c"><span class="badge ${TN_CAT_CLS[c] || 'b-gray'}">${esc(c)}</span></td>
-      <td class="tn-t"><div class="tn-title">${n.pinned ? '<span class="badge b-amber tn-pin-b">고정</span>' : ''}${esc(n.title)}</div>${pv || src ? `<div class="tn-pv">${src}${esc(pv)}</div>` : ''}</td>
+      <td class="tn-t"><div class="tn-title">${n.pinned ? '<span class="badge b-amber tn-pin-b">고정</span>' : ''}${esc(n.title)}</div>${pv || src || att ? `<div class="tn-pv">${att}${src}${esc(pv)}</div>` : ''}</td>
       <td class="tn-tags">${_tnTagCell(n)}</td>
       <td class="sm-d" title="작성 ${_tnDate(n.created_at)} · 수정 ${_tnDate(n.updated_at)}">${_tnDate(n[dateKey])}</td>
       <td class="c cl-act"><button class="icon-btn pin${n.pinned ? ' on' : ''}" title="${n.pinned ? '고정 해제' : '맨 위에 고정'}" onclick="event.stopPropagation();toggleTechNotePin('${n.id}')">${ICO_PIN}</button><button class="icon-btn edit" title="수정" onclick="event.stopPropagation();openEditTechNote('${n.id}')">${ICO_EDIT}</button><button class="icon-btn del" title="삭제" onclick="event.stopPropagation();deleteTechNote('${n.id}')">${ICO_DEL}</button></td>
@@ -178,6 +234,8 @@ function _tnFill(head, n = {}, id = ''){
   const en = $('tn-entry-id').value;
   $('tn-from').style.display = en ? '' : 'none';
   $('tn-from').textContent = en ? '작업 기록의 메모·장애 보고서·작업 절차를 옮긴 초안입니다. 고쳐서 저장하면 노트에 그 작업이 연결됩니다.' : '';
+  _tnPending = [];
+  _tnFilesDraw('tn-files', id);
   tnEditTab('edit');
   openModal('modal-add-technote');
 }
@@ -244,6 +302,7 @@ function _tnViewFill(n){
   $('view-tn-src-btn').style.display = n.entry ? '' : 'none';
   $('view-tn-pin').textContent = n.pinned ? '고정 해제' : '맨 위에 고정';
   _tnRender($('view-tn-body'), n.body);
+  _tnFilesDraw('view-tn-files', n.id);
 }
 
 function editViewedTechNote(){
@@ -324,7 +383,11 @@ async function _tnSave() {
   if(!id && $('tn-entry-id').value) payload.entry_id = $('tn-entry-id').value;
   try {
     if(id) await _apiSend('PATCH', `/api/engineers/${ENG_ID}/technotes/${id}`, payload);
-    else   await _apiSend('POST', `/api/engineers/${ENG_ID}/technotes`, payload);
+    else {
+      const r = await _apiSend('POST', `/api/engineers/${ENG_ID}/technotes`, payload);
+      const files = _tnPending; _tnPending = [];
+      if(files.length) await _tnFilesSend(r.id, files);      // 실패한 파일은 안에서 알림 — 노트는 이미 저장됨
+    }
   } catch (e) { toast('저장 실패: ' + e.message); return; }
   closeModal('modal-add-technote');
   toast(id ? '수정되었습니다' : '기술 노트에 저장되었습니다');
@@ -333,7 +396,7 @@ async function _tnSave() {
 
 async function deleteTechNote(id) {
   const n = _allTechNotes.find(x => x.id === id);
-  if(!confirm(`"${n ? n.title : '이 노트'}"\n노트를 삭제하시겠습니까? 되돌릴 수 없습니다.`)) return;
+  if(!confirm(`"${n ? n.title : '이 노트'}"\n노트를 삭제하시겠습니까?${n && (n.files || []).length ? ` 첨부 파일 ${n.files.length}개도 함께 지워집니다.` : ''} 되돌릴 수 없습니다.`)) return;
   try { await _apiSend('DELETE', `/api/engineers/${ENG_ID}/technotes/${id}`); }
   catch (e) { toast('삭제 실패: ' + e.message); return; }
   toast('삭제되었습니다');

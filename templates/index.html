@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
 <title>SE Portal</title>
-<link rel="stylesheet" href="/static/css/style.css?v=180">
+<link rel="stylesheet" href="/static/css/style.css?v=182">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/9.1.2/marked.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/highlight.min.js"></script>
@@ -130,15 +130,22 @@
       <div class="nav-item" data-page="weekly-report">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>주간보고서
       </div>
+      <!-- 결재 문서: 업무 묶음 끝, 주간보고서 아래 (사용자 결정 2026-12-22) -->
+      <div class="nav-item" data-page="docs">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="8" y1="13" x2="16" y2="13"></line><line x1="8" y1="17" x2="13" y2="17"></line></svg>결재 문서
+      </div>
+    </div>
+    <!-- 팀 관리: 팀장 계정에만 보임 (그룹째 data-lead, initApp 이 숨김) -->
+    <div class="nav-group" data-lead style="display:none">
+      <div class="nav-group-label">팀 관리</div>
       <div class="nav-item" data-page="team-report" data-lead>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87"/><path d="M16 3.13a4 4 0 010 7.75"/></svg>팀 주간보고서
       </div>
       <div class="nav-item" data-page="team-night" data-lead>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/></svg>팀 야간·휴일 지원
       </div>
-      <!-- 결재 문서: 업무 묶음 끝, 팀 보고서들 아래 (사용자 결정 2026-12-22) -->
-      <div class="nav-item" data-page="docs">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="8" y1="13" x2="16" y2="13"></line><line x1="8" y1="17" x2="13" y2="17"></line></svg>결재 문서
+      <div class="nav-item" data-page="team-history" data-lead>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>팀 지원이력
       </div>
     </div>
     <!-- 기술 자료: 일할 때 찾아보는 참고 자료 (기술 노트 + 제조사·기관 공식 자료를 매일 자동으로 확인하는 공용 화면) -->
@@ -551,6 +558,42 @@
       </div>
     </div>
 
+    <!-- 팀 지원이력 (팀장): 전체 이력과 같은 틀 + 엔지니어 체크 (33-team-history.js) -->
+    <div class="page" id="page-team-history" data-lead>
+      <div class="page-title">팀 지원이력</div>
+      <div class="wr-top">
+        <div class="svh-tabs" id="th-period">
+          <button class="svh-tab active" data-thp="month" onclick="thPeriod('month')">월간</button>
+          <button class="svh-tab" data-thp="year" onclick="thPeriod('year')">연간</button>
+        </div>
+        <div class="wr-nav">
+          <button class="btn btn-sm" id="th-prev" onclick="thMove(-1)">◀</button>
+          <span class="sv-month" id="th-label" onclick="thPick(this)"></span>
+          <button class="btn btn-sm" id="th-next" onclick="thMove(1)">▶</button>
+          <button class="btn btn-sm" id="th-today" onclick="thMove(0)">이번 달로</button>
+        </div>
+        <div class="svh-tabs" id="th-tabs">
+          <button class="svh-tab active" data-tht="all" onclick="thSetTab('all')">전체</button>
+          <button class="svh-tab" data-tht="check" onclick="thSetTab('check')">점검</button>
+          <button class="svh-tab" data-tht="support" onclick="thSetTab('support')">기술지원</button>
+          <button class="svh-tab" data-tht="incident" onclick="thSetTab('incident')">장애처리</button>
+          <button class="svh-tab" data-tht="percall" onclick="thSetTab('percall')">퍼콜</button>
+        </div>
+      </div>
+      <div class="wr-sum" id="th-summary"></div>
+      <div class="wr-box">
+        <div class="wr-box-head"><span>엔지니어별</span><span class="wr-box-sub" id="th-eng-sub"></span></div>
+        <div id="th-engs"></div>
+      </div>
+      <div class="wr-box">
+        <div class="wr-box-head"><span id="th-list-title">이력</span><span class="wr-box-sub" id="th-list-sub"></span>
+          <input type="text" id="th-q" class="st-search sv-q"></div>
+        <div id="th-list"></div>
+        <div id="th-page" class="pagination"></div>
+      </div>
+      <div id="th-site-stats"></div>
+    </div>
+
     <!-- TECH NOTES -->
     <div class="page" id="page-technotes">
       <div class="page-title">기술 노트</div>
@@ -701,6 +744,7 @@
               <ul class="tvh-sub">
                 <li>비밀번호: 그 VM 줄의 <b>[보기]</b> 또는 <b>[복사]</b></li>
                 <li>접속: IP 아래 검은 <b>[SSH]</b>(Linux) 또는 <b>[RDP]</b>(Windows) 버튼 → 새 탭에서 바로 접속</li>
+                <li>다른 계정으로 접속(도메인 계정 등): 그 VM 줄의 <b>[변경]</b>에서 계정·비밀번호 저장 — VM 안의 계정은 바뀌지 않고, 처음 계정으로 되돌릴 수 있음</li>
               </ul>
               <p class="tvh-dim">비밀번호는 보안 때문에 슬랙으로 보내지 않습니다. 보기·접속은 모두 기록이 남습니다.</p></li>
           </ol>
@@ -2133,6 +2177,13 @@
   </div>
 </div>
 
+<div class="overlay" id="modal-team-entry">
+  <div class="modal modal-lg" style="width:760px">
+    <div class="modal-head"><div class="modal-title" id="th-view-title"></div><button class="btn btn-sm" onclick="closeModal('modal-team-entry')">✕</button></div>
+    <div class="dev-wrap" id="th-view-body" style="max-height:70vh;overflow:auto"></div>
+  </div>
+</div>
+
 <div class="overlay" id="modal-dev-history">
   <div class="modal modal-lg" style="width:900px">
     <div class="modal-head"><div class="modal-title" id="dh-title">장비 이력</div><button class="btn btn-sm" onclick="closeModal('modal-dev-history')">✕</button></div>
@@ -2451,6 +2502,24 @@
   </div>
 </div>
 
+<!-- 테스트 VM 접속 계정 바꾸기 (SSH/RDP 버튼이 쓰는 계정) -->
+<div class="overlay" id="modal-tv-login">
+  <div class="modal" style="width:min(520px,94vw)">
+    <div class="modal-head"><div class="modal-title" id="tvl-title">접속 계정</div><button class="btn btn-sm" onclick="closeModal('modal-tv-login')">✕</button></div>
+    <div class="form-row"><label>계정 <span class="en-hint">도메인 계정은 도메인\계정</span></label><input type="text" id="tvl-user" maxlength="100" autocomplete="off" placeholder="예: LAB\Administrator"></div>
+    <div class="form-row"><label>비밀번호 <span class="en-hint">비우면 지금 비밀번호 그대로 (계정을 바꾸면 꼭 입력)</span></label><input type="password" id="tvl-pw" autocomplete="new-password" onkeydown="if(event.key==='Enter')saveTvLogin()"></div>
+    <div class="form-row" id="tvl-first" style="display:none"><label>처음 계정 (만들 때 정한 계정)</label>
+      <div><span class="mono" id="tvl-first-user"></span>
+        <button class="btn btn-sm" onclick="copyTvFirstPw()">비밀번호 복사</button>
+        <button class="btn btn-sm" onclick="resetTvLogin()">처음 계정으로 되돌리기</button></div></div>
+    <div class="cp-note" style="margin:0 0 4px">포털의 접속 버튼이 쓰는 계정만 바뀝니다. <b>VM 안의 계정이나 비밀번호는 바뀌지 않으니</b> VM 에서 이미 쓸 수 있는 계정을 넣으세요.</div>
+    <div class="form-actions">
+      <button class="btn" onclick="closeModal('modal-tv-login')">취소</button>
+      <button class="btn btn-primary" onclick="saveTvLogin()">저장</button>
+    </div>
+  </div>
+</div>
+
 <!-- 테스트 VM 설정 (관리자) -->
 <div class="overlay" id="modal-tv-settings">
   <div class="modal" style="width:min(860px,96vw)">
@@ -2575,6 +2644,13 @@
       <textarea id="tn-body" class="tn-editor" onkeydown="tnEditorKey(event)" placeholder="기술 내용, 트러블슈팅 이력, 명령어, 코드 등을 자유롭게 작성하세요"></textarea>
       <div id="tn-preview" class="tn-body" style="display:none"></div>
     </div>
+    <div class="tn-files">
+      <div class="tn-edit-head"><label>첨부 파일<span id="tn-files-cnt"></span></label>
+        <span class="tn-hint">워드·PDF·그림·엑셀·스크립트·zip 등, 파일당 최대 50MB · 창에 끌어다 놓아도 됩니다</span><span style="flex:1"></span>
+        <button type="button" class="btn btn-sm" id="tn-files-up" onclick="$('tn-files-file').click()">+ 파일 첨부</button>
+        <input type="file" id="tn-files-file" multiple style="display:none" onchange="tnFilesAdd(this.files, $('tn-id').value)"></div>
+      <div id="tn-files-list"></div>
+    </div>
     <div class="form-actions">
       <button class="btn" onclick="closeModal('modal-add-technote')">취소</button>
       <button class="btn btn-primary" onclick="saveTechNote()">저장</button>
@@ -2597,12 +2673,19 @@
     </div>
     <div class="tn-date" id="view-tn-src" style="display:none;margin:-4px 0 10px"></div>
     <div id="view-tn-body" class="tn-body"></div>
+    <div class="tn-files">
+      <div class="tn-edit-head"><label>첨부 파일<span id="view-tn-files-cnt"></span></label>
+        <span class="tn-hint">워드·PDF·그림·엑셀·스크립트·zip 등, 파일당 최대 50MB · 창에 끌어다 놓아도 됩니다</span><span style="flex:1"></span>
+        <button type="button" class="btn btn-sm" id="view-tn-files-up" onclick="$('view-tn-files-file').click()">+ 파일 첨부</button>
+        <input type="file" id="view-tn-files-file" multiple style="display:none" onchange="tnFilesAdd(this.files, _tnViewId)"></div>
+      <div id="view-tn-files-list"></div>
+    </div>
     <div class="form-actions" style="margin-top:16px;">
       <button class="btn" id="view-tn-pin" onclick="toggleTechNotePin()">맨 위에 고정</button>
       <button class="btn" id="view-tn-src-btn" onclick="openTechNoteEntry()" style="display:none">작업 열기</button>
       <span style="flex:1"></span>
       <button class="btn" onclick="downloadTechNote()" title="마크다운 파일(.md)로 내려받기">.md 내려받기</button>
-      <button class="btn" onclick="duplicateTechNote()" title="이 노트를 사본으로 새로 쓰기">복제</button>
+      <button class="btn" onclick="duplicateTechNote()" title="이 노트를 사본으로 새로 쓰기 (첨부 파일은 복제하지 않음)">복제</button>
       <button class="btn" onclick="copyTechNote()">본문 복사</button>
       <button class="btn" onclick="editViewedTechNote()">수정</button>
       <button class="btn btn-primary" onclick="closeModal('modal-view-technote')">닫기</button>
@@ -2613,38 +2696,39 @@
 <div class="toast" id="toast"></div>
 
 <!-- 화면 스크립트: static/js/app/ 를 번호 순서대로 (일반 script — 전역 함수 공유, 99-boot 가 마지막). 바꾸면 v 를 함께 올린다 -->
-<script src="/static/js/app/01-core.js?v=290"></script>
-<script src="/static/js/app/02-dashboard.js?v=290"></script>
-<script src="/static/js/app/03-checklist.js?v=290"></script>
-<script src="/static/js/app/04-sites.js?v=290"></script>
-<script src="/static/js/app/05-svc-common.js?v=290"></script>
-<script src="/static/js/app/06-entry.js?v=290"></script>
-<script src="/static/js/app/07-incidents.js?v=290"></script>
-<script src="/static/js/app/08-svc-history.js?v=290"></script>
-<script src="/static/js/app/09-weekly.js?v=290"></script>
-<script src="/static/js/app/10-schedules.js?v=290"></script>
-<script src="/static/js/app/11-projects.js?v=290"></script>
-<script src="/static/js/app/12-technotes.js?v=290"></script>
-<script src="/static/js/app/13-gcal.js?v=290"></script>
-<script src="/static/js/app/14-admin.js?v=290"></script>
-<script src="/static/js/app/15-lab.js?v=290"></script>
-<script src="/static/js/app/16-docs.js?v=290"></script>
-<script src="/static/js/app/17-eos.js?v=290"></script>
-<script src="/static/js/app/18-licenses.js?v=290"></script>
-<script src="/static/js/app/19-project-detail.js?v=290"></script>
-<script src="/static/js/app/20-san.js?v=290"></script>
-<script src="/static/js/app/21-team-report.js?v=290"></script>
-<script src="/static/js/app/22-racks.js?v=290"></script>
-<script src="/static/js/app/23-contracts.js?v=290"></script>
-<script src="/static/js/app/24-rack-print.js?v=290"></script>
-<script src="/static/js/app/25-vulns.js?v=290"></script>
-<script src="/static/js/app/26-testvm.js?v=290"></script>
-<script src="/static/js/app/27-issuedocs.js?v=290"></script>
-<script src="/static/js/app/28-aixvm.js?v=290"></script>
-<script src="/static/js/app/29-checkscan.js?v=290"></script>
-<script src="/static/js/app/30-inspection.js?v=290"></script>
-<script src="/static/js/app/31-team-night.js?v=290"></script>
-<script src="/static/js/app/32-inventory.js?v=290"></script>
-<script src="/static/js/app/99-boot.js?v=290"></script>
+<script src="/static/js/app/01-core.js?v=293"></script>
+<script src="/static/js/app/02-dashboard.js?v=293"></script>
+<script src="/static/js/app/03-checklist.js?v=293"></script>
+<script src="/static/js/app/04-sites.js?v=293"></script>
+<script src="/static/js/app/05-svc-common.js?v=293"></script>
+<script src="/static/js/app/06-entry.js?v=293"></script>
+<script src="/static/js/app/07-incidents.js?v=293"></script>
+<script src="/static/js/app/08-svc-history.js?v=293"></script>
+<script src="/static/js/app/09-weekly.js?v=293"></script>
+<script src="/static/js/app/10-schedules.js?v=293"></script>
+<script src="/static/js/app/11-projects.js?v=293"></script>
+<script src="/static/js/app/12-technotes.js?v=293"></script>
+<script src="/static/js/app/13-gcal.js?v=293"></script>
+<script src="/static/js/app/14-admin.js?v=293"></script>
+<script src="/static/js/app/15-lab.js?v=293"></script>
+<script src="/static/js/app/16-docs.js?v=293"></script>
+<script src="/static/js/app/17-eos.js?v=293"></script>
+<script src="/static/js/app/18-licenses.js?v=293"></script>
+<script src="/static/js/app/19-project-detail.js?v=293"></script>
+<script src="/static/js/app/20-san.js?v=293"></script>
+<script src="/static/js/app/21-team-report.js?v=293"></script>
+<script src="/static/js/app/22-racks.js?v=293"></script>
+<script src="/static/js/app/23-contracts.js?v=293"></script>
+<script src="/static/js/app/24-rack-print.js?v=293"></script>
+<script src="/static/js/app/25-vulns.js?v=293"></script>
+<script src="/static/js/app/26-testvm.js?v=293"></script>
+<script src="/static/js/app/27-issuedocs.js?v=293"></script>
+<script src="/static/js/app/28-aixvm.js?v=293"></script>
+<script src="/static/js/app/29-checkscan.js?v=293"></script>
+<script src="/static/js/app/30-inspection.js?v=293"></script>
+<script src="/static/js/app/31-team-night.js?v=293"></script>
+<script src="/static/js/app/32-inventory.js?v=293"></script>
+<script src="/static/js/app/33-team-history.js?v=293"></script>
+<script src="/static/js/app/99-boot.js?v=293"></script>
 </body>
 </html>

@@ -148,7 +148,7 @@ class EntryFile(Base):
     follow_up   = Column(Boolean, default=False)   # 후속 조치 남음 → 대시보드 '확인할 것'
     follow_note = Column(String, default="")       # 후속 조치 한 줄 메모
     uploaded_at = Column(String, default="")       # "YYYY-MM-DD HH:MM"
-    kind        = Column(String, default="issue", server_default="issue")   # issue = 이슈 문서, mop = 세부 작업계획(MOP) 문서
+    kind        = Column(String, default="issue", server_default="issue")   # issue = 이슈 문서, mop = 세부 작업계획(MOP) 문서, note = 기술 노트 첨부(entry_id = technotes.id)
 
 class SupportContract(Base):
     """장비 지원 계약 (사이트별). kind = 워런티(신규 납품) / 백계약(파트만 벤더 계약) / 자체 유지보수(자체 부품).
@@ -1607,10 +1607,11 @@ def entry_file_extras(engineer_id: str, stored_name: str) -> tuple:
 
 
 def _prune_entry_files():
-    """입력이 없어진 이슈 문서(입력 삭제·사이트 삭제 등)를 파일과 함께 지운다."""
+    """입력이 없어진 이슈 문서(입력 삭제·사이트 삭제 등)와 노트가 없어진 첨부(kind=note)를 파일과 함께 지운다."""
     with engine.begin() as conn:
         rows = conn.exec_driver_sql("SELECT id, engineer_id, stored_name FROM entry_files "
-                                    "WHERE entry_id NOT IN (SELECT id FROM entries)").fetchall()
+                                    "WHERE (COALESCE(kind, '') != 'note' AND entry_id NOT IN (SELECT id FROM entries)) "
+                                    "OR (kind = 'note' AND entry_id NOT IN (SELECT id FROM technotes))").fetchall()
         for fid, eng, stored in rows:
             for path in (entry_file_path(eng, stored), *entry_file_extras(eng, stored)):
                 if stored and os.path.isfile(path):

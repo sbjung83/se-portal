@@ -1,10 +1,16 @@
 """기술 노트 — 수정일·고정·정렬, 태그 정리, 작업 기록(Entry) → 노트 초안·연결, 분류 어림."""
+import io
 import json
+import os
 import time
 
 import pytest
 from fastapi import HTTPException
+from starlette.datastructures import UploadFile
 
+import database
+from database import EntryFile, TechNote
+from routers import issuedocs as idoc
 from routers.entries import EntryIn, _save
 from routers.technotes import (TechNoteIn, TechNoteUpdate, create_tech_note, update_tech_note, get_tech_notes,
                                delete_tech_note, technote_draft, guess_category)
@@ -115,3 +121,76 @@ def test_note_entry_must_be_mine(db, eng):
 ])
 def test_guess_category(text, cat):
     assert guess_category(text) == cat
+
+
+# ── 첨부 파일 (entry_files kind=note) ──
+@pytest.fixture
+def uploads(tmp_path, monkeypatch):
+    monkeypatch.setattr(database, "UPLOAD_ROOT", str(tmp_path))
+    return tmp_path
+
+
+def attach(db, eng, note_id, name="setup.sh", data=b"#!/bin/bash\necho ok\n"):
+    return idoc.upload_note_file(eng.id, note_id, UploadFile(file=io.BytesIO(data), filename=name), db)
+
+
+def test_attach_view_replace_delete(db, eng, uploads):
+    n = new(db, eng)
+    assert n["files"] == []
+    d = attach(db, eng, n["id"])
+    assert d["doc_kind"] == "note" and d["entry_id"] == n["id"]
+    got = get_tech_notes(eng.id, "", db)[0]
+    assert [f["filename"] for f in got["files"]] == ["setup.sh"] and got["updated_at"] == n["updated_at"]
+    assert update_tech_note(eng.id, n["id"], TechNoteUpdate(pinned=True), db)["files"]          # 고정해도 첨부가 응답에 남음
+    v = idoc.view_issue_doc(eng.id, d["id"], db)
+    assert v["kind"] == "text" and "echo ok" in v["text"]
+    r = idoc.replace_issue_doc(eng.id, d["id"], UploadFile(file=io.BytesIO(b"Get-Disk"), filename="new.ps1"), db)
+    assert r["filename"] == "new.ps1" and len(os.listdir(uploads / eng.id / "entries")) == 1     # 예전 파일은 지움
+    idoc.delete_issue_doc(eng.id, d["id"], db)
+    assert idoc.list_note_files(eng.id, n["id"], db) == [] and not os.listdir(uploads / eng.id / "entries")
+
+
+def test_attachments_stay_out_of_issue_docs(db, eng, uploads):
+    attach(db, eng, new(db, eng)["id"])
+    assert idoc.list_issue_docs(eng.id, "", False, db) == []
+    assert idoc.issue_doc_links(eng.id, db)["ids"] == {} and idoc.follow_count(db, eng.id)[0] == 0
+
+
+def test_attach_checks(db, eng, uploads):
+    n = new(db, eng)
+    for name, data, code in (("a.exe", b"x", 400), ("a.html", b"x", 400), ("a.txt", b"", 400)):
+        with pytest.raises(HTTPException) as e:
+            attach(db, eng, n["id"], name, data)
+        assert e.value.status_code == code
+    with pytest.raises(HTTPException) as e:
+        attach(db, eng, "tn-없음")
+    assert e.value.status_code == 404
+    with pytest.raises(HTTPException) as e:                       # 남의 노트에는 못 붙임
+        idoc.upload_note_file("다른사람", n["id"], UploadFile(file=io.BytesIO(b"x"), filename="a.txt"), db)
+    assert e.value.status_code == 404
+    with pytest.raises(HTTPException):                            # 스크립트는 기술 노트만 — 이슈 문서 허용 목록은 그대로
+        idoc._receive(eng.id, UploadFile(file=io.BytesIO(b"x"), filename="a.sh"))
+
+
+def test_delete_note_removes_only_its_files(db, eng, uploads):
+    a, b = new(db, eng, "가"), new(db, eng, "나")
+    attach(db, eng, a["id"])
+    keep = attach(db, eng, b["id"])
+    delete_tech_note(eng.id, a["id"], db)
+    assert [f.id for f in db.query(EntryFile).all()] == [keep["id"]]
+    assert len(os.listdir(uploads / eng.id / "entries")) == 1
+
+
+def test_startup_prune_keeps_note_files(db, eng, uploads):
+    """시작할 때 주인 없는 파일 정리: 노트가 있으면 남기고(노트 id 는 entries 에 없음), 노트가 없으면 지운다."""
+    n = new(db, eng)
+    attach(db, eng, n["id"])
+    db.commit()
+    database._prune_entry_files()
+    db.expire_all()
+    assert db.query(EntryFile).count() == 1 and len(os.listdir(uploads / eng.id / "entries")) == 1
+    db.query(TechNote).filter(TechNote.id == n["id"]).delete()
+    db.commit()
+    database._prune_entry_files()
+    db.expire_all()
+    assert db.query(EntryFile).count() == 0 and not os.listdir(uploads / eng.id / "entries")

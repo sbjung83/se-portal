@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from database import get_db, TechNote, WorkPlan, Engineer, Schedule, Site, Entry, new_workplan, remove
+from routers.issuedocs import _remove_files, delete_note_files, note_files
 from pydantic import BaseModel
 from typing import Optional
 from datetime import datetime
@@ -71,7 +72,8 @@ def get_tech_notes(eng_id: str, entry_id: str = "", db: Session = Depends(get_db
     notes = q.all()
     notes.sort(key=lambda n: (bool(n.pinned), n.updated_at or n.created_at or ""), reverse=True)
     briefs = _entry_brief(db, eng_id, [n.entry_id for n in notes])
-    return [_note_dict(n, briefs) for n in notes]
+    files = note_files(db, eng_id)
+    return [_note_dict(n, briefs, files.get(n.id)) for n in notes]
 
 @router.post("/api/engineers/{eng_id}/technotes")
 def create_tech_note(eng_id: str, note: TechNoteIn, db: Session = Depends(get_db)):
@@ -117,7 +119,7 @@ def update_tech_note(eng_id: str, note_id: str, note_update: TechNoteUpdate, db:
     if changed:                      # 고정만 바꾼 것은 수정으로 치지 않는다
         note.updated_at = _now()
     db.commit()
-    return _note_dict(note, _entry_brief(db, eng_id, [note.entry_id]))
+    return _note_dict(note, _entry_brief(db, eng_id, [note.entry_id]), note_files(db, eng_id, [note.id]).get(note.id))
 
 
 # ── 작업 기록 → 기술 노트 초안 ─────────────────
@@ -228,11 +230,14 @@ def delete_tech_note(eng_id: str, note_id: str, db: Session = Depends(get_db)):
     if not note:
         raise HTTPException(status_code=404, detail="기술 노트를 찾을 수 없습니다")
 
+    stored = delete_note_files(db, eng_id, note_id)
     db.delete(note)
     db.commit()
+    for name in stored:                       # 첨부 원본 + 보기용 PDF 사본
+        _remove_files(eng_id, name)
     return {"ok": True}
 
-def _note_dict(n, briefs=None):
+def _note_dict(n, briefs=None, files=None):
     return {
         "id": n.id,
         "engineer_id": n.engineer_id,
@@ -245,6 +250,7 @@ def _note_dict(n, briefs=None):
         "pinned": bool(n.pinned),
         "entry_id": n.entry_id or "",
         "entry": (briefs or {}).get(n.entry_id) if n.entry_id else None,   # 만든 작업 (지워졌으면 None)
+        "files": files or [],                 # 첨부 파일 (issuedocs._dict)
     }
 
 class WorkPlanIn(BaseModel):

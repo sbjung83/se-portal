@@ -7,6 +7,7 @@ paths:
   - "static/js/app/06-entry.js"
   - "static/js/app/07-incidents.js"
   - "static/js/app/08-svc-history.js"
+  - "static/js/app/33-team-history.js"
   - "static/js/app/10-schedules.js"
   - "tests/test_entry_devices.py"
   - "tests/test_plan_doc.py"
@@ -16,7 +17,7 @@ paths:
 
 > 아래 경로의 파일을 열면 자동으로 불러오는 기능별 상세. 이 기능을 바꾸면 같은 커밋에서 이 파일도 고친다.
 
-- **메뉴**: 사이드바 '업무' 묶음(점검·지원·장애 / 프로젝트 / 작업 이슈 / 주간보고서 / 팀 주간보고서)에는 `schedule-mgmt` 하나만 '점검·지원·장애'로 보이고, `work-plan`·`incidents`·`service-history` 메뉴는 `data-svc-sub`(CSS 로 숨김, `_navTo`·대시보드 이동용으로 남김). 네 화면 맨 위 `lab-top` 줄에 같은 탭 `.svc-tabs`(`svcTab(page)` = 숨긴 메뉴 클릭, 주소 `#화면` 그대로), `data-svc` 메뉴로 오면 보이는 메뉴를 켠다(`01-core.js` NAV). 화면 이름은 탭 이름(점검·기술지원·장애처리·전체 이력), 달 고르기는 화면마다 따로.
+- **메뉴**: 사이드바 '업무' 묶음(점검·지원·장애 / 프로젝트 / 작업 이슈 / 주간보고서 / 결재 문서)에는 `schedule-mgmt` 하나만 '점검·지원·장애'로 보이고, `work-plan`·`incidents`·`service-history` 메뉴는 `data-svc-sub`(CSS 로 숨김, `_navTo`·대시보드 이동용으로 남김). 네 화면 맨 위 `lab-top` 줄에 같은 탭 `.svc-tabs`(`svcTab(page)` = 숨긴 메뉴 클릭, 주소 `#화면` 그대로), `data-svc` 메뉴로 오면 보이는 메뉴를 켠다(`01-core.js` NAV). 화면 이름은 탭 이름(점검·기술지원·장애처리·전체 이력), 달 고르기는 화면마다 따로.
 - **기술지원** (`page-work-plan`) = WorkPlan(작업계획서/MOP, 엑셀 다운로드). URL·테이블명은 `workplans` 그대로.
   - 기술지원 화면 등록분은 id `wp-*`. 점검일정 모달이 만드는 작업자/결재자/MOP 보관 레코드는 `id = Schedule.id` 이며
     기술지원 실적(목록·월별 이력·대시보드)에서 제외. `GET /workplans?scope=support(기본)|schedule|all`, 백엔드는 `support_only()` 사용.
@@ -38,6 +39,7 @@ paths:
   - **입력 1건 = 1줄**(`buildSvcEntries`): 점검 일정(함께 체크한 지원·`from_schedule` 포함) / 기술지원 `wp-*` / 장애만 한 건, `entry_id` 장애는 그 일정 줄에 합쳐 구분 배지(`_svcKind`)·상태(장애 처리 상태 하나)·등급·장애 시간을 붙인다. 작업자 칸(점검은 `workplans?scope=schedule` 연동 레코드의 worker). 줄 클릭 = `openEntry`. 탭은 그 구분이 든 줄만 거름, 요약 숫자는 구분별 건수·합계는 줄 수. 아래 사이트별 투입 횟수(`renderSvhSiteStats`): 달 칸 = 합계 숫자 하나(title 에 구분별), 연간 = 구분별 열 + 합계(탭이 한 구분이면 그 열만).
     기간 탭 `#svh-period` 월간/연간(`svhPeriod`, `_svhPer` — 화면 상태라 저장 안 함): 요약·목록·검색 모두 고른 기간 안(`per` = 'YYYY-MM' 또는 'YYYY' 앞자리 비교), 연간은 ◀ ▶ 가 12달씩·'올해로', 제목 '2026년' 클릭 = `ymPick` 년도 고르기(월 입력 `svh-month` 는 숨김, 값의 달은 유지), 투입 횟수 표 달 이름(`svhGoMonth`) = 월간 탭으로. 목록은 `SVH_PAGE_SIZE` 10건씩(`svhGoPage`, `#svh-page`, 기간·구분·검색어가 같으면 보던 쪽 유지).
     투입 횟수는 월간이면 그 달에 간 사이트만 구분별 열(`.sv-stat-m`, 많은 순), 연간이면 사이트 × 12달. `GET /schedules/history` API 는 화면 없이 남아 있고, **점검**(`page-schedule-mgmt`, 메뉴·화면 이름은 '점검', 코드·문서에서는 점검 일정)은 서비스 지원 그룹 맨 위에 있다.
+- **팀 지원이력** (`page-team-history`, `data-lead`, '팀 관리' 묶음, `33-team-history.js`) = 전체 이력과 같은 틀 + 엔지니어 체크. `GET /api/team/history?year=`(`routers/team.py`, 팀장만)가 엔지니어마다 그 해 `schedules`·`plans`·`sched_plans`·`incidents` 를 본인 목록 API 와 같은 모양으로(MOP 등 긴 칸은 뺌) 주고, 화면이 `buildSvcEntries`·`renderSvhSiteStats(…, {el, tab, go})` 를 같이 쓴다 — 전체 이력의 줄·건수 규칙을 바꾸면 여기도 바뀐다. 제출과 상관없이 등록된 그대로이고, 함께 간 작업은 합치지 않고 엔지니어마다 한 줄(팀 주간보고서와 다름). 체크 상태 `_thOff`(체크를 푼 사람)·맨 위 `#th-all` = 팀 전체, 줄 누르기 `thOnly` = 그 사람만. 남의 기록이라 고치지 않고 보기 창 `modal-team-entry` 만. 사용 중지된 사람은 그 해 기록이 있으면 '(사용 중지)'로.
 - **장비별 이력**: 연결 표 `entry_devices`(entry_id · device_id · pos(고른 순서) — 입력 한 줄에 하나, 점검과 함께 등록한 장애도 같은 연결). 읽기·쓰기는 `database.get_device_ids(db, obj)` / `set_device_ids(db, obj, ids)`(Entry 또는 보기), 입력을 지우면 `after_flush` 이벤트(`_drop_entry_links`)가, 장비를 지우면 `Device.entry_links` cascade 가 연결을 지우고, `query().delete()` 로 지운 경우는 시작할 때 `_prune_entry_devices` 가 정리.
   (마이그레이션 0003 전에는 각 표의 `device_ids` 쉼표 열, 0004 전에는 kind schedule/workplan/incident 칸.) API 는 그대로 `device_ids` 목록. 공통 입력 창의 '대상 장비'(`#wp-dev-row`: 고른 장비 칩 `_entryDrawDevs` + '장비 선택' 펼침 목록 `#wp-dev-pop`/`_entryDrawPop`(검색·유형별 묶음, 밖 클릭·Esc 로 접힘), `_entryLoadDevs`/`_entryDevSel`, 고른 장비 아래 `#wp-dev-sup` = 장비 dict 의 `support`(지원 계약 요약 한 줄씩, `_entryDrawDevs`), 사이트의 장비만 저장, 보내지 않으면 기존 값 유지, 장애 장비 칸이 비면 장비 이름으로 채움).
   `GET /sites/{id}/devices/{dev}/history` = device_ids 로 고른 기록 + 예전 장애(장애 장비 칸에 이름·S/N, 파트 S/N 일치 → `legacy`). 일정과 함께 등록한 장애는 그 일정 줄에 합침. 화면 `openDeviceHistory`(`modal-dev-history`), 줄 클릭 = `openEntry`.

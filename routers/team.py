@@ -320,6 +320,39 @@ def save_team_notes(body: TeamNoteIn, user: dict = Depends(require_lead), db: Se
     return {"ok": True}
 
 
+_PLAN_HIDE = ("prerequisites", "mop_content", "verification", "rollback_plan", "impact", "reviewer")   # 이력 화면에 쓰지 않는 긴 칸
+
+
+@router.get("/history")
+def team_history(year: Optional[int] = None, db: Session = Depends(get_db)):
+    """팀 지원이력: 엔지니어마다 그 해 점검·기술지원·장애 (제출과 상관없이 포털에 등록된 그대로, 보기 전용).
+    모양은 엔지니어 본인 화면(전체 이력)이 부르는 목록 API 와 같다 — 화면이 같은 함수(buildSvcEntries)로 줄을 만든다."""
+    from database import Entry, Schedule, WorkPlan, Incident
+    from routers.schedules import _sch_list
+    from routers.technotes import _wp_dict, _sched_as_plans, SUPPORT_ID_PREFIX
+    from routers.incidents import _inc_dict
+    y = str(year or date.today().year)
+    if not re.fullmatch(r"\d{4}", y):
+        raise HTTPException(400, detail="년도가 올바르지 않습니다")
+    members = _members(db)
+    known = {m["id"] for m in members}
+    used = [x for (x,) in db.query(Entry.engineer_id).filter(Entry.day.startswith(y)).distinct()]
+    slim = lambda p: {k: v for k, v in p.items() if k not in _PLAN_HIDE}
+    out = []
+    for m in members + [_gone(db, eid) for eid in used if eid not in known]:
+        eid = m["id"]
+        plans = [_wp_dict(p) for p in WorkPlan.query(db).filter(WorkPlan.engineer_id == eid, WorkPlan.work_date.startswith(y))]
+        out.append({
+            "id": eid, "name": m["name"], "position": m["position"],
+            "schedules": _sch_list(Schedule.query(db).filter(Schedule.engineer_id == eid, Schedule.sched_date.startswith(y)).all(), db, eid),
+            "plans": [slim(p) for p in plans if p["id"].startswith(SUPPORT_ID_PREFIX)]
+                     + [slim(p) for p in _sched_as_plans(db, eid) if (p["work_date"] or "").startswith(y)],
+            "sched_plans": [slim(p) for p in plans if not p["id"].startswith(SUPPORT_ID_PREFIX)],     # 점검 작업자
+            "incidents": [_inc_dict(i) for i in Incident.query(db).filter(Incident.engineer_id == eid, Incident.occurred_at.startswith(y))],
+        })
+    return {"year": y, "engineers": out}
+
+
 @router.get("/nightwork")
 def team_nightwork(month: Optional[str] = None, db: Session = Depends(get_db)):
     """팀 야간·휴일 지원: 엔지니어마다 그 달 제출 상태와 제출한 줄 (routers/nightwork.py 의 제출 사본)."""

@@ -89,10 +89,12 @@ function drawTv(){
     return c && v.engineer_id === ENG_ID ? `<button class="lab-go ${c.kind === 'RDP' ? 'rdp' : 'ssh'}" data-conn="${c.id}" title="${esc(v.ip)} ${esc(c.kind)} 접속" onclick="labConnect('${s.id}','${c.id}')"><i class="lab-dot"></i>${esc(c.kind)}</button>` : '';
   };
   const acc = v => v.status !== '사용 중' ? `<span class="lab-none">${esc(v.username)}</span>` : `<div class="lab-acc">
-      <span class="lab-copy mono" title="눌러서 복사" onclick="labCopy(this)">${esc(v.username)}</span>
+      <span class="lab-copy mono" title="눌러서 복사" onclick="labCopy(this)">${esc(v.login)}</span>
       <span class="pw-cell" id="tvpw-${v.id}">••••••</span>
       <button class="btn btn-sm pw-btn" id="tvpwb-${v.id}" onclick="tvTogglePw('${v.id}')">보기</button>
-      <button class="btn btn-sm pw-btn" onclick="tvCopyPw('${v.id}')">복사</button></div>`;
+      <button class="btn btn-sm pw-btn" onclick="tvCopyPw('${v.id}')">복사</button>
+      ${v.engineer_id === ENG_ID ? `<button class="btn btn-sm pw-btn" title="${esc(v.conn)} 버튼으로 접속할 계정 바꾸기 (도메인 계정 등)" onclick="openTvLogin('${v.id}')">변경</button>` : ''}</div>
+      ${v.login_changed ? `<div class="tv-sub">접속 계정 바꿈 · 처음 계정 ${esc(v.username)}</div>` : ''}`;
   const st = v => `<span class="badge ${v.stopped_at ? 'b-amber' : TV_ST[v.status] || 'b-gray'}">${v.stopped_at ? '꺼 둠 (기한 지남)' : esc(v.status)}</span>
       ${v.step_name ? `<div class="tv-sub">${esc(v.step_name)}</div>` : ''}
       ${v.error ? `<div class="${v.status === '만드는 중' ? 'tv-sub' : 'tv-err'}" title="${esc(v.error)}">${esc(v.error.length > 140 ? v.error.slice(0, 140) + '…' : v.error)}</div>` : ''}`;
@@ -152,6 +154,37 @@ async function tvTogglePw(id){
 }
 async function tvCopyPw(id){
   try { _labCopyText(await _tvFetchPw(id), '비밀번호를 복사했습니다'); } catch(e){ toast(e.message); }
+}
+// 접속 계정 바꾸기 — SSH/RDP 버튼이 쓰는 계정만 바뀜. 만들 때 정한 계정은 서버에 남아 있어 되돌릴 수 있다
+let _tvLoginId = null;
+function openTvLogin(id){
+  const v = _tvData.vms.find(x => x.id === id);
+  _tvLoginId = id;
+  $('tvl-title').textContent = `접속 계정 — ${v.name}`;
+  $('tvl-user').value = v.login; $('tvl-pw').value = '';
+  $('tvl-first').style.display = v.login_changed ? '' : 'none';
+  $('tvl-first-user').textContent = v.username;
+  openModal('modal-tv-login');
+}
+async function _tvLoginPut(body, msg){
+  try { await _apiSend('PUT', `/api/engineers/${ENG_ID}/testvms/${_tvLoginId}/login`, body); } catch(e){ toast(e.message); return; }
+  delete _tvPw[_tvLoginId];          // 전에 본 비밀번호를 다시 보여 주지 않게
+  closeModal('modal-tv-login');
+  toast(msg);
+  tvLoad();
+}
+function saveTvLogin(){
+  const username = $('tvl-user').value.trim();
+  if(!username){ toast('계정을 입력하세요'); return; }
+  return _tvLoginPut({username, password: $('tvl-pw').value || null}, `접속 계정을 ${username} (으)로 바꿨습니다`);
+}
+function resetTvLogin(){
+  if(!confirm('만들 때 정한 계정으로 되돌릴까요?\n지금 저장된 접속 계정과 비밀번호는 지워집니다.')) return;
+  return _tvLoginPut({reset: true}, '처음 계정으로 되돌렸습니다');
+}
+async function copyTvFirstPw(){
+  try { _labCopyText((await _apiSend('GET', `/api/engineers/${ENG_ID}/testvms/${_tvLoginId}/password?first=1`)).password, '처음 계정의 비밀번호를 복사했습니다'); }
+  catch(e){ toast(e.message); }
 }
 async function tvExtend(id){
   const v = _tvData.vms.find(x => x.id === id);

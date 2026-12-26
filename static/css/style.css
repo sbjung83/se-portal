@@ -734,11 +734,12 @@ body{font-family:"Pretendard Variable",Pretendard,-apple-system,BlinkMacSystemFo
 .tn-edit-head label,.tn-edit-head .svh-tab{white-space:nowrap;flex:none}
 .tn-edit-head .tn-hint{flex:0 1 auto;min-width:0}
 .tn-edit-head #tn-tpl{width:auto;flex:none;padding:5px 8px;font-size:12px}
+.tn-files{margin-top:12px}
 .tn-hint{font-size:11.5px;color:var(--slate-400)}
 /* 작성 창: 화면 높이에 맞춰 내용 칸을 크게 */
 #modal-add-technote .modal{width:min(1240px,95vw);max-height:94vh}
-.tn-editor{width:100%;height:calc(94vh - 350px);min-height:320px;resize:vertical;font-family:Consolas,"D2Coding",monospace;font-size:13.5px;line-height:1.6}
-#tn-preview{height:calc(94vh - 350px);min-height:320px;max-height:none}
+.tn-editor{width:100%;height:calc(94vh - 395px);min-height:320px;resize:vertical;font-family:Consolas,"D2Coding",monospace;font-size:13.5px;line-height:1.6}
+#tn-preview{height:calc(94vh - 395px);min-height:320px;max-height:none}
 .pagination:empty{display:none}
 
 /* ── 사용자 영역 버튼 · 비밀번호 변경 ── */
@@ -1013,7 +1014,7 @@ body{font-family:"Pretendard Variable",Pretendard,-apple-system,BlinkMacSystemFo
 .sv-month{position:relative;display:inline-flex;align-items:center;font-size:14px;font-weight:700;color:var(--slate-900);padding:3px 8px;border-radius:6px;cursor:pointer;white-space:nowrap}
 .sv-month:hover{background:var(--slate-200)}
 .sv-month input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;border:none;padding:0}
-#page-service-history .wr-nav{margin-right:auto}
+#page-service-history .wr-nav,#page-team-history .wr-nav{margin-right:auto}
 .wr-sum-i span em{font-style:normal;font-weight:500;color:var(--slate-400);margin-left:4px}
 .wr-sum-i.sm b{font-size:15px}
 .sv-kind{display:inline-block;font-size:11.5px;font-weight:700;border-radius:4px;padding:1px 8px;border:1px solid;white-space:nowrap}
@@ -1540,10 +1541,10 @@ button.wr-range{border:none;background:none;font-family:inherit;font-size:15px;f
 .wr-sum-i.gray b{color:var(--slate-500)}
 /* 주간보고서 제출 상태 · 팀 주간보고서 */
 .wr-sub-st{display:inline-flex;align-items:center;gap:6px;font-size:12px}
-#page-team-report .wr-tbl tr.clickable{cursor:pointer}
-#page-team-report .wr-tbl tr.clickable:hover td,#page-team-night .wr-tbl tr.clickable:hover td{background:var(--slate-50)}
-#page-team-report .wr-tbl tr.tr-on td,#page-team-night .wr-tbl tr.tr-on td{background:var(--blue-50)}
-#page-team-report .wr-tbl tr.tr-none td,#page-team-night .wr-tbl tr.tr-none td{color:var(--slate-400)}
+#page-team-report .wr-tbl tr.clickable,#page-team-history .wr-tbl tr.clickable{cursor:pointer}
+#page-team-report .wr-tbl tr.clickable:hover td,#page-team-night .wr-tbl tr.clickable:hover td,#page-team-history .wr-tbl tr.clickable:hover td{background:var(--slate-50)}
+#page-team-report .wr-tbl tr.tr-on td,#page-team-night .wr-tbl tr.tr-on td,#page-team-history .wr-tbl tr.tr-on td{background:var(--blue-50)}
+#page-team-report .wr-tbl tr.tr-none td,#page-team-night .wr-tbl tr.tr-none td,#page-team-history .wr-tbl tr.tr-none td{color:var(--slate-400)}
 #page-team-report .tr-note,#page-team-night .tr-note{color:var(--slate-700)}   /* 엔지니어 특이사항·비고 전체 (줄바꿈 그대로) */
 
 #page-team-report .tr-text{padding:12px 14px;font-size:13px;color:var(--slate-800);min-height:80px;background:var(--card-bg)}
@@ -1847,7 +1848,7 @@ th.act-h.r{text-align:right}
 .tv-disks .tvd-dev{color:var(--slate-500);font-family:Consolas,monospace;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tv-disks tbody:empty{display:none}
 #tv-name-hint{text-transform:none}
-#svh-page{margin:0;padding:8px 0;border-top:1px solid var(--line)}
+#svh-page,#th-page{margin:0;padding:8px 0;border-top:1px solid var(--line)}
 /* 서비스 지원 이력 월간 탭의 투입 횟수 표 (열이 적어 연간 표 최소 너비를 쓰지 않음) */
 .sv-stat.sv-stat-m{min-width:0}
 .sv-stat-m .sv-site{width:auto}

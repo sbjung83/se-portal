@@ -186,13 +186,14 @@ function buildSvcEntries(scheds, plans, incs, schedPlans = []){
 
 // 사이트별 점검·기술지원·장애처리 투입 횟수 — 연간 탭: 사이트 × 12달 + 연간 합계 / 월간 탭: 그 달에 간 사이트만 구분별 건수
 // 점검 = 완료된 점검일정(Schedule) 건수, 기술지원 = WorkPlan(wp-*)+점검과 함께 한 지원, 장애처리 = Incident
-function renderSvhSiteStats(plans, incs, scheds, ym, siteNames, yearMode){
+function renderSvhSiteStats(plans, incs, scheds, ym, siteNames, yearMode, o = {}){
+  const tab = o.tab || _svhTab, box = $(o.el || 'svh-site-stats'), go = o.go || 'svhGoMonth';      // 팀 지원이력(33-team-history.js)도 같은 표를 씀
   const year = ym.slice(0, 4);
   const selM = yearMode ? 0 : Number(ym.slice(5, 7));               // 연간 탭은 달 강조 없음
   const months = Array.from({ length: 12 }, (_, i) => i + 1);
-  const pc = _svhTab === 'percall', all = _svhTab === 'all' || pc;          // 퍼콜 탭 = 퍼콜 건만 구분별로
+  const pc = tab === 'percall', all = tab === 'all' || pc;          // 퍼콜 탭 = 퍼콜 건만 구분별로
   if(pc){ plans = plans.filter(x => x.percall); incs = incs.filter(x => x.percall); scheds = scheds.filter(x => x.percall); }
-  const showChk = all || _svhTab === 'check', showSup = all || _svhTab === 'support', showInc = all || _svhTab === 'incident';
+  const showChk = all || tab === 'check', showSup = all || tab === 'support', showInc = all || tab === 'incident';
   const blank = () => ({ chk: Array(13).fill(0), sup: Array(13).fill(0), inc: Array(13).fill(0) });
 
   // { site: { chk:[연간,1월..12월], sup:[...], inc:[...] } }
@@ -230,7 +231,7 @@ function renderSvhSiteStats(plans, incs, scheds, ym, siteNames, yearMode){
     const mrow = r => kinds.map(k => `<td class="sv-year${k === kinds[0] ? ' sv-ystart' : ''}">${r[k][selM] || ''}</td>`).join('')
       + (kinds.length > 1 ? `<td class="sv-year sv-ysum">${sum(r, selM) || ''}</td>` : '');
     const list = sites.filter(n => by[n] && sum(by[n], selM)).sort((a, b) => sum(by[b], selM) - sum(by[a], selM) || a.localeCompare(b, 'ko'));
-    $('svh-site-stats').innerHTML = `<div class="wr-box">
+    box.innerHTML = `<div class="wr-box">
       <div class="wr-box-head"><span>${year}년 ${selM}월 사이트별 투입 횟수</span>
         <span class="wr-box-sub">${list.length ? `${list.length}곳 · ` : ''}점검은 완료 건만 · 한 해 전체는 연간 탭</span></div>
       ${list.length ? `<div class="svh-table-wrap"><table class="wr-tbl sv-stat sv-stat-m">
@@ -241,13 +242,13 @@ function renderSvhSiteStats(plans, incs, scheds, ym, siteNames, yearMode){
     return;
   }
 
-  $('svh-site-stats').innerHTML = `<div class="wr-box">
+  box.innerHTML = `<div class="wr-box">
     <div class="wr-box-head"><span>${year}년 사이트별 투입 횟수</span>
       <span class="wr-box-sub">달 이름을 누르면 월간 탭의 그 달 이력으로 이동 · 점검은 완료 건만 · 달 칸 숫자에 마우스를 올리면 구분별 건수</span>
     </div>
     <div class="svh-table-wrap"><table class="wr-tbl sv-stat">
       <thead><tr><th class="sv-site">사이트</th>${months.map(m =>
-        `<th class="sv-m${sel(m)}" title="${m}월 이력 보기" onclick="svhGoMonth(${year},${m})">${m}월</th>`).join('')}${kinds.map(k => `<th class="sv-year${k === kinds[0] ? ' sv-ystart' : ''}">${TIP[k]}</th>`).join('')}${kinds.length > 1 ? '<th class="sv-year sv-ysum">합계</th>' : ''}</tr></thead>
+        `<th class="sv-m${sel(m)}" title="${m}월 이력 보기" onclick="${go}(${year},${m})">${m}월</th>`).join('')}${kinds.map(k => `<th class="sv-year${k === kinds[0] ? ' sv-ystart' : ''}">${TIP[k]}</th>`).join('')}${kinds.length > 1 ? '<th class="sv-year sv-ysum">합계</th>' : ''}</tr></thead>
       <tbody>${sites.map(site => { const r = by[site] || empty; return `<tr class="${active(r) ? '' : 'sv-idle'}">
         <td class="sv-site" title="${esc(site)}">${esc(site)}</td>
         ${months.map(m => `<td class="${sel(m)}">${cell(r, m)}</td>`).join('')}

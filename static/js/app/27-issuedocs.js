@@ -5,6 +5,7 @@
 //  - 작업 이슈 화면 page-work-issues: renderWorkIssues (전체 / 후속 조치 탭, 본문 검색)
 //  - 세부 작업계획 탭의 '문서 첨부'(MOP 문서, kind=mop): mopDocsLoad / mopDocsAdd — 저장 전에 고른 파일은 _mopPending 에 두었다가 저장 뒤 mopDocsUploadPending
 //    모아 보기·검색·배지·후속 조치에는 들어가지 않는다(서버가 kind=issue 만 셈)
+//  - 기술 노트 첨부(kind=note)도 보기 창·받기·바꾸기·삭제를 같이 씀 — 목록과 올리기는 12-technotes.js
 //  - 파일 바꾸기: idocSwap(id) → PUT /issue-docs/{id}/file (같은 줄, 예전 파일 지움). 워드는 서버가 PDF 사본을 만들어 보기 창은 /pdf 를 보여 준다
 const _idocBase = () => `/api/engineers/${ENG_ID}/issue-docs`;
 const _idocSize = n => n >= 1048576 ? `${(n / 1048576).toFixed(1)}MB` : `${Math.max(1, Math.round(n / 1024))}KB`;
@@ -85,20 +86,22 @@ function _mopDocsDraw(){
     <tbody>${rows.join('')}</tbody></table></div>`;
   _entryMarkTabs();
 }
-async function _mopDocsSend(id, files){
+// 파일들을 하나씩 올림 → 올린 개수. 실패한 파일은 모아서 알린다 (작업계획 문서·기술 노트 첨부가 같이 씀)
+async function _idocSend(url, files, label){
   const fails = [];
   if(files.some(f => /\.(docx?|odt|rtf)$/i.test(f.name))) toast('올리는 중 — 워드 문서는 보기용 PDF 로 바꾸느라 몇 초 걸립니다');
   for(const file of files){
     const fd = new FormData(); fd.append('file', file);
     try {
-      const r = await fetch(`/api/engineers/${ENG_ID}/entries/${id}/files?kind=mop`, {method: 'POST', body: fd});
+      const r = await fetch(url, {method: 'POST', body: fd});
       if(!r.ok){ let d = null; try { d = await r.json(); } catch(e){}
         throw new Error(d && typeof d.detail === 'string' ? d.detail : r.status === 413 ? '파일이 너무 큽니다 (최대 50MB)' : `서버 오류 (HTTP ${r.status})`); }
     } catch(e){ fails.push(`${file.name}: ${e.message}`); }
   }
-  if(fails.length) alert('올리지 못한 작업계획 문서:\n' + fails.join('\n'));
+  if(fails.length) alert(`올리지 못한 ${label}:\n` + fails.join('\n'));
   return files.length - fails.length;
 }
+const _mopDocsSend = (id, files) => _idocSend(`/api/engineers/${ENG_ID}/entries/${id}/files?kind=mop`, files, '작업계획 문서');
 // 파일 고르기·끌어다 놓기: 저장한 입력이면 바로 올리고, 새 입력이면 저장할 때까지 들고 있는다
 async function mopDocsAdd(files){
   files = [...(files || [])];
@@ -145,7 +148,7 @@ async function _idocRefreshLists(){
 }
 
 // ── 문서 하나: 후속 조치·삭제·받기 ──
-function _idocFind(id){ return _entryDocs.find(d => d.id === id) || _mopDocs.find(d => d.id === id) || _wiRows.find(d => d.id === id) || (_idocCur && _idocCur.id === id ? _idocCur : null); }
+function _idocFind(id){ return _entryDocs.find(d => d.id === id) || _mopDocs.find(d => d.id === id) || _wiRows.find(d => d.id === id) || _tnFindFile(id) || (_idocCur && _idocCur.id === id ? _idocCur : null); }
 async function idocFollow(id, note){
   const d = _idocFind(id); if(!d) return;
   const body = note === undefined ? {follow_up: !d.follow_up} : {follow_note: note};
@@ -160,13 +163,14 @@ async function idocFollow(id, note){
 }
 async function idocDelete(id){
   const d = _idocFind(id); if(!d) return;
-  const mop = d.doc_kind === 'mop';
-  if(!confirm(`${mop ? '작업계획' : '이슈'} 문서 "${d.filename}"을(를) 삭제할까요? 서버의 파일도 지워집니다.`)) return;
+  const mop = d.doc_kind === 'mop', note = d.doc_kind === 'note';
+  if(!confirm(`${note ? '첨부 파일' : mop ? '작업계획 문서' : '이슈 문서'} "${d.filename}"을(를) 삭제할까요? 서버의 파일도 지워집니다.`)) return;
   try { await _apiSend('DELETE', `${_idocBase()}/${id}`); } catch(e){ toast(e.message); return; }
   _entryDocs = _entryDocs.filter(x => x.id !== id);
   _mopDocs = _mopDocs.filter(x => x.id !== id);
   if($('modal-issue-doc').classList.contains('open') && _idocCur?.id === id) closeModal('modal-issue-doc');
   if($('modal-add-workplan').classList.contains('open')){ _entryDocsDraw(); _mopDocsDraw(); }
+  if(note){ toast('삭제했습니다'); await tnFilesReload(); return; }
   if(mop){ toast('삭제했습니다'); _entryRefresh(); return; }
   toast('삭제했습니다');
   _idocRefreshLists();
@@ -194,6 +198,7 @@ async function idocSwapDo(files){
   toast('파일을 바꿨습니다');
   if($('modal-add-workplan').classList.contains('open')){ await entryDocsLoad(); await mopDocsLoad(); }
   if($('modal-issue-doc').classList.contains('open') && _idocCur?.id === id) openIssueDoc(id);
+  if(d && d.doc_kind === 'note'){ await tnFilesReload(); return; }
   _idocRefreshLists();
 }
 function idocDownload(id){
@@ -226,8 +231,8 @@ async function openIssueDoc(id){
 }
 function _idocDrawFollow(){
   const d = _idocCur;
-  $('idoc-follow').style.display = d.doc_kind === 'mop' ? 'none' : '';     // 작업계획 문서는 후속 조치 없음
-  if(d.doc_kind === 'mop') return;
+  $('idoc-follow').style.display = d.doc_kind !== 'issue' ? 'none' : '';     // 작업계획 문서·기술 노트 첨부는 후속 조치 없음
+  if(d.doc_kind !== 'issue') return;
   $('idoc-follow').innerHTML = `${_idocFollowBtn(d, `idocFollow('${d.id}')`)}
     <input type="text" class="idoc-note" id="idoc-note" value="${esc(d.follow_note)}" maxlength="200" placeholder="후속 조치 메모 (예: 벤더 케이스 TS0123 회신 대기) — Enter 로 저장"
       onkeydown="if(event.key==='Enter'){this.blur()}" onchange="idocFollow('${d.id}', this.value)">`;

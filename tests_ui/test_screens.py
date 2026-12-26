@@ -301,6 +301,48 @@ def test_technote_windows(page):
     _check(page, "기술 노트 창")
 
 
+def test_technote_files(page):
+    """기술 노트 첨부: 새 노트는 저장하면 올림 → 목록 '첨부 n' → 보기 창에서 더 올리기·보기·바꾸기·삭제, 수정 창에서 올려도 쓰던 본문 유지."""
+    f = lambda name, text: [{"name": name, "mimeType": "text/plain", "buffer": text.encode()}]
+    page.evaluate("p => _navTo(p)", "technotes"); _settle(page)
+    page.evaluate("() => openAddTechNote()")
+    page.fill("#tn-title", "첨부 시험"); page.fill("#tn-body", "본문")
+    page.set_input_files("#tn-files-file", files=f("setup.sh", "echo ok") + f("뺄것.txt", "x"))
+    assert page.locator("#tn-files-list tbody tr").count() == 2 and "저장하면 올림" in page.inner_text("#tn-files-list")
+    page.evaluate("() => tnFileDrop(1)")
+    page.evaluate("() => saveTechNote()"); _settle(page)
+    nid = page.evaluate("() => _allTechNotes.find(n => n.title === '첨부 시험').id")
+    assert "첨부 1" in page.inner_text("#technote-list")
+    page.evaluate("id => openViewTechNote(id)", nid)
+    page.set_input_files("#view-tn-files-file", files=f("구성 메모.txt", "HV01"))
+    page.wait_for_function("() => document.querySelectorAll('#view-tn-files-list tbody tr').length === 2")
+    page.click("#view-tn-files-list td >> text=setup.sh"); _settle(page)
+    assert "echo ok" in page.inner_text("#idoc-body") and not page.is_visible("#idoc-follow")
+    page.evaluate("() => closeModal('modal-issue-doc')")
+    page.evaluate("() => { window.confirm = () => true; }")
+    page.evaluate("() => idocSwap(_allTechNotes.find(n => n.title === '첨부 시험').files.find(x => x.filename === 'setup.sh').id)")
+    page.set_input_files("#idoc-swap-file", files=f("setup_v2.sh", "echo v2"))
+    page.wait_for_selector("#view-tn-files-list td >> text=setup_v2.sh")
+    page.evaluate("() => editViewedTechNote()")
+    page.fill("#tn-body", "쓰던 본문")
+    page.set_input_files("#tn-files-file", files=f("셋째.log", "log"))
+    page.wait_for_function("() => document.querySelectorAll('#tn-files-list tbody tr').length === 3")
+    assert page.input_value("#tn-body") == "쓰던 본문"
+    page.click("#tn-files-list tr:has-text('셋째.log') .icon-btn.del")
+    page.wait_for_function("() => document.querySelectorAll('#tn-files-list tbody tr').length === 2")
+    if os.environ.get("TN_SHOT"):
+        page.screenshot(path=os.environ["TN_SHOT"] + "-edit.png")
+    page.evaluate("() => closeModal('modal-add-technote')")
+    if os.environ.get("TN_SHOT"):
+        page.screenshot(path=os.environ["TN_SHOT"] + "-list.png")
+        page.evaluate("id => openViewTechNote(id)", nid); _settle(page)
+        page.screenshot(path=os.environ["TN_SHOT"] + "-view.png")
+        page.evaluate("() => closeModal('modal-view-technote')")
+    page.evaluate("id => deleteTechNote(id)", nid); _settle(page)
+    assert page.evaluate("id => !_allTechNotes.some(n => n.id === id)", nid)
+    _check(page, "기술 노트 첨부")
+
+
 def test_markdown_render_is_sanitized(page):
     """마크다운 본문(_tnRender — 기술 노트·프로젝트 설명·라이선스 설명·포털 기획서)은 남길 것 목록으로 거른다.
     예전 '지울 것 목록'을 빠져나가던 것: svg 링크(누르면 스크립트), <base>(이후 API 요청이 다른 서버로), 'java<탭>script:' 링크."""
@@ -445,6 +487,30 @@ def test_service_history_year_tab(page):
     _settle(page)
     assert page.evaluate("() => _svhPer") == "month"
     _check(page, "서비스 지원 이력 연간 탭")
+
+
+def test_team_history(page):
+    """팀 관리 > 팀 지원이력: 엔지니어 체크·팀 전체 체크, 줄을 누르면 내용 보기, 연간 표에서 달로."""
+    page.evaluate("p => _navTo(p)", "team-history")
+    _settle(page)
+    assert page.is_visible(".nav-group[data-lead]") and page.is_checked("#th-all")
+    assert "팀 전체" in page.inner_text("#th-list-title") and "정기점검" in page.inner_text("#th-list")
+    page.uncheck("#th-all")
+    assert "체크한 엔지니어가 없습니다" in page.inner_text("#th-list")
+    page.check("#th-engs tbody input >> nth=0")
+    page.click("#th-tabs [data-tht=incident]")
+    page.click("#th-list tbody tr >> nth=0")
+    assert page.is_visible("#modal-team-entry") and "디스크 경고" in page.inner_text("#th-view-body")
+    page.evaluate("() => closeModal('modal-team-entry')")
+    page.click("#th-tabs [data-tht=all]")
+    page.click("#th-period [data-thp=year]")
+    assert page.locator("#th-site-stats th.sv-m").count() == 12
+    page.click("#th-site-stats th.sv-m >> nth=0")
+    _settle(page)
+    assert page.evaluate("() => _thPer + _thYM.slice(4)") == "month-01"
+    page.click("#th-today")
+    _settle(page)
+    _check(page, "팀 지원이력")
 
 
 def test_service_tabs(page):
@@ -631,6 +697,20 @@ def test_testvm_tab_and_windows(page):
     _settle(page)
     assert page.is_visible("#modal-tv-disk") and "shared2" in page.inner_text("#tvd-name")
     page.evaluate("() => { closeModal('modal-tv-disk'); _tvData.vms.pop(); }")
+    # 접속 계정 바꾸기 창 — 보내는 값(도메인\\계정)과 되돌리기 칸
+    page.evaluate("""() => { _tvData.vms.push({id: 'fake2', name: 't-win', status: '사용 중', engineer_id: ENG_ID,
+        username: 'Administrator', login: 'Administrator', login_changed: false}); openTvLogin('fake2'); }""")
+    _settle(page)
+    assert page.is_visible("#modal-tv-login") and not page.is_visible("#tvl-first")
+    sent = []
+    page.route(re.compile(r".*/testvms/fake2/login$"), lambda r: (sent.append(r.request.post_data_json), r.fulfill(json={})))
+    page.fill("#tvl-user", "LAB\\Administrator")
+    page.fill("#tvl-pw", "pw1")
+    page.click("#modal-tv-login .btn-primary")
+    page.wait_for_selector("#modal-tv-login", state="hidden")
+    assert sent == [{"username": "LAB\\Administrator", "password": "pw1"}]
+    page.unroute(re.compile(r".*/testvms/fake2/login$"))
+    _settle(page)
     # AIX VM 탭 (PowerVC) — 설정 전이라 이미지가 없어 화면에만 넣은 가짜 이미지로 만들기 창
     page.evaluate("() => labTab('aix')")
     _settle(page)

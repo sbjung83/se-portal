@@ -952,6 +952,43 @@ def _register_lab(db: Session, tv: TestVM):
     tv.lab_server_id = srv.id
 
 
+def _login_accounts(db: Session, vms: list) -> dict:
+    """{VM id: 접속 버튼이 쓰는 LabAccount}. 처음에는 tv.username/password 와 같고, 접속 계정을 바꾸면 이쪽만 바뀐다."""
+    by_srv = {v.lab_server_id: v for v in vms if v.lab_server_id}
+    if not by_srv:
+        return {}
+    rows = (db.query(LabConn.server_id, LabAccount).join(LabServer, LabServer.id == LabConn.server_id)
+            .join(LabAccount, (LabAccount.id == LabConn.account_id) & (LabAccount.server_id == LabServer.id))
+            .filter(LabServer.id.in_(list(by_srv))).order_by(LabConn.order_idx.desc()).all())
+    return {by_srv[sid].id: acc for sid, acc in rows}      # 접속이 여럿이면 첫째(order_idx 가 가장 앞)
+
+
+def set_login(db: Session, tv: TestVM, username: str = "", password: Optional[str] = None, reset: bool = False) -> LabAccount:
+    """접속 버튼(웹 SSH/RDP)이 쓰는 계정을 바꾼다. VM 안의 계정·비밀번호는 바꾸지 않는다.
+    tv.username/password(만들 때 정한 계정)는 그대로 둔다 — 그 비밀번호는 포털에만 있어 되돌릴 때 필요."""
+    if tv.status != "사용 중":
+        raise HTTPException(400, "사용 중인 VM 만 접속 계정을 바꿀 수 있습니다")
+    acc = _login_accounts(db, [tv]).get(tv.id)
+    if not acc:
+        raise HTTPException(400, "이 VM 의 접속 정보를 찾을 수 없습니다")
+    if reset:
+        acc.username, acc.password = tv.username, tv.password
+    else:
+        username = (username or "").strip()
+        if not username or len(username) > 100 or any(ord(c) < 32 for c in username):
+            raise HTTPException(400, "계정을 1~100자로 넣으세요 (도메인 계정은 도메인\\계정)")
+        if username.startswith("\\") or username.endswith("\\"):
+            raise HTTPException(400, "도메인 계정은 도메인\\계정 형식으로 넣으세요")
+        if not password and username != acc.username:      # 예전 계정의 비밀번호를 다른 계정에 쓰면 계정이 잠길 수 있음
+            raise HTTPException(400, "계정을 바꿀 때는 그 계정의 비밀번호도 넣으세요")
+        acc.username = username
+        if password:
+            acc.password = secure_store.encrypt(password)
+    _log(db, tv.engineer_id, "접속 계정 변경", tv, f"{acc.username}{' (처음 계정으로 되돌림)' if reset else ''}")
+    db.commit()
+    return acc
+
+
 def _drop_lab(db: Session, tv: TestVM):
     if tv.lab_server_id:
         s = db.query(LabServer).filter(LabServer.id == tv.lab_server_id, LabServer.engineer_id == tv.engineer_id).first()
@@ -1361,12 +1398,15 @@ class VMIn(BaseModel):
     vip: bool = False                   # 세트: 클러스터 가상 IP 하나 더 잡아 둠
 
 
-def _vm_dict(tv: TestVM, owner: str = ""):
+def _vm_dict(tv: TestVM, owner: str = "", acc: Optional[LabAccount] = None):
     left = None
     if tv.expires_at and tv.status == "사용 중":
         left = (date.fromisoformat(tv.expires_at) - date.today()).days
     return {"id": tv.id, "name": tv.name, "os_key": tv.os_key, "os_name": tv.os_name, "size": tv.size, "ip": tv.ip,
             "username": tv.username, "conn": tv.conn, "status": tv.status, "step": tv.step,
+            # login = 접속 버튼이 쓰는 계정, login_changed = 만들 때 정한 계정과 다름(처음에는 암호문까지 같음)
+            "login": acc.username if acc else tv.username,
+            "login_changed": bool(acc and (acc.username != tv.username or acc.password != tv.password)),
             "step_name": STEP_NAMES.get(tv.step or "", tv.step), "error": tv.error or "", "via": tv.via, "memo": tv.memo or "",
             "created_at": tv.created_at, "ready_at": tv.ready_at, "expires_at": tv.expires_at, "days_left": left,
             "extend_count": tv.extend_count or 0, "deleted_at": tv.deleted_at, "ext_id": tv.ext_id,
@@ -1397,10 +1437,11 @@ def list_vms(eng_id: str, all: bool = False, done: bool = False, db: Session = D
     rows = q.order_by(TestVM.created_at.desc(), TestVM.group_idx).limit(200).all()
     names = {e.id: e.name for e in db.query(Engineer).all()}
     active = db.query(TestVM).filter(TestVM.status.in_(ACTIVE)).all()
+    logins = _login_accounts(db, rows)
     import slackbot
     team = (slackbot.STATUS.get("error") or "").split(" · ")[0] if slackbot.STATUS.get("state") == "연결됨" else ""
     return {"configured": configured(cfg), "slack": {"on": bool(team), "team": team},     # 사용법 탭의 워크스페이스 이름
-            "vms": [_vm_dict(v, names.get(v.engineer_id, "")) for v in rows],
+            "vms": [_vm_dict(v, names.get(v.engineer_id, ""), logins.get(v.id)) for v in rows],
             "options": {"os": [{**{k: o[k] for k in ("key", "name", "conn", "min_size")}, "min_disk_gb": o.get("min_disk_gb", 20)}
                                for o in cfg["os"] if o.get("enabled")],
                         "sizes": cfg["sizes"], "days": cfg["days"], "extend_days": cfg["extend_days"], "extend_max": cfg["extend_max"],
@@ -1481,16 +1522,33 @@ def delete(eng_id: str, vid: str, db: Session = Depends(get_db), user: dict = De
     return _vm_dict(delete_vm(db, tv, who))
 
 
+class LoginIn(BaseModel):
+    username: str = ""
+    password: Optional[str] = None      # 비우면 지금 비밀번호 그대로 (계정이 같을 때만)
+    reset: bool = False                 # 만들 때 정한 계정으로 되돌림
+
+
+@router.put("/{vid}/login")
+def change_login(eng_id: str, vid: str, data: LoginIn, db: Session = Depends(get_db), user: dict = Depends(get_current_user)):
+    tv = _get_vm(db, vid, user)
+    if tv.engineer_id != user["engineer_id"]:       # 접속 버튼은 만든 사람만 쓰므로 관리자도 남의 것은 바꾸지 않음
+        raise HTTPException(403, "VM 을 만든 사람만 접속 계정을 바꿀 수 있습니다")
+    return _vm_dict(tv, "", set_login(db, tv, data.username, data.password, data.reset))
+
+
 @router.get("/{vid}/password")
-def password(eng_id: str, vid: str, request: Request, db: Session = Depends(get_db), user: dict = Depends(get_current_user)):
+def password(eng_id: str, vid: str, request: Request, first: bool = False, db: Session = Depends(get_db),
+             user: dict = Depends(get_current_user)):
+    """접속 계정의 비밀번호. first=1 이면 만들 때 정한 계정의 비밀번호(접속 계정을 바꿔도 남아 있음)."""
     tv = _get_vm(db, vid, user)
     if tv.status != "사용 중":
         raise HTTPException(400, "사용 중인 VM 만 볼 수 있습니다")
+    src = (None if first else _login_accounts(db, [tv]).get(tv.id)) or tv
     db.add(LabAccessLog(id=str(uuid.uuid4()), engineer_id=user["engineer_id"], server_name=tv.name, kind="비밀번호 보기",
-                        target=tv.ip, username=tv.username, client_ip=request.client.host if request.client else "",
+                        target=tv.ip, username=src.username, client_ip=request.client.host if request.client else "",
                         started_at=_now(), ended_at="", result="테스트 VM"))
     db.commit()
-    return {"password": secure_store.decrypt(tv.password)}
+    return {"password": secure_store.decrypt(src.password)}
 
 
 # ── 관리자 설정 ───────────────────────────────────

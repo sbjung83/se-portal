@@ -96,3 +96,34 @@ def test_old_workplan_and_schedule_api_checks(db, eng, make_site):
     sch = schedules.create_schedule(eng.id, schedules.ScheduleIn(site_id=s.id, title="점검", sched_date="2026-12-22"), db=db)
     r = schedules.update_schedule(eng.id, sch["id"], schedules.ScheduleUpdate(sched_date="2026-12-24T10:00"), db=db)
     assert r["sched_date"] == "2026-12-24"                                    # 날짜 칸에 시간이 붙지 않음
+
+
+# ── 팀 지원이력 (팀장, routers/team.py /history) ──
+def test_team_history_by_engineer(db, eng, make_site):
+    """엔지니어마다 자기 기록만, 고른 해만, 긴 MOP 칸은 빼고 돌려준다. 사용 중지된 사람도 기록이 있으면 나온다."""
+    import database
+    from routers.team import team_history
+    site = make_site()
+    db.add(database.User(id="u1", username="u1", password="x", engineer_id=eng.id, approved=True, position="대리"))
+    db.add(database.Engineer(id="e2", name="둘째"))
+    db.commit()
+    database.new_schedule(db, eng.id, site.id, "정기점검", "2026-12-02", status="완료", extra_types="기술지원")
+    database.new_workplan(db, eng.id, "작년 작업", work_date="2025-12-02", site=site.name, status="완료", support_type="기술지원")
+    database.new_workplan(db, "e2", "펌웨어", work_date="2026-12-03", site="다라병원", status="예정", support_type="납품", mop_content="긴 절차")
+    database.new_incident(db, "e2", "디스크 장애", site="다라병원", occurred_at="2026-12-04T10:00", status="접수", severity="보통")
+    db.commit()
+    a, b = team_history(2026, db)["engineers"]
+    assert (a["name"], a["position"], [s["title"] for s in a["schedules"]]) == ("테스터", "대리", ["정기점검"])
+    assert [(p["title"], p["from_schedule"]) for p in a["plans"]] == [("정기점검", True)] and a["incidents"] == []
+    assert b["name"] == "둘째 (사용 중지)" and [p["title"] for p in b["plans"]] == ["펌웨어"]
+    assert "mop_content" not in b["plans"][0] and [i["title"] for i in b["incidents"]] == ["디스크 장애"]
+    assert [p["title"] for p in team_history(2025, db)["engineers"][0]["plans"]] == ["작년 작업"]
+
+
+def test_team_api_is_lead_only():
+    """팀 API 전체는 팀장만 (app.py 등록)."""
+    from fastapi import HTTPException
+    from routers.auth import require_lead
+    with pytest.raises(HTTPException) as e:
+        require_lead({"is_lead": False})
+    assert e.value.status_code == 403

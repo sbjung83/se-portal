@@ -1275,3 +1275,55 @@ def test_expire_slack_dm_and_digest(db, eng, cfg, slack_user):
     testvm.expire_check(db, pve, now=_at(today + _td(days=1)))
     db.refresh(tv)
     assert "꺼 두었습니다" in slackbot.vm_text(tv, testvm.load_settings(db))
+
+
+# ── 접속 계정 바꾸기 ────────────────────────────────
+def _user(eng, **kw):
+    return {"engineer_id": eng.id, "username": "me", "is_admin": False, **kw}
+
+
+class _Req:
+    client = None
+
+
+def _row(db, eng):
+    return testvm.list_vms(eng.id, False, False, db, _user(eng))["vms"][0]
+
+
+def test_change_login_keeps_first_account(db, eng, cfg):
+    tv = _ready(db, eng, FakePve())
+    first = secure_store.decrypt(tv.password)
+    assert _row(db, eng)["login"] == tv.username and _row(db, eng)["login_changed"] is False
+    r = testvm.change_login(eng.id, tv.id, testvm.LoginIn(username=" LAB\\Administrator ", password="Dom@1"), db, _user(eng))
+    assert r["login"] == "LAB\\Administrator" and r["login_changed"] is True and r["username"] == tv.username
+    # 접속 버튼이 쓰는 계정만 바뀌고(암호화 저장) 처음 계정은 그대로
+    acc = db.get(LabServer, tv.lab_server_id).accounts[0]
+    assert acc.password != "Dom@1" and secure_store.decrypt(acc.password) == "Dom@1"
+    assert secure_store.decrypt(tv.password) == first and _row(db, eng)["login"] == "LAB\\Administrator"
+    assert testvm.password(eng.id, tv.id, _Req(), False, db, _user(eng))["password"] == "Dom@1"
+    assert testvm.password(eng.id, tv.id, _Req(), True, db, _user(eng))["password"] == first
+    logs = [(x.kind, x.result) for x in db.query(LabAccessLog).all()]
+    assert ("접속 계정 변경", "LAB\\Administrator") in logs and not any("Dom@1" in (x or "") for _, x in logs)
+    # 같은 계정이면 비밀번호를 비워도 그대로
+    testvm.change_login(eng.id, tv.id, testvm.LoginIn(username="LAB\\Administrator"), db, _user(eng))
+    assert secure_store.decrypt(acc.password) == "Dom@1"
+    r = testvm.change_login(eng.id, tv.id, testvm.LoginIn(reset=True), db, _user(eng))
+    assert r["login"] == tv.username and r["login_changed"] is False and secure_store.decrypt(acc.password) == first
+
+
+def test_change_login_rules(db, eng, cfg):
+    tv = _req(db, eng)
+
+    def bad(code, user=None, **kw):
+        with pytest.raises(HTTPException) as e:
+            testvm.change_login(eng.id, tv.id, testvm.LoginIn(**kw), db, user or _user(eng))
+        assert e.value.status_code == code
+    bad(400, username="a", password="b")                     # 아직 만드는 중
+    _run(db, FakePve())
+    db.refresh(tv)
+    for name in ("", "  ", "LAB\\", "\\kim", "a\nb", "x" * 101):
+        bad(400, username=name, password="b")
+    bad(400, username="LAB\\Administrator")                  # 계정을 바꾸면서 비밀번호를 비움
+    bad(404, {"engineer_id": "other", "username": "o", "is_admin": False}, username="a", password="b")
+    bad(403, {"engineer_id": "adm", "username": "adm", "is_admin": True}, username="a", password="b")
+    assert _row(db, eng)["login_changed"] is False

@@ -84,6 +84,17 @@ def test_same_day_same_site_merges_into_one_row(db, eng, make_site):
     assert len(d["rows"]) == 1 and only_counts(d["rows"][0]) == {"F": 1, "H": 1}
 
 
+def test_support_checked_on_inspection_not_counted_twice(db, eng, make_site):
+    """점검에 체크한 기술지원과 같은 날·같은 고객사에 따로 등록한 기술지원은 같은 작업 — 한 번만 센다."""
+    sched(db, eng, make_site(), "2026-12-02", extra_types="기술지원,납품")
+    plan(db, eng, "가나병원", "2026-12-02", title="vCenter 패치")
+    r = rows(db, eng)["rows"][0]
+    assert only_counts(r) == {"F": 1, "H": 1, "I": 1}
+    assert r["summary"] == ["정기점검", "vCenter 패치"]
+    plan(db, eng, "가나병원", "2026-12-02", title="다른 작업")       # 따로 등록한 건끼리는 각각 센다
+    assert only_counts(rows(db, eng)["rows"][0]) == {"F": 1, "H": 2, "I": 1}
+
+
 def test_incident_counts_in_g(db, eng, make_site):
     make_site()
     new_incident(db, eng.id, "디스크 장애", site="가나병원", occurred_at="2026-12-03T10:00", status="접수", severity="보통")
@@ -173,6 +184,29 @@ def test_notes_are_manual(db, eng, make_site):
     db.add(VulnIssue(engineer_id=eng.id, advisory_id="adv0", site_id=a.id, issue_id="v0"))
     db.commit()
     assert build_weekly(eng.id, MON, db)["notes"] == ""
+
+
+def test_confirmed_joins_inspection_and_support(db, eng, make_site):
+    """확정사항: 다음 주 같은 날·같은 고객사의 점검과 기술지원은 한 줄, 다른 날·다른 고객사는 따로."""
+    a, b = make_site("가나병원"), make_site("다라병원")
+    sched(db, eng, a, "2026-12-08", status="예정")
+    plan(db, eng, "가나병원", "2026-12-08", status="예정", title="vCenter 패치")
+    plan(db, eng, "가나병원", "2026-12-08", status="예정", title="디스크 납품", support_type="납품")
+    plan(db, eng, "가나병원", "2026-12-09", status="예정", title="다른 날 작업")
+    sched(db, eng, b, "2026-12-08", status="예정", extra_types="기술지원")
+    lines = rows(db, eng)["confirmed"].splitlines()
+    assert len(lines) == 3
+    assert lines[0].startswith("1. [점검/기술지원/납품] 가나병원 : 정기점검 및 ") and lines[0].endswith(" (12/8)")
+    assert "vCenter 패치" in lines[0] and "디스크 납품" in lines[0]
+    assert lines[1:] == ["2. [점검/기술지원] 다라병원 : 정기점검 (12/8)", "3. [기술지원] 가나병원 : 다른 날 작업 (12/9)"]
+
+
+def test_confirmed_incident_only_stays_separate(db, eng, make_site):
+    """장애처리만 한 건은 같은 날 점검이 있어도 따로 한 줄."""
+    sched(db, eng, make_site(), "2026-12-08", status="예정")
+    new_incident(db, eng.id, "디스크 장애", site="가나병원", occurred_at="2026-12-08T10:00", status="접수", severity="보통")
+    db.commit()
+    assert len(rows(db, eng)["confirmed"].splitlines()) == 2
 
 
 def test_digest_counts_manual_issues_only(db, eng, make_site):
